@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use crate::agent_index::{call, session_socket};
 use crate::feed::filter::{self, Answer};
 use crate::feed::follow::Follower;
+use crate::feed::lifecycle::{self, Found, Orphan, Seen3};
 use crate::feed::lines::{clean, LineSplitter};
 use crate::feed::message::{self, Frame};
 use crate::feed::model::{format_duration, FeedDef, Mode, Status, SubStatus};
@@ -410,42 +411,29 @@ impl AgentState {
     }
 }
 
-fn agent_state(list: &Result<Value, String>, agent: &str) -> AgentState {
+/// Where a subscription's agent is: its delivery state, what the orphan
+/// clock should see, and the agent itself when found (klark#27: bound to
+/// `bound`, its conversation id, when known).
+fn agent_state(
+    list: &Result<Value, String>,
+    agent: &str,
+    bound: Option<&str>,
+) -> (AgentState, Seen3, Option<lifecycle::Seen>) {
     let Ok(list) = list else {
-        return AgentState::Down;
+        return (AgentState::Down, Seen3::SessionDown, None);
     };
-    let agents: Vec<&Value> = list
-        .get("agents")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
-    let s = |a: &Value, k: &str| a.get(k).and_then(Value::as_str).map(str::to_string);
-    let by_name: Vec<&&Value> = agents
-        .iter()
-        .filter(|a| s(a, "name").as_deref() == Some(agent))
-        .collect();
-    let found = match by_name.as_slice() {
-        [one] => Some(**one),
-        [] => agents
-            .iter()
-            .copied()
-            .find(|a| s(a, "pane_id").as_deref() == Some(agent)),
-        _ => {
-            return AgentState::Away(format!(
-                "{} agents are named {agent}; rename one",
-                by_name.len()
-            ))
+    match lifecycle::resolve(&lifecycle::agents(list), agent, bound) {
+        Found::Missing(why) => (AgentState::Away(why), Seen3::Missing, None),
+        Found::Agent(a) => {
+            let pane = a.pane.clone();
+            let state = match a.status.as_deref() {
+                // `unknown`: klark cannot read this agent's state (the
+                // sidebar shows it as idle). Waiting on it would never deliver.
+                Some("idle") | Some("done") | Some("unknown") | None => AgentState::Idle(pane),
+                Some(_) => AgentState::Busy(pane),
+            };
+            (state, Seen3::Present, Some(a))
         }
-    };
-    let Some(a) = found else {
-        return AgentState::Away("agent not found".into());
-    };
-    let pane = s(a, "pane_id").unwrap_or_default();
-    match s(a, "agent_status").as_deref() {
-        // `unknown`: klark cannot read this agent's state (the sidebar shows
-        // it as idle). Waiting on it would never deliver.
-        Some("idle") | Some("done") | Some("unknown") | None => AgentState::Idle(pane),
-        Some(_) => AgentState::Busy(pane),
     }
 }
 
@@ -466,6 +454,10 @@ struct SubRt {
     stopping: Option<(String, bool)>,
     /// Bytes appended to the pending file since it was last rewritten.
     on_disk: usize,
+    /// The conversation this subscription is bound to (klark#27).
+    agent_id: Option<String>,
+    /// Since when its agent is missing from a running session (unix ms).
+    orphan: Orphan,
 }
 
 enum Ev {
@@ -701,6 +693,8 @@ impl Worker {
         for a in active {
             if let Some(s) = self.subs.iter_mut().find(|s| s.n == a.n) {
                 s.instruction = a.instruction.clone();
+                s.agent = a.agent.clone();
+                s.agent_id = a.agent_id.clone();
                 continue;
             }
             let mut queue = Queue::new(PENDING_CAP_BYTES);
@@ -735,6 +729,8 @@ impl Worker {
                 last_output: 0,
                 stopping: None,
                 on_disk: raw.len(),
+                agent_id: a.agent_id.clone(),
+                orphan: Orphan::default(),
             });
         }
     }
@@ -1307,13 +1303,30 @@ impl Worker {
 
     fn check_agents(&mut self) {
         let mut lists: HashMap<String, Result<Value, String>> = HashMap::new();
+        // (sub n, conversation id to bind, name or pane to rebind to)
+        let mut binds: Vec<(u32, Option<String>, Option<String>)> = Vec::new();
+        let now_ms = unix_ms();
         for i in 0..self.subs.len() {
             let session = self.subs[i].session.clone();
             let list = lists
                 .entry(session.clone())
                 .or_insert_with(|| call(&session_socket(&session), "agent.list", json!({})));
-            let state = agent_state(list, &self.subs[i].agent);
+            let sub = &self.subs[i];
+            let (state, seen, found) = agent_state(list, &sub.agent, sub.agent_id.as_deref());
+            if let Some(a) = found {
+                let bind = if sub.agent_id.is_none() {
+                    a.id.clone()
+                } else {
+                    None
+                };
+                let rebind = (a.handle() != sub.agent).then(|| a.handle().to_string());
+                if bind.is_some() || rebind.is_some() {
+                    binds.push((sub.n, bind, rebind));
+                }
+            }
+            self.subs[i].orphan.observe(seen, now_ms);
             let n = self.subs[i].n;
+            let missing_since = self.subs[i].orphan.missing_since.map(|m| m / 1000);
             let entry = self.status.subs.entry(n).or_default();
             let waiting = match &state {
                 AgentState::Away(why) => Some(why.clone()),
@@ -1324,9 +1337,15 @@ impl Worker {
                 AgentState::Busy(_) => Some(entry.busy_since.unwrap_or_else(unix_secs)),
                 _ => None,
             };
-            if entry.waiting != waiting || entry.busy_since != busy_since {
+            if entry.waiting != waiting
+                || entry.busy_since != busy_since
+                || entry.missing_since != missing_since
+                || entry.agent_id != self.subs[i].agent_id
+            {
                 entry.waiting = waiting;
                 entry.busy_since = busy_since;
+                entry.missing_since = missing_since;
+                entry.agent_id = self.subs[i].agent_id.clone();
                 self.status_dirty = true;
             }
             if state != self.subs[i].state {
@@ -1338,6 +1357,131 @@ impl Worker {
                 }
             }
             self.subs[i].state = state;
+        }
+        if binds.is_empty() {
+            return;
+        }
+        let id = self.id.clone();
+        self.edit_def(|d| {
+            for s in d.subs.iter_mut() {
+                if let Some((_, bind, rebind)) = binds.iter().find(|(n, _, _)| *n == s.n) {
+                    if let Some(b) = bind {
+                        eprintln!(
+                            "klark feed {id}: {}/{} bound to conversation {b}",
+                            s.session, s.agent
+                        );
+                        s.agent_id = Some(b.clone());
+                    }
+                    if let Some(r) = rebind {
+                        eprintln!(
+                            "klark feed {id}: {}/{} is now {}/{r} (same conversation)",
+                            s.session, s.agent, s.session
+                        );
+                        s.agent = r.clone();
+                    }
+                }
+            }
+        });
+        for s in self.subs.iter_mut() {
+            if let Some((_, bind, rebind)) = binds.iter().find(|(n, _, _)| *n == s.n) {
+                if bind.is_some() {
+                    s.agent_id = bind.clone();
+                }
+                if let Some(r) = rebind {
+                    s.agent = r.clone();
+                }
+            }
+        }
+    }
+
+    /// The agent has been missing from its running session for the grace
+    /// period: stop the subscription, keep what was pending in a dead-letter
+    /// file, and say so in the status and log (klark#27).
+    fn dead_letter(&mut self, i: usize) {
+        let n = self.subs[i].n;
+        let (_, lines) = self.subs[i].queue.snapshot();
+        let since = self.subs[i].orphan.missing_since.unwrap_or_else(unix_ms) / 1000;
+        let who = format!("{}/{}", self.subs[i].session, self.subs[i].agent);
+        let dead = format!("{}.{n}.dead", self.id);
+        let mut body = json!({
+            "dead_letter": who,
+            "agent_id": self.subs[i].agent_id,
+            "missing_since": since,
+            "at": unix_secs(),
+        })
+        .to_string()
+            + "\n";
+        for l in &lines {
+            body.push_str(&(json!({ "l": l }).to_string() + "\n"));
+        }
+        if let Err(e) = self.store.write(&dead, body.as_bytes()) {
+            eprintln!("klark feed {}: {dead}: {e}", self.id);
+        }
+        let _ = self.store.remove(&pending_name(&self.id, n));
+        let reason = format!(
+            "dead-lettered: {who} missing since {since} (unix); {} pending line(s) kept in {dead}",
+            lines.len()
+        );
+        eprintln!("klark feed {}: {reason}", self.id);
+        let entry = self.status.subs.entry(n).or_default();
+        entry.dead_letter = Some(dead);
+        entry.waiting = Some(reason.clone());
+        self.status_dirty = true;
+        self.edit_def(|d| {
+            if let Some(s) = d.subs.iter_mut().find(|s| s.n == n) {
+                s.stopped = Some(reason.clone());
+            }
+        });
+        self.sync_subs();
+    }
+
+    /// Lines pending longer than the TTL are dropped, with one notice.
+    fn expire_lines(&mut self, i: usize, ttl_secs: u64) {
+        let batch = self.subs[i].queue.take(usize::MAX);
+        let n_lines = batch.all.len() as u64 + batch.dropped;
+        for notice in batch.notices {
+            self.subs[i].queue.push_notice(notice);
+        }
+        self.subs[i].oldest_pending = None;
+        self.rewrite_pending(i);
+        if n_lines > 0 {
+            eprintln!(
+                "klark feed {}: {}/{}: {n_lines} line(s) expired",
+                self.id, self.subs[i].session, self.subs[i].agent
+            );
+            let notice = format!(
+                "{} line(s) from {} expired after {} without delivery and were dropped.",
+                n_lines,
+                self.def.label,
+                format_duration(ttl_secs)
+            );
+            self.push_notice_to(i, &notice);
+        }
+    }
+
+    /// Dead-letters orphaned subscriptions and expires old lines.
+    fn enforce_lifecycle(&mut self, t: u64) {
+        let orphan_ms = self
+            .def
+            .orphan_secs
+            .unwrap_or(lifecycle::ORPHAN_AFTER_SECS)
+            .saturating_mul(1000);
+        if orphan_ms > 0 {
+            let now_ms = unix_ms();
+            if let Some(i) = self
+                .subs
+                .iter()
+                .position(|s| s.orphan.expired(now_ms, orphan_ms))
+            {
+                self.dead_letter(i);
+                return; // the subscriber list changed; the rest next tick
+            }
+        }
+        let ttl = self.def.ttl_secs.unwrap_or(lifecycle::TTL_SECS);
+        for i in 0..self.subs.len() {
+            if lifecycle::lines_expired(self.subs[i].oldest_pending, t, ttl.saturating_mul(1000)) {
+                self.expire_lines(i, ttl);
+            }
         }
     }
 
@@ -1641,6 +1785,7 @@ impl Worker {
             if last_check.is_none_or(|c| t.saturating_sub(c) >= check_every) {
                 last_check = Some(t);
                 self.check_agents();
+                self.enforce_lifecycle(t);
             }
             let reachable = self.subs.iter().any(|s| s.state.reachable());
             if reachable {
@@ -1794,10 +1939,19 @@ mod tests {
             {"name": "rev", "pane_id": "p1", "agent_status": "working"},
             {"pane_id": "p2", "agent_status": "unknown"},
         ]));
-        assert_eq!(agent_state(&l, "rev"), AgentState::Busy("p1".into()));
-        assert_eq!(agent_state(&l, "p2"), AgentState::Idle("p2".into()));
-        assert!(matches!(agent_state(&l, "gone"), AgentState::Away(_)));
-        assert_eq!(agent_state(&Err("down".into()), "rev"), AgentState::Down);
+        assert_eq!(
+            agent_state(&l, "rev", None).0,
+            AgentState::Busy("p1".into())
+        );
+        assert_eq!(agent_state(&l, "p2", None).0, AgentState::Idle("p2".into()));
+        assert!(matches!(
+            agent_state(&l, "gone", None).0,
+            AgentState::Away(_)
+        ));
+        assert_eq!(
+            agent_state(&Err("down".into()), "rev", None).0,
+            AgentState::Down
+        );
     }
 
     #[test]
@@ -1806,7 +1960,7 @@ mod tests {
             {"name": "rev", "pane_id": "p1"},
             {"name": "rev", "pane_id": "p2"},
         ]));
-        match agent_state(&l, "rev") {
+        match agent_state(&l, "rev", None).0 {
             AgentState::Away(why) => assert!(why.contains("2 agents"), "{why}"),
             other => panic!("{other:?}"),
         }

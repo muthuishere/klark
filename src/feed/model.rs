@@ -45,6 +45,11 @@ pub struct Sub {
     /// Joined a running poll feed and has not had the current output yet.
     #[serde(default)]
     pub fresh: bool,
+    /// The agent's conversation id, learned the first time it resolved: the
+    /// feed follows this conversation, never another agent that takes the
+    /// name (klark#27).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,6 +71,14 @@ pub struct FeedDef {
     pub idle_stop_secs: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_secs: Option<u64>,
+    /// A subscription whose agent is missing from its running session this
+    /// long is dead-lettered (`None`: the 24 h default; 0 = never).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orphan_secs: Option<u64>,
+    /// Pending lines older than this are dropped with a notice (`None`: the
+    /// 24 h default; 0 = never).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_secs: Option<u64>,
     pub label: String,
     pub use_small_subagent: bool,
     pub restore: bool,
@@ -126,6 +139,16 @@ pub struct SubStatus {
     /// Why it waits (agent not found, name ambiguous), if it does.
     #[serde(default)]
     pub waiting: Option<String>,
+    /// The conversation id the subscription is bound to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Unix seconds since the agent has been missing from its running session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_since: Option<u64>,
+    /// Set once the subscription was dead-lettered: the file holding what
+    /// was pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dead_letter: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

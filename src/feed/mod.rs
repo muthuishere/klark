@@ -7,6 +7,7 @@
 pub mod diff;
 pub mod filter;
 pub mod follow;
+pub mod lifecycle;
 pub mod lines;
 pub mod message;
 pub mod model;

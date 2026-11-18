@@ -3017,3 +3017,200 @@ fn restart_mid_flood_loses_and_doubles_nothing() {
     let sends = env.sends("xrf");
     assert_eq!(sent_lines(&sends), N, "delivered once each: {sends:?}");
 }
+
+// ---------------------------------------------------------------- klark#27
+
+impl Env {
+    /// What an agent's klark hook does at session start: report its
+    /// conversation id for the pane.
+    fn report_conversation(&self, session: &str, pane: &str, id: &str) {
+        let out = self
+            .cmd()
+            .env("KLARK_SESSION", session)
+            .args([
+                "pane",
+                "report-agent-session",
+                pane,
+                "--source",
+                "klark:claude",
+                "--agent",
+                "claude",
+                "--agent-session-id",
+                id,
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+    }
+
+    fn sub_status(&self, id: &str) -> Value {
+        self.status(id)["subs"]["0"].clone()
+    }
+}
+
+/// The subscribed agent is closed and another agent takes its name: nothing
+/// is delivered to the newcomer. The same conversation back in a new pane
+/// is followed (a restart), and gets what was written meanwhile.
+#[test]
+fn a_feed_never_goes_to_another_agent_that_took_the_name() {
+    let mut env = Env::new();
+    env.start_server("work");
+    let pane = env.fake_agent("work");
+    env.report_conversation("work", &pane, "conv-A");
+    let log = env.base.join("a.log");
+    fs::write(&log, "").unwrap();
+    env.feed_ok(&[
+        "add",
+        "work/rev",
+        "Watch.",
+        "--follow",
+        log.to_str().unwrap(),
+        "--message-gap",
+        "1",
+        "--name",
+        "nr",
+    ]);
+    append(&log, "n-1\n");
+    env.wait_text("work", &pane, "n-1", 15);
+    wait_for("the binding", Duration::from_secs(10), || {
+        (env.sub_status("nr")["agent_id"] == "conv-A").then_some(())
+    });
+
+    call(&env.socket("work"), "pane.close", json!({"pane_id": pane}));
+    let impostor = env.fake_agent("work");
+    env.report_conversation("work", &impostor, "conv-B");
+    wait_for("the refusal", Duration::from_secs(20), || {
+        env.sub_status("nr")["waiting"]
+            .as_str()
+            .is_some_and(|w| w.contains("now another agent"))
+            .then_some(())
+    });
+    append(&log, "n-2\n");
+    thread::sleep(Duration::from_secs(5));
+    let t = env.pane_text("work", &impostor);
+    assert!(!t.contains("n-2"), "delivered to another agent: {t}");
+
+    // The bound conversation resumes in a new pane: it gets what waited.
+    let back = env.fake_agent_named("work", "rev-back");
+    env.report_conversation("work", &back, "conv-A");
+    env.wait_text("work", &back, "n-2", 25);
+    assert!(!env.pane_text("work", &impostor).contains("n-2"));
+    let def: Value =
+        serde_json::from_str(&fs::read_to_string(env.store_dir().join("nr.json")).unwrap())
+            .unwrap();
+    assert_eq!(def["subs"][0]["agent"], "rev-back", "rebound: {def}");
+}
+
+/// A closed terminal that never comes back: after the grace the
+/// subscription is dead-lettered and stays quiet, with no backlog left.
+#[test]
+fn a_closed_terminal_is_dead_lettered_after_the_grace() {
+    let mut env = Env::new();
+    env.start_server("work");
+    let pane = env.fake_agent("work");
+    let log = env.base.join("a.log");
+    fs::write(&log, "").unwrap();
+    env.feed_ok(&[
+        "add",
+        "work/rev",
+        "Watch.",
+        "--follow",
+        log.to_str().unwrap(),
+        "--message-gap",
+        "1",
+        "--name",
+        "dl",
+        "--orphan-after",
+        "4s",
+    ]);
+    append(&log, "d-1\n");
+    env.wait_text("work", &pane, "d-1", 15);
+    call(&env.socket("work"), "pane.close", json!({"pane_id": pane}));
+    wait_for("the dead letter", Duration::from_secs(40), || {
+        env.sub_status("dl")["dead_letter"]
+            .as_str()
+            .map(str::to_string)
+    });
+    let dead = fs::read_to_string(env.store_dir().join("dl.0.dead")).unwrap();
+    assert!(dead.contains("\"dead_letter\":\"work/rev\""), "{dead}");
+    assert!(
+        !env.store_dir().join("dl.0.pending").exists(),
+        "no backlog left"
+    );
+    let def: Value =
+        serde_json::from_str(&fs::read_to_string(env.store_dir().join("dl.json")).unwrap())
+            .unwrap();
+    assert!(
+        def["subs"][0]["stopped"]
+            .as_str()
+            .unwrap()
+            .contains("dead-lettered"),
+        "{def}"
+    );
+    // A newcomer with the name gets nothing: the subscription is over.
+    let newcomer = env.fake_agent("work");
+    append(&log, "d-4\n");
+    thread::sleep(Duration::from_secs(4));
+    assert!(
+        !env.pane_text("work", &newcomer).contains("d-4"),
+        "dead-lettered feeds stay quiet"
+    );
+}
+
+/// Lines that wait past the TTL are dropped, and the agent hears that they
+/// expired when it is back. Agent A stays reachable, so the feed keeps
+/// reading while agent B is gone and its lines wait.
+#[test]
+fn pending_lines_expire_after_the_ttl() {
+    let mut env = Env::new();
+    env.start_server("work");
+    let a = env.fake_agent_named("work", "rev");
+    let b = env.fake_agent_named("work", "rev2");
+    env.report_conversation("work", &b, "conv-B");
+    let log = env.base.join("a.log");
+    fs::write(&log, "").unwrap();
+    env.feed_ok(&[
+        "add",
+        "work/rev",
+        "Watch.",
+        "--follow",
+        log.to_str().unwrap(),
+        "--message-gap",
+        "1",
+        "--name",
+        "tt",
+        "--ttl",
+        "4s",
+        "--orphan-after",
+        "0",
+    ]);
+    env.feed_ok(&["agent", "add", "tt", "work/rev2"]);
+    wait_for("B bound", Duration::from_secs(15), || {
+        (env.status("tt")["subs"]["1"]["agent_id"] == "conv-B").then_some(())
+    });
+    append(&log, "t-1\n");
+    env.wait_text("work", &a, "t-1", 15);
+    env.wait_text("work", &b, "t-1", 15);
+    call(&env.socket("work"), "pane.close", json!({"pane_id": b}));
+    wait_for("B missing", Duration::from_secs(15), || {
+        env.status("tt")["subs"]["1"]["missing_since"].as_u64()
+    });
+    append(&log, "t-2\n");
+    env.wait_text("work", &a, "t-2", 15);
+    let pending = env.store_dir().join("tt.1.pending");
+    wait_for("t-2 waiting for B", Duration::from_secs(15), || {
+        fs::read_to_string(&pending)
+            .unwrap_or_default()
+            .contains("t-2")
+            .then_some(())
+    });
+    wait_for("the expiry", Duration::from_secs(40), || {
+        let p = fs::read_to_string(&pending).unwrap_or_default();
+        (p.contains("expired") && !p.contains("t-2")).then_some(())
+    });
+    // B's conversation back in a new pane: it hears that lines expired.
+    let back = env.fake_agent_named("work", "rev2-back");
+    env.report_conversation("work", &back, "conv-B");
+    env.wait_text("work", &back, "expired after", 25);
+    assert!(!env.pane_text("work", &back).contains("t-2"));
+}

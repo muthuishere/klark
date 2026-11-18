@@ -56,6 +56,9 @@ options (defaults from klark feed set):
   --max-per-hour <n>     stop a subscription above this many messages an hour (default 30; 0 = no limit)
   --idle-stop <duration> stop a feed that delivered nothing for this long (default 7d; 0 = never)
   --stale <secs>         one notice when the source printed nothing for this long
+  --orphan-after <dur>   an agent missing from its running session this long: its
+                         subscription stops, pending lines kept in <id>.<n>.dead (default 24h; 0 never)
+  --ttl <dur>            pending lines older than this are dropped with a notice (default 24h; 0 never)
   --label <text>         name shown in messages (default: the command's first word)
   --name <id>            the feed's id (default: derived from the command)
   --cwd <dir>            where the command runs (default: here)
@@ -160,6 +163,8 @@ pub struct AddArgs {
     pub max_per_hour: u32,
     pub idle_stop_secs: u64,
     pub stale_secs: Option<u64>,
+    pub orphan_secs: Option<u64>,
+    pub ttl_secs: Option<u64>,
     pub diff: String,
     pub filter: Option<String>,
     pub label: Option<String>,
@@ -183,6 +188,8 @@ const WITH_VALUE: &[&str] = &[
     "--max-per-hour",
     "--idle-stop",
     "--stale",
+    "--orphan-after",
+    "--ttl",
     "--diff",
     "--filter",
     "--label",
@@ -198,6 +205,8 @@ const SETTINGS: &[&str] = &[
     "--max-per-hour",
     "--idle-stop",
     "--stale",
+    "--orphan-after",
+    "--ttl",
     "--filter",
     "--label",
     "--name",
@@ -408,6 +417,17 @@ fn parse_add(args: &[String], floor: u64, defaults: &Defaults) -> R<AddArgs> {
             Some(n)
         }
     };
+    let duration = |flag: &str| -> R<Option<u64>> {
+        value(flag)
+            .map(|v| {
+                parse_duration(&v).ok_or_else(|| {
+                    Fail::Usage(format!("{flag} {v}: a duration like 24h, 30m or 0 (never)"))
+                })
+            })
+            .transpose()
+    };
+    let orphan_secs = duration("--orphan-after")?;
+    let ttl_secs = duration("--ttl")?;
     let diff = value("--diff").unwrap_or_else(|| "lines".into());
     if diff.trim().is_empty() {
         return Err(Fail::Usage(
@@ -446,6 +466,8 @@ fn parse_add(args: &[String], floor: u64, defaults: &Defaults) -> R<AddArgs> {
             .unwrap_or(defaults.max_per_hour),
         idle_stop_secs,
         stale_secs,
+        orphan_secs,
+        ttl_secs,
         diff,
         filter: value("--filter").filter(|f| !f.trim().is_empty()),
         label: value("--label")
@@ -869,6 +891,7 @@ fn cmd_add(args: &[String]) -> R<()> {
             stopped: None,
             user_only: false,
             fresh: mode == Mode::Poll,
+            agent_id: None,
         });
         store.write_json(&def_name(&id), &def)?;
         drop(guard);
@@ -919,6 +942,8 @@ fn cmd_add(args: &[String]) -> R<()> {
         max_per_hour: a.max_per_hour,
         idle_stop_secs: a.idle_stop_secs,
         stale_secs: a.stale_secs,
+        orphan_secs: a.orphan_secs,
+        ttl_secs: a.ttl_secs,
         label: label.clone(),
         use_small_subagent: a.use_small_subagent,
         restore: a.restore,
@@ -932,6 +957,7 @@ fn cmd_add(args: &[String]) -> R<()> {
             stopped: None,
             user_only: false,
             fresh: false,
+            agent_id: None,
         }],
         next_sub: 1,
         stopped: None,
@@ -1481,6 +1507,13 @@ fn cmd_show(args: &[String]) -> R<()> {
             .map(|s| format!("{s} s"))
             .unwrap_or_else(|| "off".into())
     );
+    let or_default = |v: Option<u64>| match v {
+        Some(0) => "never".to_string(),
+        Some(s) => format_duration(s),
+        None => format!("{} (default)", format_duration(24 * 3600)),
+    };
+    println!("  dead-letter after  {}", or_default(d.orphan_secs));
+    println!("  line ttl           {}", or_default(d.ttl_secs));
     println!(
         "  restore            {}",
         if d.restore { "on" } else { "off" }
@@ -1740,6 +1773,7 @@ fn cmd_agent(args: &[String]) -> R<()> {
                     stopped: None,
                     user_only: false,
                     fresh: def.mode == Mode::Poll,
+                    agent_id: None,
                 });
                 store.write_json(&def_name(id), &def)?;
                 def
@@ -1871,6 +1905,7 @@ mod tests {
             stopped: None,
             user_only: false,
             fresh: false,
+            agent_id: None,
         };
         let def = FeedDef {
             id: "f".into(),
@@ -1884,6 +1919,8 @@ mod tests {
             max_per_hour: 30,
             idle_stop_secs: 0,
             stale_secs: None,
+            orphan_secs: None,
+            ttl_secs: None,
             label: "true".into(),
             use_small_subagent: true,
             restore: true,
