@@ -206,3 +206,14 @@
 :where(.khu) .gitb { display: inline-flex; gap: 4px; font-weight: 500; font-size: .72rem; font-variant-numeric: tabular-nums; }
 :where(.khu) .gitb .up { color: var(--idle, #15803d); } :where(.khu) .gitb .down { color: var(--blocked, #c2410c); }
 :where(.khu) .machine-head { color: var(--fg, #1f2328); }
+
+:where(.khu) .ent.c { grid-template-columns: 8px 20px minmax(0, 1fr) auto; padding: 3px 8px; min-height: 28px; border-radius: 6px; }
+:where(.khu) .ent.c .dot, :where(.khu) .ent.c .badge-a { grid-row: auto; }
+:where(.khu) .ent.c .badge-a { width: 18px; height: 18px; font-size: .68rem; }
+:where(.khu) .ent.c .ent-title { font-weight: 500; font-size: .88rem; }
+:where(.khu) .ent.c .ent-title .tl { margin-right: 4px; }
+:where(.khu) .ws-pre { color: var(--muted, #656d76); font-weight: 400; margin-right: 6px; }
+:where(.khu) .proj-n { font-size: .72rem; opacity: .6; }
+:where(.khu) .hier { margin-top: 2px; }
+:where(.khu) .ws-head, :where(.khu) .sess-head { min-height: 26px; font-size: .82rem; }
+@media (max-width: 860px) { :where(.khu) .ent.c, :where(.khu) .ws-head, :where(.khu) .sess-head, :where(.khu) .machine-head { min-height: 40px; } }
