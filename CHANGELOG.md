@@ -5,6 +5,8 @@
 ### Added
 - `klark msg send` to a working or blocked agent now queues the message instead of typing it into a turn or onto a dialog (#34). It prints `queued <id>`; the session's server types it when the agent is idle, in order, one message at a time. The queue is durable (`<state dir>/msg-queue/`). `klark msg queue [--json]` lists it, `klark msg queue cancel <id>` drops one, and a message not delivered within 24 hours expires with a note in the sender's `klark msg log`. `--now` keeps the old immediate delivery; `--wait` and `--task` are unchanged.
 - Broadcast filters (#71): `klark msg send --all|--all-sessions --status idle|working|blocked|any` picks recipients by state, `--fyi` sends information only (no reply hint, ends `(FYI, no reply needed)`), and `--when-idle` queues the message for busy recipients and delivers it as each goes idle.
+### Changed
+- Hub sidebar (`@muthuishere/klark-hub-ui` `Sidebar`) looks like the terminal spaces tree: agents under their folder with `├─ └─` tree lines. The search box is sticky and ranks as you type (exact, then prefix, substring, fuzzy), keeps each match under its folder, highlights the matched text, opens the top match on Enter and clears on Esc. With no search, the most recently opened agent comes first (a small list kept in the Sidebar's `store`). Props are unchanged (#72).
 
 ## 0.12.0
 
