@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { vi } from 'vitest';
+import { render, screen, fireEvent} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChatRow, FileHrefCtx } from '../src/components/ChatRow';
 import { VirtualList } from '../src/components/VirtualList';
@@ -94,6 +95,46 @@ describe('VirtualList (windowed chat)', () => {
     expect(screen.queryByText('r0')).toBeNull();
     const pads = container.querySelectorAll<HTMLElement>('.chat-pad');
     expect(parseFloat(pads[0].style.height)).toBeGreaterThan(100_000);
+  });
+  it('lets go of the bottom on the first small scroll up, and never pulls the reader back (mobile)', () => {
+    const items = Array.from({ length: 300 }, (_, i) => ({ id: 'r' + i }));
+    const pinned: boolean[] = [];
+    const { container, rerender } = render(
+      <VirtualList items={items} getKey={(r) => r.id} render={(r) => <p>{r.id}</p>} estimate={80} onPinnedChange={(p) => pinned.push(p)} />,
+    );
+    const sc = container.querySelector<HTMLElement>('.chat-scroll')!;
+    // jsdom has no layout: a 686 px phone viewport over 24 000 px of rows, scrolled to the bottom.
+    let st = 24_000 - 686;
+    const writes: number[] = [];
+    Object.defineProperty(sc, 'scrollHeight', { configurable: true, get: () => 24_000 });
+    Object.defineProperty(sc, 'clientHeight', { configurable: true, get: () => 686 });
+    Object.defineProperty(sc, 'scrollTop', { configurable: true, get: () => st, set: (x: number) => { writes.push(x); st = x; } });
+    fireEvent.scroll(sc);
+    // a finger moves 12 px up (well inside the old 80 px "still at the bottom" zone)
+    st -= 12;
+    fireEvent.scroll(sc);
+    expect(pinned.at(-1)).toBe(false);
+    writes.length = 0;
+    // new rows arrive while the reader is up: nothing writes scrollTop back to the bottom
+    rerender(<VirtualList items={[...items, { id: 'new' }]} getKey={(r) => r.id} render={(r) => <p>{r.id}</p>} estimate={80} onPinnedChange={(p) => pinned.push(p)} />);
+    expect(writes).toEqual([]);
+    // back down to the bottom: pinned again
+    st = 24_000 - 686;
+    fireEvent.scroll(sc);
+    expect(pinned.at(-1)).toBe(true);
+  });
+  it('lands on the bottom when the rows arrive right after the page loads', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(10); // 10 ms after load
+    const { container, rerender } = render(<VirtualList items={[] as { id: string }[]} getKey={(r) => r.id} render={(r) => <p>{r.id}</p>} />);
+    const sc = container.querySelector<HTMLElement>('.chat-scroll')!;
+    let st = 0;
+    Object.defineProperty(sc, 'scrollHeight', { configurable: true, get: () => 20_000 });
+    Object.defineProperty(sc, 'clientHeight', { configurable: true, get: () => 686 });
+    Object.defineProperty(sc, 'scrollTop', { configurable: true, get: () => st, set: (x: number) => { st = Math.min(x, 20_000 - 686); } });
+    const items = Array.from({ length: 200 }, (_, i) => ({ id: 'r' + i }));
+    rerender(<VirtualList items={items} getKey={(r) => r.id} render={(r) => <p>{r.id}</p>} />);
+    expect(st).toBe(20_000 - 686);
+    now.mockRestore();
   });
   it('draws everything of a short chat', () => {
     const items = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i }));

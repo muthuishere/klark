@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Hub on mobile: the chat no longer fights the first scroll. Anything within 80 px of the bottom counted as "at the bottom", and every re-render wrote the scroll position back there, so a finger or momentum scroll was pulled back each frame (measured at phone size: 27 of 40 steps, 0 px moved) and iOS momentum stopped. Scrolling up now lets go at once, the chat follows new rows only when the content grew and never under a finger or running momentum, and a scroll event re-renders only when the rows to draw change. `hub-go/scripts/mobile-scroll-probe.js` measures it in a phone-sized frame.
+
 ## 0.12.0
 
 ### Added
