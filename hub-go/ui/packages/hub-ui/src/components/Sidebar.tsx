@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyEvent, type MouseEvent, type ReactNode } from 'react';
-import { agentIcon, agentKey, buildHierarchy, displayName, groupRows, hasHierarchy, highlight, paneAgent, paneCwd, paneStatus, parseRecent, serializeRecent, touchRecent, workspaceLabel, type Group, type Row, type WsNode } from '../panes';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyEvent, type MouseEvent, type ReactNode } from 'react';
+import { agentIcon, agentKey, buildHierarchy, displayName, groupRows, hasHierarchy, highlight, paneAgent, paneCwd, paneStatus, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, workspaceLabel, type Group, type Row, type WsNode } from '../panes';
 import { defaultStorage, type Storage } from '../storage';
 import type { MachineTree } from '../types';
 
@@ -31,6 +31,7 @@ export interface SidebarProps {
   empty?: ReactNode;
 }
 
+const RECENT_SHOWN = 20;
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
 const GitBadge = ({ ahead, behind }: { ahead?: number; behind?: number }) => (
@@ -41,7 +42,7 @@ const Hl = ({ text, words }: { text: string; words: string[] }) => (
   words.length === 0 ? <>{text}</> : <>{highlight(text, words).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}</>
 );
 
-/** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the most recently touched first. Enter opens the top match, Esc clears. */
+/** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. */
 export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store = defaultStorage, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty }: SidebarProps) {
   const [own, setOwn] = useState('');
   const filter = filterProp ?? own;
@@ -49,6 +50,14 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
   const [showAll, setShowAll] = useState(() => store.get('showall') === '1');
   const [folded, setFolded] = useState<Set<string>>(() => new Set((store.get('folded') ?? '').split('\n').filter(Boolean)));
   const [recent, setRecent] = useState<Record<string, number>>(() => parseRecent(store.get('recent')));
+  const [tab, setTabState] = useState<'all' | 'recent'>(() => (store.get('tab') === 'recent' ? 'recent' : 'all'));
+  // The Recent list is a snapshot taken when the sidebar mounts or the tab is opened: clicking records to storage but never re-sorts what is on screen.
+  const snap = () => Object.entries(parseRecent(store.get('recent'))).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  const [snapshot, setSnapshot] = useState<string[]>(snap);
+  const setTab = (t: 'all' | 'recent') => { if (t === tab) return; if (t === 'recent') setSnapshot(snap()); setTabState(t); store.set('tab', t === 'recent' ? 'recent' : null); };
+  const listRef = useRef<HTMLElement>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>();
+  const firstShow = useRef(true);
   const search = useRef<HTMLInputElement>(null);
   const touch = (m: string, p: string) => setRecent((prev) => { const n = touchRecent(prev, m, p); store.set('recent', serializeRecent(n)); return n; });
   // An agent opened by link (or elsewhere) counts as touched too.
@@ -64,9 +73,36 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
   const plain = useMemo(() => items.filter((i) => !hasHierarchy(i.tree)), [items]);
   const rows: Row[] = useMemo(() => plain.filter((i) => i.machine.online).flatMap(({ machine, tree }) =>
     (tree?.panes ?? []).map((pane) => ({ machineId: machine.id, machineName: machine.name, pane, session: workspaceLabel(tree, pane.workspace_id) }))), [plain]);
-  const hier = useMemo(() => buildHierarchy(items, filter, showAll, recent), [items, filter, showAll, recent]);
-  const groups = useMemo(() => groupRows(rows, filter, showAll, recent), [rows, filter, showAll, recent]);
+  const hier = useMemo(() => buildHierarchy(items, filter, showAll), [items, filter, showAll]);
+  const groups = useMemo(() => groupRows(rows, filter, showAll), [rows, filter, showAll]);
   const words = useMemo(() => filter.split(/\s+/).filter(Boolean), [filter]);
+  const recentRows = useMemo(() => {
+    const byKey = new Map<string, Row>();
+    for (const r of [...hier.flat, ...groups.flatMap((g) => g.rows)]) byKey.set(recentKey(r.machineId, r.pane.pane_id), r);
+    const hit = (r: Row) => words.length === 0 || rowScore(r, words) > 0; // search narrows the tab, the order stays
+    return snapshot.flatMap((k) => byKey.get(k) ?? []).filter(hit).slice(0, RECENT_SHOWN);
+  }, [hier, groups, snapshot, words]);
+  const hasItems = items.length > 0;
+  // Restore the saved scroll once the list has content; then bring the open agent into view only if it is off-screen (no jump when visible).
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el || !hasItems) return;
+    const saved = Number(store.get('scroll:' + tab));
+    if (saved > 0) el.scrollTop = saved;
+    if (firstShow.current) {
+      firstShow.current = false;
+      const cur = el.querySelector<HTMLElement>('.ent.cur');
+      if (cur && cur.scrollIntoView) {
+        const a = cur.getBoundingClientRect(), b = el.getBoundingClientRect();
+        if (b.height > 0 && (a.top < b.top || a.bottom > b.bottom)) cur.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, hasItems]);
+  const onScroll = () => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => { if (listRef.current) store.set('scroll:' + tab, String(Math.round(listRef.current.scrollTop))); }, 150);
+  };
   const offline = items.filter((i) => !i.machine.online);
 
   const fold = (k: string) => {
@@ -83,7 +119,7 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
   };
   const onSearchKey = (e: ReactKeyEvent<HTMLInputElement>) => {
     if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); return; }
-    const top = hier.flat[0] ?? groups[0]?.rows[0];
+    const top = tab === 'recent' ? recentRows[0] : hier.flat[0] ?? groups[0]?.rows[0];
     if (e.key !== 'Enter' || !top) return;
     e.preventDefault();
     touch(top.machineId, top.pane.pane_id);
@@ -92,23 +128,26 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
   };
 
   // `ws` set = the hierarchy's one-line form: no second line, the agent kind only as icon and tooltip; a workspace with a single agent shows its name as a muted prefix.
-  const entry = (r: Row, tl: string, depth: number, ws?: WsNode, pre = '') => {
+  const entry = (r: Row, tl: string, depth: number, ws?: WsNode, pre = '', recentRow = false) => {
     const st = paneStatus(r.pane);
     const agent = paneAgent(r.pane);
     const cur = current?.machine === r.machineId && current?.pane === r.pane.pane_id;
+    // A Recent row is one compact line too, with the muted ancestor path in front.
+    if (recentRow) pre = [items.filter((i) => i.machine.online).length > 1 ? r.machineName : '', r.session, r.workspace].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ');
+    const compact = !!ws || recentRow;
     const tip = ws ? [pre, pre ? ws.branch : '', agent?.toLowerCase(), st === 'blocked' ? 'needs you' : '', paneCwd(r.pane)].filter(Boolean).join(' · ') : paneCwd(r.pane);
     return (
-      <a key={r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (ws ? ' c' : '') + (cur ? ' cur' : '')} title={tip}
+      <a key={(recentRow ? 'r:' : '') + r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (compact ? ' c' : '') + (cur ? ' cur' : '')} title={tip}
         style={depth ? { marginLeft: depth * 12 } : undefined} onClick={click(r.machineId, r.pane.pane_id)} aria-current={cur ? 'page' : undefined}>
         <span className={'dot dot-' + (st || 'none')} aria-hidden="true" />
         <span className="badge-a" data-agent={agentKey(agent)} aria-hidden="true">{agentIcon(agent)}</span>
         <span className="ent-title">
           {tl && <span className="tl" aria-hidden="true">{tl}</span>}
-          {ws && pre && <span className="ws-pre"><Hl text={pre} words={words} /></span>}
+          {compact && pre && <span className="ws-pre"><Hl text={pre} words={words} /></span>}
           <Hl text={displayName(r.pane)} words={words} />
         </span>
         {ws && pre ? <GitBadge ahead={ws.ahead} behind={ws.behind} /> : <span className="ent-time">{st === 'blocked' ? '!' : ''}</span>}
-        {!ws && (
+        {!compact && (
           <span className="ent-sub">
             {st === 'blocked' && <b className="needs">needs you · </b>}
             {renderSubtitle ? renderSubtitle(r) : <>
@@ -154,9 +193,20 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
         <input ref={search} type="search" placeholder="Search agents" aria-label="Search agents" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={onSearchKey} />
         <kbd>⌘K</kbd>
       </div>
-      <nav className="side-list" aria-label="Panes">
-        {loaded && items.length === 0 && (empty ?? <p className="empty pad">No machines are linked yet.</p>)}
-        {hier.machines.map((m) => {
+      <div className="side-tabs" role="tablist" aria-label="Agent list">
+        {(['all', 'recent'] as const).map((t) => (
+          <button key={t} type="button" role="tab" className="side-tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t === 'all' ? 'All' : 'Recent'}</button>
+        ))}
+      </div>
+      <nav className="side-list" aria-label="Panes" ref={listRef} onScroll={onScroll}>
+        {tab === 'all' && loaded && items.length === 0 && (empty ?? <p className="empty pad">No machines are linked yet.</p>)}
+        {tab === 'recent' && (
+          <section className="proj recent" aria-label="Recent">
+            {recentRows.map((r) => entry(r, '', 0, undefined, '', true))}
+            {recentRows.length === 0 && <p className="empty pad">{filter ? 'No match.' : 'Nothing opened yet.'}</p>}
+          </section>
+        )}
+        {tab === 'all' && hier.machines.map((m) => {
           const mk = `m:${m.id}`;
           // A machine with one session holding one workspace is not a level of its own: it travels on as a prefix.
           const chain = m.sessions.length === 1 && m.sessions[0].workspaces.length === 1;
@@ -189,7 +239,7 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
             </section>
           );
         })}
-        {groups.map((g) => {
+        {tab === 'all' && groups.map((g) => {
           const open = !folded.has(g.key);
           return (
             <section className="proj" key={g.key}>
@@ -201,8 +251,8 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
             </section>
           );
         })}
-        {filter && groups.length === 0 && hier.machines.length === 0 && <p className="empty pad">No match.</p>}
-        {offline.length > 0 && !filter && (
+        {tab === 'all' && filter && groups.length === 0 && hier.machines.length === 0 && <p className="empty pad">No match.</p>}
+        {tab === 'all' && offline.length > 0 && !filter && (
           <section className="proj">
             <div className="proj-head static"><span className="proj-name">Offline machines</span></div>
             {offline.map(({ machine }) => (

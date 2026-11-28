@@ -20,7 +20,7 @@
 :where(.khu) .ent-title .tl { color: var(--muted, #656d76); opacity: .6; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-weight: 400; margin-right: 6px; letter-spacing: -1px; }
 :where(.khu) .side-search input { width: 100%; height: 38px; padding: 0 44px 0 12px; border: 1px solid var(--line, #d0d7de); border-radius: 10px; background: var(--card, #fff); color: var(--fg, #1f2328); font-size: 15px; }
 :where(.khu) .side-search kbd { position: absolute; right: 22px; top: 13px; }
-:where(.khu) .side-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 12px; }
+:where(.khu) .side-list { flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 12px; }
 :where(.khu) .proj { margin-top: 6px; content-visibility: auto; contain-intrinsic-size: auto 200px; }
 :where(.khu) .proj-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 2px 8px; border: 0; background: none; color: var(--muted, #656d76);
   font-size: .78rem; font-weight: 600; letter-spacing: .02em; border-radius: 8px; cursor: pointer; text-align: left; }
@@ -217,3 +217,20 @@
 :where(.khu) .hier { margin-top: 2px; }
 :where(.khu) .ws-head, :where(.khu) .sess-head { min-height: 26px; font-size: .82rem; }
 @media (max-width: 860px) { :where(.khu) .ent.c, :where(.khu) .ws-head, :where(.khu) .sess-head, :where(.khu) .machine-head { min-height: 40px; } }
+
+/* No horizontal scroll in the sidebar: every level shrinks, long text truncates. */
+:where(.khu) .side { min-width: 0; max-width: 100%; overflow-x: hidden; }
+:where(.khu) .side-list > *, :where(.khu) .proj, :where(.khu) .ws, :where(.khu) .sess { min-width: 0; max-width: 100%; }
+:where(.khu) .ent, :where(.khu) .proj-head { min-width: 0; box-sizing: border-box; max-width: 100%; }
+:where(.khu) .ent[style], :where(.khu) .proj-head[style] { width: auto; }
+:where(.khu) .ent > * { min-width: 0; }
+:where(.khu) .ent-title { min-width: 0; display: block; }
+:where(.khu) .ent .gitb, :where(.khu) .ent .ent-time, :where(.khu) .proj-n, :where(.khu) .proj-head .chev, :where(.khu) .proj-head .tl { flex: none; }
+:where(.khu) .proj-head .proj-name, :where(.khu) .proj-head .branch, :where(.khu) .proj-head .ws-pre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.khu) .proj-head .proj-name { flex: 0 1 auto; }
+:where(.khu) .ws-pre { white-space: nowrap; }
+:where(.khu) .ent-title .ws-pre { display: inline; }
+:where(.khu) .side-tabs { display: flex; gap: 4px; padding: 0 12px 6px; }
+:where(.khu) .side-tab { flex: 1; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--muted, #656d76); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
+:where(.khu) .side-tab[aria-selected="true"] { background: var(--hover, #eaeef2); color: var(--fg, #1f2328); }
+@media (max-width: 860px) { :where(.khu) .side { width: 100%; } }
