@@ -201,3 +201,8 @@
   :where(.khu) .side-search kbd { display: none; }
   :where(.khu) .side-search input { font-size: 16px; padding-right: 12px; }
 }
+:where(.khu) .ws-head .tl { opacity: .6; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-weight: 400; letter-spacing: -1px; }
+:where(.khu) .ws-head .branch { font-weight: 400; opacity: .75; font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.khu) .gitb { display: inline-flex; gap: 4px; font-weight: 500; font-size: .72rem; font-variant-numeric: tabular-nums; }
+:where(.khu) .gitb .up { color: var(--idle, #15803d); } :where(.khu) .gitb .down { color: var(--blocked, #c2410c); }
+:where(.khu) .machine-head { color: var(--fg, #1f2328); }

@@ -58,5 +58,18 @@ No WebSocket anywhere. Every request carries `Authorization: Bearer <machine tok
 | 4 | the same messages over plain HTTP (no WebSocket) |
 | 5 | `get_file` (file viewer) |
 
+### Tree hierarchy fields (no version bump)
+
+The `tree` snapshot is opaque JSON to the protocol, so these per-workspace fields
+were added without a new version. All are optional; a hub or UI that does not know
+them ignores them, and an older machine simply omits them.
+
+| field | meaning |
+|---|---|
+| `session` | the klark session the workspace lives in (`default` for the first) |
+| `worktree_of` | `workspace_id` of the main checkout when this workspace is a linked git worktree of it, same session only |
+| `branch` | checked-out git branch |
+| `ahead`, `behind` | commits ahead of / behind the upstream (absent without an upstream) |
+
 Background: ADR 0002 (lazy pull), 0009 (messaging), 0011 (assets, chat, files),
 0013 (HTTP-only). See [Design records](/reference/design-records/).

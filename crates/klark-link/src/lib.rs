@@ -861,7 +861,8 @@ impl Session {
 
     /// The tree, or `TreeUnchanged` when the hub already holds this revision.
     pub fn tree(&mut self, known_rev: Option<String>) -> AgentMessage {
-        let snapshot = self.snapshot_all();
+        let mut snapshot = self.snapshot_all();
+        sessions::annotate_hierarchy(&mut snapshot);
         let rev = tree_rev(&snapshot);
         if known_rev.as_deref() == Some(rev.as_str()) {
             AgentMessage::TreeUnchanged { rev }

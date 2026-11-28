@@ -84,7 +84,7 @@ Errors from the machine link: offline `503`, no answer `504`, the machine's own 
 | request | reply |
 |---|---|
 | `GET /api/machines` | `[{id,name,online,version,protocol,lastSeen}]` (configured/stored machines appear offline until they link; `lastSeen` RFC 3339 or null) |
-| `GET /api/machines/{id}/tree` | the machine's `session.snapshot` as the body. `ETag: "<rev>"`, `X-Tree-Rev`; `If-None-Match` gives `304`. The hub pulls it with `get_tree{known_rev}` and keeps it on `tree_unchanged` |
+| `GET /api/machines/{id}/tree` | the machine's `session.snapshot` as the body. `ETag: "<rev>"`, `X-Tree-Rev`; `If-None-Match` gives `304`. The hub pulls it with `get_tree{known_rev}` and keeps it on `tree_unchanged`. Each workspace may carry optional `session`, `worktree_of` (main checkout's workspace id), `branch`, `ahead`, `behind` (link-protocol.md, "Tree hierarchy fields"); the hub passes them through and the sidebar falls back to folder grouping when they are absent |
 | `GET /api/machines/{id}/events` | SSE: `status {online}`, `tree {rev,snapshot}` (only when the revision changes). The hub polls the machine every 2 s only while a stream is open |
 | `POST /api/machines/{id}/call` `{method,params?,timeoutMs?}` | `{result}`; only the allow-listed reads (`ping session.snapshot pane.read agent.read pane.get workspace.list tab.list pane.list`), else `403` |
 | `GET /api/machines/{id}/panes/{pane}/chat` | `{rows,rev,agent,status,source,reader,error?,blocked?,lastActivity?}` (see rows) |

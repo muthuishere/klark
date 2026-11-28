@@ -817,3 +817,42 @@ func TestPaneStreamIsLazyAndCountsViewers(t *testing.T) {
 		t.Fatal("the hub kept asking for the tree with nobody watching")
 	}
 }
+
+// The hub passes the machine's tree through untouched, so the hierarchy fields a machine adds
+// (session, worktree_of, branch, ahead, behind) reach the UI, and a tree without them still works.
+func TestTreePassesHierarchyFields(t *testing.T) {
+	a, ts := newApp(t, nil)
+	a.Runtime.TreePoll = 50 * time.Millisecond
+	snap := `{"workspaces":[` +
+		`{"workspace_id":"w1","label":"app","session":"default","branch":"main","ahead":2,"behind":1,"worktree":{"repo_key":"k","is_linked_worktree":false}},` +
+		`{"workspace_id":"w2","label":"app-fix","session":"default","worktree_of":"w1","branch":"fix","ahead":0,"behind":3,"worktree":{"repo_key":"k","is_linked_worktree":true}},` +
+		`{"workspace_id":"w3","label":"old"}],"tabs":[],"panes":[]}`
+	fm := connect(t, ts.URL, machineToken, "", 5, func(m *fakeMachine, msg map[string]any) {
+		if msg["type"] != "get_tree" {
+			return
+		}
+		var s any
+		_ = json.Unmarshal([]byte(snap), &s)
+		m.push(map[string]any{"type": "tree", "rev": "h1", "snapshot": s})
+	})
+	defer fm.stop()
+	c := newClient(t, ts.URL)
+	c.login("admin", "adminadmin")
+	r, b := c.do("GET", "/api/machines/mac/tree", nil)
+	if r.StatusCode != 200 {
+		t.Fatalf("tree %d %s", r.StatusCode, b)
+	}
+	var got struct {
+		Workspaces []map[string]any `json:"workspaces"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil || len(got.Workspaces) != 3 {
+		t.Fatalf("tree body %s (%v)", b, err)
+	}
+	w1, w2, w3 := got.Workspaces[0], got.Workspaces[1], got.Workspaces[2]
+	if w2["worktree_of"] != "w1" || w2["branch"] != "fix" || w2["behind"] != float64(3) || w1["ahead"] != float64(2) || w1["session"] != "default" {
+		t.Fatalf("hierarchy fields lost: %v %v", w1, w2)
+	}
+	if _, has := w3["worktree_of"]; has || w3["session"] != nil {
+		t.Fatalf("absent fields must stay absent: %v", w3)
+	}
+}
