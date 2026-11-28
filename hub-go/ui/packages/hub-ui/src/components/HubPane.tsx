@@ -143,7 +143,7 @@ export function HubPane({
 
       <div className="pane-body">
         {view === 'chat' && (
-          <ChatView
+          <ChatView key={machine + "/" + pane}
             ref={list} items={chat.items} loading={chat.loading} error={chat.error} blocked={chat.blocked} status={status} offline={offline}
             fileHref={fileHref} onNavigate={onNavigate} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
             onKeys={typing ? async (k) => { await keys(k); setTimeout(() => void chat.reload(), 400); } : undefined}
