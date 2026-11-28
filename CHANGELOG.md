@@ -7,6 +7,7 @@
 - Broadcast filters (#71): `klark msg send --all|--all-sessions --status idle|working|blocked|any` picks recipients by state, `--fyi` sends information only (no reply hint, ends `(FYI, no reply needed)`), and `--when-idle` queues the message for busy recipients and delivers it as each goes idle.
 
 ### Changed
+- Hub sidebar shows the terminal's full spaces tree (#72): machine, session, workspace (repo) with its linked git worktrees indented under it (`├─ └─`), then agents, with `↑N ↓N` ahead/behind badges and the branch. A machine's tree now carries optional `session`, `worktree_of`, `branch`, `ahead` and `behind` per workspace (additive, no protocol bump; the API's `WorkspaceInfo` gains `branch`, `ahead`, `behind`). Search keeps a match's workspace, main repo, session and machine. A machine that does not send the fields keeps the folder grouping.
 - Hub sidebar (`@muthuishere/klark-hub-ui` `Sidebar`) looks like the terminal spaces tree: agents under their folder with `├─ └─` tree lines. The search box is sticky and ranks as you type (exact, then prefix, substring, fuzzy), keeps each match under its folder, highlights the matched text, opens the top match on Enter and clears on Esc. With no search, the most recently opened agent comes first (a small list kept in the Sidebar's `store`). Props are unchanged (#72).
 
 ## 0.12.0

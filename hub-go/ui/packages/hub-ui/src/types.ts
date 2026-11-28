@@ -19,7 +19,14 @@ export interface ChatPayload {
 
 export interface MachineInfo { id: string; name: string; online: boolean; version?: string; protocol?: number; lastSeen?: string }
 // session.snapshot (snake_case, straight from the machine)
-export interface Workspace { workspace_id: string; label?: string; number?: number; agent_status?: string }
+export interface Workspace {
+  workspace_id: string; label?: string; number?: number; agent_status?: string;
+  /** Hierarchy hints a machine adds (all optional: an older machine sends none and the sidebar groups by folder). */
+  session?: string; branch?: string; ahead?: number; behind?: number;
+  /** Id of the main checkout's workspace when this one is a linked git worktree of it. */
+  worktree_of?: string;
+  worktree?: { repo_key?: string; repo_name?: string; repo_root?: string; checkout_path?: string; is_linked_worktree?: boolean };
+}
 export interface Tab { tab_id: string; workspace_id: string; label?: string; number?: number }
 export interface PaneInfo {
   pane_id: string; workspace_id?: string; tab_id?: string; label?: string; title?: string; terminal_title_stripped?: string;
