@@ -91,45 +91,60 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
     else { const h = hrefFor?.(top.machineId, top.pane.pane_id); if (h) window.location.assign(h); }
   };
 
-  const entry = (r: Row, tl: string, depth: number, hierarchy: boolean) => {
+  // `ws` set = the hierarchy's one-line form: no second line, the agent kind only as icon and tooltip; a workspace with a single agent shows its name as a muted prefix.
+  const entry = (r: Row, tl: string, depth: number, ws?: WsNode, pre = '') => {
     const st = paneStatus(r.pane);
     const agent = paneAgent(r.pane);
     const cur = current?.machine === r.machineId && current?.pane === r.pane.pane_id;
+    const tip = ws ? [pre, pre ? ws.branch : '', agent?.toLowerCase(), st === 'blocked' ? 'needs you' : '', paneCwd(r.pane)].filter(Boolean).join(' · ') : paneCwd(r.pane);
     return (
-      <a key={r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (cur ? ' cur' : '')} title={paneCwd(r.pane)}
-        style={depth ? { marginLeft: depth * 14 } : undefined} onClick={click(r.machineId, r.pane.pane_id)} aria-current={cur ? 'page' : undefined}>
+      <a key={r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (ws ? ' c' : '') + (cur ? ' cur' : '')} title={tip}
+        style={depth ? { marginLeft: depth * 12 } : undefined} onClick={click(r.machineId, r.pane.pane_id)} aria-current={cur ? 'page' : undefined}>
         <span className={'dot dot-' + (st || 'none')} aria-hidden="true" />
         <span className="badge-a" data-agent={agentKey(agent)} aria-hidden="true">{agentIcon(agent)}</span>
-        <span className="ent-title"><span className="tl" aria-hidden="true">{tl}</span><Hl text={displayName(r.pane)} words={words} /></span>
-        <span className="ent-time">{st === 'blocked' ? '!' : ''}</span>
-        <span className="ent-sub">
-          {st === 'blocked' && <b className="needs">needs you · </b>}
-          {renderSubtitle ? renderSubtitle(r) : hierarchy ? (agent && <b className="kind">{agent.toLowerCase()}</b>) : <>
-            {agent && <><b className="kind">{agent.toLowerCase()}</b> · </>}
-            {r.machineName} · {r.session}
-          </>}
+        <span className="ent-title">
+          {tl && <span className="tl" aria-hidden="true">{tl}</span>}
+          {ws && pre && <span className="ws-pre"><Hl text={pre} words={words} /></span>}
+          <Hl text={displayName(r.pane)} words={words} />
         </span>
+        {ws && pre ? <GitBadge ahead={ws.ahead} behind={ws.behind} /> : <span className="ent-time">{st === 'blocked' ? '!' : ''}</span>}
+        {!ws && (
+          <span className="ent-sub">
+            {st === 'blocked' && <b className="needs">needs you · </b>}
+            {renderSubtitle ? renderSubtitle(r) : <>
+              {agent && <><b className="kind">{agent.toLowerCase()}</b> · </>}
+              {r.machineName} · {r.session}
+            </>}
+          </span>
+        )}
       </a>
     );
   };
-  // A workspace line (repo or linked worktree) with its agents; a main checkout also lists its worktrees under it.
-  const workspace = (w: WsNode, mid: string, depth: number, tl: string): ReactNode => {
+  // A level with exactly one child is flattened into it (recursively): its name travels on as a muted prefix (`ctx`) so context is not lost.
+  // A workspace with one agent and no worktrees is ONE row; a main checkout holding only one worktree shows that worktree directly.
+  // Otherwise a header (repo or linked worktree) with its agents, and a main checkout lists its worktrees under it. Tree lines only mark a linked worktree.
+  const workspace = (w: WsNode, mid: string, depth: number, linked: boolean, ctx: string[]): ReactNode => {
+    if (w.rows.length === 0 && w.trees.length === 1) return workspace(w.trees[0], mid, depth, true, [...ctx, w.label]);
+    if (w.rows.length === 1 && w.trees.length === 0) return entry(w.rows[0], linked ? '└─' : '', depth, w, [...ctx, w.label].join(' · '));
     const k = `w:${mid}/${w.id}`;
     const open = !folded.has(k);
-    const kids = w.rows.length + w.trees.length;
     return (
       <div className="ws" key={k}>
-        <button type="button" className={'proj-head ws-head' + (w.linked ? ' linked' : '')} style={{ paddingLeft: 8 + depth * 14 }} aria-expanded={open} onClick={() => fold(k)} title={w.branch}>
-          {tl && <span className="tl" aria-hidden="true">{tl}</span>}<span className="chev">{open ? '▾' : '▸'}</span>
+        <button type="button" className={'proj-head ws-head' + (w.linked ? ' linked' : '')} style={{ paddingLeft: 8 + depth * 12 }} aria-expanded={open} onClick={() => fold(k)} title={[...ctx, w.label, w.branch].filter(Boolean).join(' · ')}>
+          {linked && <span className="tl" aria-hidden="true">└─</span>}<span className="chev">{open ? '▾' : '▸'}</span>
+          {ctx.length > 0 && <span className="ws-pre">{ctx.join(' · ')}</span>}
           <span className="proj-name"><Hl text={w.label} words={words} /></span>
           {w.branch && w.branch !== w.label && <span className="branch"><Hl text={w.branch} words={words} /></span>}
           <GitBadge ahead={w.ahead} behind={w.behind} /><span className="proj-n">{w.count}</span>
         </button>
-        {open && w.rows.map((r, i) => entry(r, i === kids - 1 ? '└─' : '├─', depth + 1, true))}
-        {open && w.trees.map((t, i) => workspace(t, mid, depth + 1, i === w.trees.length - 1 ? '└─' : '├─'))}
+        {open && w.rows.map((r) => entry(r, '', depth + 1, w))}
+        {open && w.trees.map((t) => workspace(t, mid, depth + 1, true, []))}
       </div>
     );
   };
+  // One machine (and no folder-grouped machines) hides the machine level.
+  const showMachines = hier.machines.length > 1 || groups.length > 0;
+  const sessionCount = hier.machines.reduce((a, m) => a + m.sessions.length, 0);
 
   return (
     <aside className="side" aria-label="Agents">
@@ -143,21 +158,31 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
         {loaded && items.length === 0 && (empty ?? <p className="empty pad">No machines are linked yet.</p>)}
         {hier.machines.map((m) => {
           const mk = `m:${m.id}`;
-          const mopen = !folded.has(mk);
+          // A machine with one session holding one workspace is not a level of its own: it travels on as a prefix.
+          const chain = m.sessions.length === 1 && m.sessions[0].workspaces.length === 1;
+          const mHead = showMachines && !chain;
+          const mopen = !mHead || !folded.has(mk);
+          const base = mHead ? 1 : 0;
           return (
             <section className="proj hier" key={mk}>
-              <button type="button" className="proj-head machine-head" aria-expanded={mopen} onClick={() => fold(mk)}>
-                <span className="chev">{mopen ? '▾' : '▸'}</span><span className="proj-name"><Hl text={m.name} words={words} /></span><span className="proj-n">{m.count}</span>
-              </button>
+              {mHead && (
+                <button type="button" className="proj-head machine-head" aria-expanded={mopen} onClick={() => fold(mk)}>
+                  <span className="chev">{mopen ? '▾' : '▸'}</span><span className="proj-name"><Hl text={m.name} words={words} /></span><span className="proj-n">{m.count}</span>
+                </button>
+              )}
               {mopen && m.sessions.map((s) => {
                 const sk = `s:${s.key}`;
-                const sopen = !folded.has(sk);
+                const sHead = m.sessions.length > 1 && s.workspaces.length > 1;
+                const sopen = !sHead || !folded.has(sk);
+                const ctx = [...(showMachines && chain ? [m.name] : []), ...(!sHead && sessionCount > 1 ? [s.name] : [])];
                 return (
                   <div className="sess" key={sk}>
-                    <button type="button" className="proj-head sess-head" style={{ paddingLeft: 22 }} aria-expanded={sopen} onClick={() => fold(sk)}>
-                      <span className="chev">{sopen ? '▾' : '▸'}</span><span className="proj-name"><Hl text={s.name} words={words} /></span><span className="proj-n">{s.count}</span>
-                    </button>
-                    {sopen && s.workspaces.map((w) => workspace(w, m.id, 2, ''))}
+                    {sHead && (
+                      <button type="button" className="proj-head sess-head" style={{ paddingLeft: 8 + base * 12 }} aria-expanded={sopen} onClick={() => fold(sk)}>
+                        <span className="chev">{sopen ? '▾' : '▸'}</span><span className="proj-name"><Hl text={s.name} words={words} /></span><span className="proj-n">{s.count}</span>
+                      </button>
+                    )}
+                    {sopen && s.workspaces.map((w) => workspace(w, m.id, base + (sHead ? 1 : 0), false, ctx))}
                   </div>
                 );
               })}
@@ -172,7 +197,7 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
                 <span className="chev">{open ? '▾' : '▸'}</span><span className="proj-name"><Hl text={g.name} words={words} /></span><span className="proj-n">{g.rows.length}</span>
                 {renderGroupExtra?.(g)}
               </button>
-              {open && g.rows.map((r, ri) => entry(r, ri === g.rows.length - 1 ? '└─' : '├─', 0, false))}
+              {open && g.rows.map((r, ri) => entry(r, ri === g.rows.length - 1 ? '└─' : '├─', 0))}
             </section>
           );
         })}
