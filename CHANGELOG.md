@@ -6,6 +6,9 @@
 - `klark msg send` to a working or blocked agent now queues the message instead of typing it into a turn or onto a dialog (#34). It prints `queued <id>`; the session's server types it when the agent is idle, in order, one message at a time. The queue is durable (`<state dir>/msg-queue/`). `klark msg queue [--json]` lists it, `klark msg queue cancel <id>` drops one, and a message not delivered within 24 hours expires with a note in the sender's `klark msg log`. `--now` keeps the old immediate delivery; `--wait` and `--task` are unchanged.
 - Broadcast filters (#71): `klark msg send --all|--all-sessions --status idle|working|blocked|any` picks recipients by state, `--fyi` sends information only (no reply hint, ends `(FYI, no reply needed)`), and `--when-idle` queues the message for busy recipients and delivers it as each goes idle.
 
+### Changed
+- Hub sidebar (`@muthuishere/klark-hub-ui` `Sidebar`) looks like the terminal spaces tree: agents under their folder with `├─ └─` tree lines. The search box is sticky and ranks as you type (exact, then prefix, substring, fuzzy), keeps each match under its folder, highlights the matched text, opens the top match on Enter and clears on Esc. With no search, the most recently opened agent comes first (a small list kept in the Sidebar's `store`). Props are unchanged (#72).
+
 ## 0.12.0
 
 ### Added
@@ -41,6 +44,7 @@
 ### Fixed
 - An unknown key in a hook (`[[hooks.start]]` / `[[hooks.stop]]`), such as one a newer klark added, is now ignored with an "unknown config key" warning instead of failing the whole config.toml. klark 0.11.6 and 0.11.7 refuse such a key, and the file then loads as defaults: every setting, not only hooks. So the `notify` key from 0.11.7 blanks a 0.11.6 client or server until it is updated. When the jobs → hooks tab finds no hooks and the config has a problem, it now names the problem and the klark version instead of "no hooks".
 
+
 ### Changed
 - Links in panes underline when the mouse is over them and open on a plain click; Ctrl+click still works. A click that is not on a link is unchanged.
 - Agents are named automatically. An agent pane that has no name gets one from the folder it works in (for a linked git worktree, the worktree's folder): lowercased, other characters turned into `-`, at most 32 characters, prefixed with the agent kind when it would not start with a letter, and `-2`, `-3`, … when another pane already uses it. `klark msg ls` addresses now say which agent is which (`laptop/work/klark` instead of `laptop/work/w6:p1`). A name set with `klark msg name`, `klark agent rename` or `agent start --name` is never replaced, and clearing a name (`klark agent rename <target> --clear`) keeps it cleared until that agent leaves the pane. Pane ids still work as targets everywhere.
@@ -74,6 +78,7 @@
 - One-line install: `curl -fsSL https://muthuishere.github.io/klark/install.sh | sh` (or `wget -qO- … | sh`) on macOS and Linux, and `install.cmd` on Windows (one `curl` line in Command Prompt; see the Install page). They pick the right build from the latest release, check its sha256, install without admin or root and fix up PATH. The docs have a new Quick start page.
 - `klark server` installs and keeps up to date the klark skill for your agents. It writes `skills/klark/SKILL.md` under `~/.claude` (Claude Code) and `~/.agents` only when those folders already exist, replaces only a klark skill file, and leaves every other skill alone. What it installed is recorded in `~/.config/klark/versions.txt`; the skill is rewritten only when the klark version changes.
 
+
 ### Changed
 - The release version now comes from the git tag (`v0.9.5.5` is `0.9.5+5`) instead of being typed into the build, and is what `versions.txt` records.
 - Docs: the skill and messaging pages describe the auto-install and the messaging options.
@@ -105,6 +110,7 @@
 - Hub branding: `Hub:Brand:Name`, `Hub:Brand:Tagline` and `Hub:Brand:Logo` (or `Hub__Brand__*` in Docker) set the hub's name, tagline under the name, and logo/tab icon.
 - `klark hub connect` runs in the background (log in `hub-<name>.log`; `--foreground` to stay attached). `klark hub stop` ends it.
 
+
 ### Changed
 - An image picked in the hub is uploaded to the machine and shown as an attachment. It goes to the agent with your next message, or on its own if you send with no text. It used to be sent the moment you picked it.
 - The hub you connect to becomes the default, and klark keeps one hub connection at a time: connecting to one stops the background connection to any other.
@@ -132,6 +138,7 @@ This is a hotfix release for v0.9.4. See the v0.9.4 notes for the full feature r
 ### Added
 - `herdr plugin update` updates plugins installed from GitHub, all at once or by name. Running plugin panes keep working on their old files, and new runs pick up the update without a config reload. Locally linked plugins are left alone. (#4245, thanks @JJLiebig)
 - Windows notifications stay in Notification Center. Clicking one jumps to its pane and brings the terminal window forward. (#4773, #4803, thanks @JJLiebig)
+
 
 ### Changed
 - An elevated Windows server now only accepts administrator clients by default. To let normal clients from the same account in, set `[server] allow_unelevated_clients = true` or start the server with `--allow-unelevated-clients`. Permission errors now say how to fix them, and sessions you can't reach show as unavailable instead of stopped. (#4717, #4769, #4777, #4779, thanks @JJLiebig)
@@ -200,6 +207,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - `terminal session control` accepts `terminal.mouse` events, so bridge clients can click buttons in apps that enable mouse reporting. (#4685)
 - Restored agents start one at a time, 100 ms apart by default, instead of all at once. Change the spacing with `[session] startup_per_agent_delay_ms`. (#4102, thanks @JJLiebig)
 
+
 ### Changed
 - Images render faster and more reliably. Local Ghostty receives image data through temporary files instead of terminal output. Popups and notifications crop images around themselves instead of hiding them. Images that scroll out of view stay loaded, so scrolling back no longer resends them. (#4561, #4652, #4686)
 - SSH connections request compression. On slow links, remote panes catch up after scrolling in a fraction of the time. (#4340)
@@ -245,6 +253,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Added Letta Code detection and native conversation restore, including default conversations. Its experimental integration is installed through `herdr integration install letta`, not the Settings integration list or JSON integration API. (#3106, #3107, thanks @just-cameron)
 - Hold Ctrl over a link to highlight it before opening it. Wrapped URLs and OSC 8 links remain clickable even when their beginning or end is outside the viewport. (#1282)
 - Sidebar token rules can now hide matching tokens and their separators with `hide = true`; rows disappear when no tokens remain. (#3925)
+
 
 ### Changed
 - Workspace keyboard navigation now spans connected machines in sidebar order, with a visible highlight before Enter switches machines. Collapsed machine and worktree groups remain navigable without accidentally sending actions to the wrong machine. (#3754)
@@ -304,6 +313,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Sidebar text and metadata tokens can now change color, boldness, and dimming based on their values, using ordered text or numeric rules. (#3693)
 - Custom themes can now define separate light and dark color overrides when automatic theme switching is enabled. (#2324, thanks @aneym)
 - `ui.pane_borders = "always"` can now frame a single pane when outer borders are enabled. `"auto"` keeps split-only borders, `"off"` hides them, and existing boolean values keep working. (#3234, thanks @rsmdt)
+
 
 ### Changed
 - Client updates can now leave compatible servers and their running agents untouched. Missing server features disable only the affected action instead of preventing connection. Servers older than endpoint generation 1 need a one-time upgrade. Replacing a remote server asks before stopping its pane processes, with No as the default answer; experimental handoff remains opt-in. (#3509)
@@ -376,6 +386,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Navigate-mode selection rows now use a dedicated per-theme cursor color, customizable via `theme.custom.selection_bg`, so the cursor stays distinguishable from the active Space and Agent highlight.
 - Copy mode now supports `B`, `E`, and `W` motions over whitespace-delimited big words. (#2270, thanks @jplew)
 - The plugin marketplace now discovers valid manifests at repository roots and subdirectories, groups multiple plugins under each repository, and publishes their versions and exact default-branch commits.
+
 
 ### Changed
 - Windows support is now generally available through stable releases and uses the stable update channel by default. Existing preview installs stay on preview until explicitly switched.
@@ -461,6 +472,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Added `workspace.move_block`, the `workspace.reordered` event, and atomic worktree-group reordering. (#1694)
 - Added a Simplified Chinese README. (#1990, thanks @patrick-xin)
 
+
 ### Changed
 - Experimental options are no longer exposed in the Settings TUI and remain available through the config file.
 - Agent status indicators now use the same static workspace marks across the sidebar, navigator, and mobile views, eliminating continuous spinner rendering while agents work.
@@ -542,6 +554,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Added `ui.prompt_new_workspace_name` to ask for a workspace name before interactive TUI creation.
 - Added macOS support for the `HERDR_AGENT=<agent>` foreground-process hint, allowing agents hidden behind host-visible wrappers such as `nono` to use the named agent's screen manifest. (#679)
 
+
 ### Changed
 - Agent commands now accept only a unique live agent name or the pane ID currently hosting that agent. Names are cleared when the occupant exits, is released, or is replaced. The old top-level `wait` commands were replaced by `agent wait` and `pane wait-output`, and `agent send` was replaced by `agent send-keys`.
 - The session navigator now uses connected tree glyphs, groups matches by workspace, and automatically selects the first result when a search begins. (#1611)
@@ -585,6 +598,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Copy mode now supports literal smart-case search with `/` and `?`, repeating with `n` and `N`, match highlighting, and tmux-style cross-line `w`/`b`/`e` word motions. (#1230)
 - Added Maki agent support. (#1301, #1302, thanks @tontinton)
 - Added a searchable, version-matched configuration reference and a troubleshooting guide covering duplicate terminal key events, modified-arrow shell bindings, updates, remote access, and logs. (#1116, #1370)
+
 
 ### Changed
 - Expanded Space and Agent sidebar entries now use a packed layout by default; set the corresponding `row_gap` to `1` to restore the previous spacing.
@@ -641,6 +655,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Added `ui.hide_tab_bar_when_single_tab` to hide the tab row when a workspace has one tab. (#448)
 - Added Japanese and Simplified Chinese website docs.
 
+
 ### Changed
 - The mobile switcher now starts from an agents-first summary and renders worktrees as a tree, making narrow terminals easier to scan.
 - macOS prefix input-source switching now runs on the foreground client, so non-Latin input sources are restored reliably after prefix mode. (#774, #1016, thanks @ppggff)
@@ -694,6 +709,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Added `HERDR_AGENT=<agent>` as a Linux foreground-process hint for agents hidden behind wrappers such as VMs, Bubblewrap, or `fence`, allowing Herdr to use the named agent's screen manifest when `/proc` cannot expose the real command. (#679)
 - Added `ui.pane_borders` and `ui.pane_gaps` to make split pane dividers and spacing configurable. (#271)
 
+
 ### Changed
 - Removed the Agents panel workspace/all filter. The panel now always shows all agents, defaults to grouped-by-space ordering, and can switch to priority ordering with `ui.agent_panel_sort = "priority"`. (#318)
 - User keybindings now displace conflicting built-in defaults during config load, so overriding a default binding no longer leaves both actions attached to the same key. (#747)
@@ -732,6 +748,7 @@ This is a hotfix release for v0.9.2. See the v0.9.2 notes for the full feature r
 - Added supporting plugin host APIs for `pane.current`, `pane.process_info`, `client.window_title.set/clear`, `layout.export/apply`, plugin pane placement, plugin invocation context/env injection, and plugin pane ownership across `pane.move`.
 - Added `pane.move` and `herdr pane move` to relocate a running pane into another tab, a new tab, or a new workspace without restarting its terminal process. (#299)
 - Tabs containing a zoomed pane are now marked in the tab bar so the zoom state is visible from other tabs.
+
 
 ### Changed
 - Bumped the client/server protocol version to 14 for `pane.move` compatibility. (#299)
@@ -793,6 +810,7 @@ This is a hotfix release for v0.6.9. See the v0.6.9 notes for the full feature r
 - Added `herdr pane zoom` and the `pane.zoom` socket API to toggle, set, or clear tab-local pane zoom from scripts and integrations.
 - Added toast ergonomics controls for delayed agent notifications, in-app toast placement, copied-to-clipboard feedback, and the `notification.show` socket API with `herdr notification show` and optional `none`, `done`, or `request` sounds. (#486)
 
+
 ### Changed
 - OpenCode installed with the current Herdr plugin now reports lifecycle state directly instead of relying on screen manifest detection. Kimi Code CLI `0.14.0` or newer now reports full lifecycle state through hooks, including interrupts. Droid and Qoder CLI now report native session identity while leaving lifecycle state to screen manifest detection.
 
@@ -819,6 +837,7 @@ This is a hotfix release for v0.6.7, prioritizing a server-crash fix for panes t
 - Added `ui.right_click_passthrough_modifier` so a configured modifier such as `ctrl` can forward right-click hold and drag gestures to mouse-reporting pane apps while normal right-click still opens Herdr's pane menu. (#148)
 - Added Kilo Code CLI automatic detection for idle, working, and blocked terminal states. (#270)
 - Added `herdr integration install copilot` for GitHub Copilot CLI hooks that report native session ids through Herdr's socket API. Copilot state still comes from Herdr's screen detection because Copilot hooks do not provide complete lifecycle coverage. When native agent session restore is enabled, Herdr can resume Copilot panes with `copilot --resume=<id>`. (#232, #386, thanks @LaneBirmingham)
+
 
 ### Changed
 - Native agent session restore is now enabled by default for supported panes with current official integrations. Set `[session] resume_agents_on_restore = false` to disable it.
@@ -1015,6 +1034,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Added `ui.prompt_new_tab_name = false` for creating new tabs immediately with generated names instead of opening the rename dialog. (#123)
 - Added optional `keys.edit_scrollback` to open the focused pane's retained scrollback in `$EDITOR` inside a temporary zoomed pane. (#122)
 
+
 ### Changed
 - Renamed the focused pane fullscreen keybinding to `keys.zoom`; `keys.fullscreen` remains supported as a legacy alias.
 
@@ -1035,6 +1055,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Added `ui.toast.delivery = "system"` for OS-level background notifications, using `notify-send` on Linux and `terminal-notifier` or `osascript` on macOS.
 - Added light variants for Catppuccin, Tokyo Night, Gruvbox, One, Solarized, Kanagawa, and Rosé Pine themes.
 - Added `ui.mouse_capture = false` for tmux-style mouse behavior, letting the terminal handle normal clicks while still forwarding mouse input to pane apps that request it.
+
 
 ### Changed
 - Moved experimental settings into `[experimental]`.
@@ -1057,6 +1078,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Added an optional `keys.open_notification_target` binding for jumping to the pane behind the current notification.
 - Added optional `keys.previous_agent` and `keys.next_agent` bindings for cycling through sidebar agent entries.
 
+
 ### Changed
 - Scrolling over the tab bar now switches tabs directly, including overflowing tab bars.
 
@@ -1077,6 +1099,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 ### Added
 - Added ANSI-formatted pane reads to the CLI and socket API with `herdr pane read --format ansi` / `--ansi`, preserving colors and styles for visible and recent pane output.
 
+
 ### Changed
 - The agents panel now highlights the currently focused agent entry, matching the active workspace styling. (#84, thanks @soomtong)
 
@@ -1090,6 +1113,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 ### Added
 - Added the `vesper` built-in theme. (#71, thanks @nexxeln)
 - Added `herdr --remote <ssh-target>`, so you can use Herdr as a thin client for remote servers without SSHing in first. Herdr connects over SSH, bootstraps a matching remote `herdr` binary when needed, starts the remote server automatically, and streams an efficient terminal view back to your local terminal.
+
 
 ### Changed
 - Updated the bundled `libghostty-vt` engine and removed the custom Linux C++ runtime link workaround from static builds.
@@ -1123,6 +1147,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Added named persistent sessions, so you can keep separate herdr environments for different projects or contexts while sharing the same global config. See the docs for the full session CLI. (#57, thanks @fbettag)
 - Added `herdr status`, `herdr status server`, and `herdr status client` to inspect the local client, running server, protocol compatibility, socket path, and whether a restart is needed.
 
+
 ### Changed
 - Focused panes can now still alert you through terminal notifications when the herdr terminal window is unfocused, so active work does not go quiet just because you switched to another app.
 
@@ -1150,6 +1175,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Herdr now writes separate capped support logs for app, client, and server modes, making persistent-session issue reports easier to diagnose without unbounded log growth.
 - The bundled opencode plugin now reports question prompts as blocked while waiting for user input, then returns to working or idle when answered or dismissed. Question prompts are also detected by the default terminal-screen heuristics. (#51, thanks @mspiegel31)
 
+
 ### Changed
 - Routine API request traces now log at debug level by default, making normal support logs smaller and easier to read while preserving detailed traces when debug logging is enabled.
 
@@ -1172,6 +1198,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Added the thin client and headless server as first-class product components, including auto-detect launch, explicit `herdr client`, and `herdr server stop`.
 - Sessions now restore cleanly after full restart, preserving workspaces, tabs, panes, and running process state.
 - Multi-client attach is now supported. Multiple clients can connect to the same shared session.
+
 
 ### Changed
 - In persistence mode, in-app quit actions now detach the current client by default instead of shutting down the whole background server.
@@ -1246,6 +1273,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - The global menu now includes a manual **reload keybinds** action, so you can apply `config.toml` keybinding changes without restarting herdr.
 - The socket API and CLI now expose a `done` agent status, including `herdr wait agent-status --status done`, so automation can distinguish finished agent runs from panes that are merely idle.
 
+
 ### Changed
 - Session state is now saved automatically with a debounce while you work, so recent workspace, tab, pane, and sidebar changes are preserved more reliably even if herdr exits unexpectedly.
 
@@ -1255,6 +1283,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Default numbered tabs now stay auto-named when you keep or rename them back to their numeric label, so generated tab numbering stays compact and predictable.
 
 ## [0.4.4] - 2026-04-08
+
 
 ### Changed
 - The expanded sidebar can now be split into resizable workspace and agent sections with a draggable divider, and that section sizing is preserved across restarts.
@@ -1276,6 +1305,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 ### Added
 - The expanded sidebar agent panel can now switch between the current workspace and all workspaces, so you can scan and jump to agents across the whole session.
 - The collapsed sidebar now shows compact per-pane agent indicators, so you can keep an eye on agent activity without reopening the full sidebar.
+
 
 ### Changed
 - The sidebar now handles larger workspace sets more cleanly: the workspace section has headers, its own scrolling, better-aligned drag/drop slots, and manual width changes persist across restarts. Double-clicking the divider resets it to the configured default width.
@@ -1312,6 +1342,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 
 ## [0.3.2] - 2026-04-03
 
+
 ### Changed
 - The global launcher now surfaces update-related actions more clearly: when release notes are available you can open **What's New**, and when an update has been downloaded you can **quit to apply update** directly from the menu.
 - Release notes are now retained as the latest available notes after you dismiss the startup modal, so you can reopen them later from the UI instead of only seeing them once.
@@ -1323,6 +1354,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 
 ### Added
 - New tabs now open directly into the rename flow, with the default tab name prefilled and replaced on first type so you can name tabs as you create them.
+
 
 ### Changed
 - Polished modal layout and spacing across onboarding, settings, keybind help, and release notes so overlays feel more consistent and their content/actions line up more cleanly.
@@ -1365,6 +1397,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 
 ## [0.2.3] - 2026-03-31
 
+
 ### Changed
 - Mouse wheel handling now follows the tmux/Ghostty model more closely: fullscreen apps receive wheel input when they own scrolling, while herdr keeps host scrollback for panes that are behaving like a normal terminal transcript.
 - Pane scrollbars now only appear when herdr has real host scrollback for that pane, instead of implying a host-managed scroll position for app-owned scrolling.
@@ -1387,6 +1420,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Herdr now checks for updates at startup and periodically while it stays open, so long-running sessions can still discover new releases without a restart cycle.
 - Added a lightweight bottom-right toast when an update has been downloaded and is ready, with a simple restart-to-use-it flow.
 
+
 ### Changed
 - Rendering is now driven more directly by app events instead of relying as much on polling, which makes the UI feel snappier and cuts unnecessary redraw work.
 
@@ -1404,6 +1438,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Added a settings popup with mouse support for changing themes, sound alerts, and toast notifications from inside herdr.
 - Added 9 built-in themes: catppuccin, tokyo night, dracula, nord, gruvbox, one dark, solarized, kanagawa, and rosé pine.
 - Added interactive pane scrollbars, manual sidebar resizing, and upstream git ahead/behind indicators in the workspace sidebar.
+
 
 ### Changed
 - Redesigned the sidebar into a two-section layout that separates workspace-level triage from per-agent detail, making it easier to supervise multiple agents in parallel.
@@ -1426,6 +1461,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 - Added configurable keybindings for all navigate mode actions: new workspace, rename workspace, close workspace, resize mode, and toggle sidebar. See the [configuration docs](https://herdr.dev/docs/configuration/) for the full key reference.
 - Added configuration validation with startup diagnostics. Invalid key combinations or duplicate bindings now fall back to safe defaults with a visible warning.
 
+
 ### Changed
 - **Breaking:** Default prefix key changed from `ctrl+s` to `ctrl+b` to avoid common terminal flow control conflicts.
 - Workspaces now derive their identity from the repository or folder of their root pane, updating automatically as you navigate. Custom names act as overrides rather than static labels.
@@ -1441,6 +1477,7 @@ This is a hotfix for v0.6.3. See the v0.6.3 notes for the full feature release.
 ### Added
 - Added optional sound notifications for agent state changes, including a completion chime when background work finishes and an alert when an agent needs input.
 - Added per-agent sound overrides under `[ui.sound.agents]`, so you can mute or enable notifications by agent instead of using one global setting. Droid notifications are muted by default.
+
 
 ### Changed
 - Request alerts now play even when the agent is in the active workspace, while completion sounds remain limited to background workspaces.
