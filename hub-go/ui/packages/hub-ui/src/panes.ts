@@ -60,20 +60,90 @@ export function matches(r: Row, words: string[]): boolean {
   return words.every((w) => hay.includes(w.toLowerCase()));
 }
 
-/** Sidebar grouping: by project folder, needs-you first. */
-export function groupRows(rows: Row[], filter: string, showAll: boolean): Group[] {
-  const words = filter.split(/\s+/).filter(Boolean);
-  const kept = rows.filter((r) => (showAll || isAgent(r.pane)) && matches(r, words));
-  const by = new Map<string, Row[]>();
-  for (const r of kept) {
-    const k = folderName(paneCwd(r.pane));
-    by.set(k, [...(by.get(k) ?? []), r]);
+/** Match quality of one word in a text: exact 1000, prefix 800, word prefix 700, substring 500, fuzzy (in-order letters) 100-300; 0 = none. */
+export function matchScore(text: string, word: string, fuzzy = true): number {
+  const t = text.toLowerCase(), w = word.toLowerCase();
+  if (!w || !t) return 0;
+  if (t === w) return 1000;
+  if (t.startsWith(w)) return 800;
+  const at = t.indexOf(w);
+  if (at > 0) return /[\s/_.:-]/.test(t[at - 1]) ? 700 : 500;
+  if (!fuzzy || w.length < 3) return 0;
+  let j = 0, gaps = 0, last = -1;
+  for (let k = 0; k < t.length && j < w.length; k++) if (t[k] === w[j]) { if (last >= 0 && k > last + 1) gaps++; last = k; j++; }
+  return j === w.length ? Math.max(100, 300 - gaps * 40 - (t.length - w.length)) : 0;
+}
+
+/** Fields a word is searched in, best-weighted first: the visible name and folder count most; the rest only match by substring. */
+function fields(r: Row): Array<[string, number, boolean]> {
+  const p = r.pane;
+  return [
+    [displayName(p), 1, true], [folderName(paneCwd(p)), 0.9, true], [paneAgent(p), 0.6, false],
+    [r.session, 0.5, false], [r.machineName, 0.5, false], [paneStatus(p), 0.4, false], [p.title ?? '', 0.4, false], [paneCwd(p), 0.3, false], [p.pane_id, 0.2, false],
+  ];
+}
+
+/** Rank of a row for the search words (every word must match somewhere; the weakest word decides, the rest add a little). 0 = no match. */
+export function rowScore(r: Row, words: string[]): number {
+  if (!words.length) return 1;
+  const fs = fields(r);
+  const per = words.map((w) => Math.max(0, ...fs.map(([t, k, fz]) => matchScore(t, w, fz) * k)));
+  if (per.some((x) => x === 0)) return 0;
+  return Math.min(...per) + per.reduce((a, b) => a + b, 0) / (per.length * 100);
+}
+
+/** Pieces of text with the matched parts flagged, for <mark>. Every word is highlighted where it occurs as a substring. */
+export function highlight(text: string, words: string[]): Array<{ text: string; hit: boolean }> {
+  const lower = text.toLowerCase();
+  const on = new Array<boolean>(text.length).fill(false);
+  for (const w of words.map((x) => x.toLowerCase()).filter(Boolean)) {
+    for (let at = lower.indexOf(w); at >= 0; at = lower.indexOf(w, at + w.length)) for (let k = at; k < at + w.length; k++) on[k] = true;
   }
-  const rank = (rs: Row[]) => Math.max(...rs.map((r) => statusRank(paneStatus(r.pane))));
-  return [...by.entries()]
-    .map(([key, rs]) => ({
-      key, name: key, path: paneCwd(rs[0].pane),
-      rows: rs.slice().sort((a, b) => statusRank(paneStatus(b.pane)) - statusRank(paneStatus(a.pane)) || displayName(a.pane).localeCompare(displayName(b.pane))),
-    }))
-    .sort((a, b) => rank(b.rows) - rank(a.rows) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const out: Array<{ text: string; hit: boolean }> = [];
+  for (let k = 0; k < text.length; k++) {
+    if (out.length && out[out.length - 1].hit === on[k]) out[out.length - 1].text += text[k];
+    else out.push({ text: text[k], hit: on[k] });
+  }
+  return out;
+}
+
+/** Recently touched agents: key "machine/pane" -> unix ms. Kept small in the Storage ("recent"). */
+export const recentKey = (machine: string, pane: string) => `${machine}/${pane}`;
+export const RECENT_MAX = 40;
+export function parseRecent(raw: string | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const line of (raw ?? '').split('\n')) {
+    const [k, t] = line.split('\t');
+    if (k && Number(t) > 0) out[k] = Number(t);
+  }
+  return out;
+}
+export function touchRecent(prev: Record<string, number>, machine: string, pane: string, now = Date.now()): Record<string, number> {
+  const all = { ...prev, [recentKey(machine, pane)]: now };
+  return Object.fromEntries(Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, RECENT_MAX));
+}
+export const serializeRecent = (r: Record<string, number>) => Object.entries(r).map(([k, t]) => `${k}\t${t}`).join('\n');
+
+/**
+ * Sidebar grouping: by project folder. With a search: best match first (groups ranked by their best row; a matching row always keeps its group).
+ * Without: the most recently touched (`recent`) first, then needs-you, then name.
+ */
+export function groupRows(rows: Row[], filter: string, showAll: boolean, recent: Record<string, number> = {}): Group[] {
+  const words = filter.split(/\s+/).filter(Boolean);
+  const at = (r: Row) => recent[recentKey(r.machineId, r.pane.pane_id)] ?? 0;
+  const scored = rows.filter((r) => showAll || isAgent(r.pane)).map((r) => ({ r, s: rowScore(r, words) })).filter((x) => x.s > 0);
+  const by = new Map<string, typeof scored>();
+  for (const x of scored) {
+    const k = folderName(paneCwd(x.r.pane));
+    by.set(k, [...(by.get(k) ?? []), x]);
+  }
+  const byName = (a: Row, b: Row) => displayName(a.pane).localeCompare(displayName(b.pane));
+  const rowOrder = (a: { r: Row; s: number }, b: { r: Row; s: number }) =>
+    b.s - a.s || at(b.r) - at(a.r) || statusRank(paneStatus(b.r.pane)) - statusRank(paneStatus(a.r.pane)) || byName(a.r, b.r);
+  const groups = [...by.entries()].map(([key, xs]) => {
+    const sorted = xs.slice().sort(rowOrder);
+    return { key, name: key, path: paneCwd(sorted[0].r.pane), rows: sorted.map((x) => x.r), best: sorted[0].s, last: Math.max(...xs.map((x) => at(x.r))), rank: Math.max(...xs.map((x) => statusRank(paneStatus(x.r.pane)))) };
+  });
+  groups.sort((a, b) => b.best - a.best || b.last - a.last || b.rank - a.rank || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  return groups.map(({ key, name, path, rows }) => ({ key, name, path, rows }));
 }

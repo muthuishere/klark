@@ -28,13 +28,22 @@ commands:
   ls [--local] [--json]                  agents in every running session, worktrees included (+ the hub's, unless --local):
                                          address, status, kind, main checkout or worktree, parent, folder, title
   send [--from <addr>] [--json] <to> <text...>
-                                         deliver a message as a prompt to another agent
+                                         deliver a message as a prompt to another agent; to a working
+                                         or blocked agent it is queued (prints the id) and typed when
+                                         the agent is idle, in order
   send --wait-reply <secs> <to> <text...>
                                          send, then wait for the answer and print it
                                          (works outside a klark pane: shells, scripts, other agents)
   send --wait <secs> <to> <text...>      wait until the agent is idle (not working, not on a dialog), then send
   send --all [--json] <text...>          every other agent in this session (worktrees included)
   send --all-sessions [--json] <text...> every other agent in every running session on this machine
+  send --all|--all-sessions --status idle|working|blocked|any <text...>
+                                         only the agents in that state (default any)
+  send --fyi <to|--all> <text...>        information only: no reply hint, says \"(FYI, no reply needed)\"
+  send --when-idle --all <text...>       a busy agent gets it queued and receives it when it is idle
+  send --now <to> <text...>              type it now, even into a working agent (default: queue)
+  queue [--json]                         messages waiting for a busy agent (id, target, age)
+  queue cancel <id>                      drop a queued message
   send --task <id|new> [--owner U] [--parent P] [--correlation C] [--wait-reply <secs>] <to> <text...>
                                          a durable task: recorded in SQLite, answered with
                                          reply --task, read with klark task get/wait (prints the id)
@@ -67,6 +76,7 @@ pub fn run(args: &[String]) -> ! {
         "whoami" => cmd_whoami(rest),
         "ls" | "list" => cmd_ls(rest),
         "send" => cmd_send(rest),
+        "queue" => cmd_queue(rest),
         "reply" => cmd_reply(rest),
         "deliver" => cmd_deliver(rest),
         "log" => cmd_log(rest),
@@ -229,6 +239,8 @@ pub(crate) enum Frame<'a> {
     /// A durable task (klark#25): `[klark msg from <from>] [task <id>] <text>`
     /// plus the hint to answer it with `klark msg reply --task <id>`.
     Task(&'a str),
+    /// Information only (klark#71): no reply hint, and the text says so.
+    Fyi,
 }
 
 impl Frame<'_> {
@@ -237,6 +249,7 @@ impl Frame<'_> {
             Frame::Msg => format_prompt(from, text),
             Frame::Hook(name) => format_hook_notice(name, text),
             Frame::Task(id) => format_task_prompt(from, id, text),
+            Frame::Fyi => format_fyi_prompt(from, text),
         }
     }
 }
@@ -246,6 +259,11 @@ pub fn format_task_prompt(from: &str, id: &str, text: &str) -> String {
     format!(
         "[klark msg from {from}] [task {id}] {text}\n(when done, answer it with: klark msg reply --task {id} \"<result>\")"
     )
+}
+
+/// The prompt an agent sees for `--fyi`: no reply hint.
+pub fn format_fyi_prompt(from: &str, text: &str) -> String {
+    format!("[klark msg from {from}] {text}\n(FYI, no reply needed)")
 }
 
 /// The prompt an agent sees for a hook notice.
@@ -903,10 +921,13 @@ fn cmd_send(args: &[String]) -> R<()> {
             "--owner",
             "--parent",
             "--correlation",
+            "--status",
         ],
-        &["--json", "--all", "--all-sessions"],
+        &["--json", "--all", "--all-sessions", "--now", "--fyi", "--when-idle"],
     )?;
     let wait = wait_secs(&a)?;
+    check_send_flags(&a)?;
+    let frame = if a.has("--fyi") { Frame::Fyi } else { Frame::Msg };
     if a.has("--task") && (a.has("--all") || a.has("--all-sessions")) {
         return Err(Fail::Usage("--task goes to one agent, not --all".into()));
     }
@@ -949,8 +970,68 @@ fn cmd_send(args: &[String]) -> R<()> {
         return send_task(&a, to, &from, &text, &id, wait_reply);
     }
     let seen = tail_log(&data_dir(), usize::MAX).len();
-    let (to_addr, outcome) = send(to, &from, &text);
+    // A busy or blocked agent gets the message queued, not typed into its
+    // turn or onto its dialog (klark#34); `--now` types it anyway.
+    let may_queue = !a.has("--now") && wait.is_none();
+    let mut queued: Option<crate::msg_queue::Item> = None;
+    let (to_addr, outcome) = 'sent: {
+        if may_queue {
+            if let Some(t) = local_agent_for(to) {
+                if crate::msg_queue::must_wait(&t.status) {
+                    match queue_for(&t, &from, &text, frame) {
+                        Ok(item) => {
+                            queued = Some(item);
+                            break 'sent (t.address.clone(), Ok(()));
+                        }
+                        Err(e) => break 'sent (t.address.clone(), Err(e)),
+                    }
+                }
+            }
+        }
+        let (to_addr, route, outcome) = send_routed(to, &from, &text, frame);
+        // The screen can show a dialog before the agent's status says so.
+        if may_queue && outcome.as_ref().is_err_and(|e| e.contains("agent_blocked")) {
+            if let Some((session, pane)) = route {
+                match crate::msg_queue::enqueue(
+                    &crate::msg_queue::queue_dir(),
+                    crate::msg_queue::now_ms(),
+                    &to_addr,
+                    &session,
+                    &pane,
+                    &from,
+                    &text,
+                    frame_name(frame),
+                ) {
+                    Ok(item) => {
+                        log_queued(&item);
+                        queued = Some(item);
+                        break 'sent (to_addr, Ok(()));
+                    }
+                    Err(e) => break 'sent (to_addr, Err(e)),
+                }
+            }
+        }
+        (to_addr, outcome)
+    };
     let json = a.has("--json");
+    if let (Some(item), Ok(())) = (&queued, &outcome) {
+        if json {
+            println!(
+                "{}",
+                json!({"delivered": false, "queued": true, "id": item.id, "to": to_addr, "from": from})
+            );
+        } else {
+            println!(
+                "queued {} for {to_addr}: it is busy, the message is typed when it is idle (klark msg queue)",
+                item.id
+            );
+        }
+        if let Some(secs) = wait_reply {
+            let reply = wait_for_reply(&data_dir(), seen, &from, secs)?;
+            println!("{}", reply.text);
+        }
+        return Ok(());
+    }
     if let (Ok(()), Some(secs)) = (&outcome, wait_reply) {
         let reply = wait_for_reply(&data_dir(), seen, &from, secs)?;
         if json {
@@ -1184,22 +1265,167 @@ fn wait_until_idle(to: &str, secs: u64) -> R<()> {
     }
 }
 
+fn frame_name(frame: Frame) -> &'static str {
+    match frame {
+        Frame::Fyi => crate::msg_queue::FRAME_FYI,
+        _ => crate::msg_queue::FRAME_MSG,
+    }
+}
+
+fn check_send_flags(a: &Args) -> R<()> {
+    let all = a.has("--all") || a.has("--all-sessions");
+    if let Some(s) = a.value("--status") {
+        if !all {
+            return Err(Fail::Usage("--status goes with --all or --all-sessions".into()));
+        }
+        if !matches!(s.as_str(), "idle" | "working" | "blocked" | "any") {
+            return Err(Fail::Usage(format!(
+                "--status {s}: use idle, working, blocked or any"
+            )));
+        }
+    }
+    if a.has("--now") && a.has("--when-idle") {
+        return Err(Fail::Usage("--now and --when-idle contradict each other".into()));
+    }
+    if a.has("--now") && a.value("--wait").is_some() {
+        return Err(Fail::Usage("--now and --wait contradict each other".into()));
+    }
+    if a.has("--fyi") && (a.has("--task") || a.value("--wait-reply").is_some()) {
+        return Err(Fail::Usage("--fyi expects no reply: not with --task or --wait-reply".into()));
+    }
+    Ok(())
+}
+
+/// The agents `send --all[-sessions]` reaches: every other agent in this
+/// session (or every session), narrowed by `--status`.
+fn select_targets(
+    agents: &[LocalAgent],
+    my_session: &str,
+    my_pane: Option<&str>,
+    every_session: bool,
+    status: &str,
+) -> Vec<LocalAgent> {
+    agents
+        .iter()
+        .filter(|l| every_session || l.session == my_session)
+        .filter(|l| !(l.session == my_session && my_pane == Some(l.pane_id.as_str())))
+        .filter(|l| crate::msg_queue::status_matches(status, &l.status))
+        .cloned()
+        .collect()
+}
+
+/// The local agent an address names, when it resolves to one on this machine.
+fn local_agent_for(to: &str) -> Option<LocalAgent> {
+    let machine = my_machine();
+    let addr = parse_address(to).ok()?;
+    if addr.machine.as_deref().is_some_and(|m| m != machine) {
+        return None;
+    }
+    let local = local_agents(&machine);
+    match resolve(&addr, &local, &machine) {
+        Ok(Route::Local { session, agent }) => local
+            .into_iter()
+            .find(|l| l.session == session && l.pane_id == agent),
+        _ => None,
+    }
+}
+
+fn queue_for(
+    t: &LocalAgent,
+    from: &str,
+    text: &str,
+    frame: Frame,
+) -> Result<crate::msg_queue::Item, String> {
+    let item = crate::msg_queue::enqueue(
+        &crate::msg_queue::queue_dir(),
+        crate::msg_queue::now_ms(),
+        &t.address,
+        &t.session,
+        &t.pane_id,
+        from,
+        text,
+        frame_name(frame),
+    )?;
+    log_queued(&item);
+    Ok(item)
+}
+
+fn log_queued(item: &crate::msg_queue::Item) {
+    log("queued", &item.from, &item.to, &item.text, None);
+}
+
+/// The server's drainer types one queued message.
+pub(crate) fn deliver_queued(item: &crate::msg_queue::Item) -> Result<(), String> {
+    let frame = if item.frame == crate::msg_queue::FRAME_FYI { Frame::Fyi } else { Frame::Msg };
+    deliver_framed(&item.session, &item.pane, &item.from, &item.text, frame).map(|_| ())
+}
+
+/// What the drainer did, in the sender's message log.
+pub(crate) fn note_queue_event(event: &crate::msg_queue::Event) {
+    use crate::msg_queue::Event;
+    match event {
+        Event::Delivered(i) => log("sent", &i.from, &i.to, &i.text, None),
+        Event::Dropped(i, why) => log(
+            "sent",
+            &i.from,
+            &i.to,
+            &i.text,
+            Some(&format!("queued message {} not delivered: {why}", i.id)),
+        ),
+    }
+}
+
+fn cmd_queue(args: &[String]) -> R<()> {
+    if args.first().map(String::as_str) == Some("cancel") {
+        let id = match &args[1..] {
+            [id] => id,
+            _ => return Err(Fail::Usage("queue cancel <id>".into())),
+        };
+        return match crate::msg_queue::cancel(&crate::msg_queue::queue_dir(), id) {
+            Some(i) => {
+                println!("cancelled {} (to {}): {}", i.id, i.to, i.text);
+                Ok(())
+            }
+            None => Err(Fail::Error(format!("no queued message {id} (see: klark msg queue)"))),
+        };
+    }
+    let a = Args::parse(args, &[], &["--json"])?;
+    if !a.positional.is_empty() {
+        return Err(Fail::Usage("queue [--json] | queue cancel <id>".into()));
+    }
+    let items = crate::msg_queue::list(&crate::msg_queue::queue_dir());
+    if a.has("--json") {
+        println!("{}", serde_json::to_string(&items).unwrap_or_default());
+        return Ok(());
+    }
+    if items.is_empty() {
+        println!("no queued messages");
+    }
+    let now = crate::msg_queue::now_ms();
+    for i in items {
+        let age = crate::agent_lifecycle::format_duration(now.saturating_sub(i.queued_ms) / 1000);
+        println!("{}  {}  -> {}  from {}  ({age} ago)  {}", i.id, i.frame, i.to, i.from, ellipsize(&i.text, 60));
+    }
+    Ok(())
+}
+
 /// `send --all` / `send --all-sessions`: the same message to every other
 /// agent in this session (or every running session), worktrees included.
 fn broadcast(a: &Args, every_session: bool) -> R<()> {
     let text = text_of(&a.positional)?;
     let me = whoami();
     let from = a.value("--from").unwrap_or_else(|| me.address.clone());
-    let targets: Vec<LocalAgent> = local_agents(&me.machine)
-        .into_iter()
-        .filter(|l| every_session || l.session == me.session)
-        .filter(|l| !(l.session == me.session && me.pane_id.as_deref() == Some(l.pane_id.as_str())))
-        .collect();
+    let status = a.value("--status").unwrap_or_else(|| "any".into());
+    let frame = if a.has("--fyi") { Frame::Fyi } else { Frame::Msg };
+    let when_idle = a.has("--when-idle") && !a.has("--now");
+    let all = local_agents(&me.machine);
+    let targets = select_targets(&all, &me.session, me.pane_id.as_deref(), every_session, &status);
     if targets.is_empty() {
+        let what = if status == "any" { String::new() } else { format!(" {status}") };
         return Err(Fail::Error(if every_session {
-            "no other agents in any running session".into()
+            format!("no other{what} agents in any running session")
         } else {
-            format!("no other agents in session {}", me.session)
+            format!("no other{what} agents in session {}", me.session)
         }));
     }
     let mut failed = 0;
@@ -1212,21 +1438,35 @@ fn broadcast(a: &Args, every_session: bool) -> R<()> {
                 continue;
             }
         }
-        let (to, outcome) = send(&format!("{}/{}", t.session, t.pane_id), &from, &text);
-        let to = if outcome.is_ok() {
-            t.address.clone()
+        let mut queued: Option<crate::msg_queue::Item> = None;
+        let (to, outcome) = if when_idle && crate::msg_queue::must_wait(&t.status) {
+            match queue_for(t, &from, &text, frame) {
+                Ok(item) => {
+                    queued = Some(item);
+                    (t.address.clone(), Ok(()))
+                }
+                Err(e) => (t.address.clone(), Err(e)),
+            }
         } else {
-            to
+            let (to, _, outcome) = send_routed(
+                &format!("{}/{}", t.session, t.pane_id),
+                &from,
+                &text,
+                frame,
+            );
+            let to = if outcome.is_ok() { t.address.clone() } else { to };
+            (to, outcome)
         };
         if a.has("--json") {
             println!(
                 "{}",
-                json!({"delivered": outcome.is_ok(), "to": to, "from": from, "error": outcome.as_ref().err()})
+                json!({"delivered": outcome.is_ok() && queued.is_none(), "queued": queued.as_ref().map(|q| q.id.clone()), "to": to, "from": from, "error": outcome.as_ref().err()})
             );
         } else {
-            match &outcome {
-                Ok(()) => println!("delivered to {to}"),
-                Err(e) => println!("failed {to}: {e}"),
+            match (&outcome, &queued) {
+                (Ok(()), Some(q)) => println!("queued {} for {to}", q.id),
+                (Ok(()), None) => println!("delivered to {to}"),
+                (Err(e), _) => println!("failed {to}: {e}"),
             }
         }
         failed += usize::from(outcome.is_err());
@@ -1310,6 +1550,7 @@ fn send_routed(
             let r = match frame {
                 Frame::Msg => send_via_hub(&to, from, text),
                 Frame::Hook(name) => send_via_hub(&to, from, &format_hook_notice(name, text)),
+                Frame::Fyi => send_via_hub(&to, from, &format!("{text} (FYI, no reply needed)")),
                 Frame::Task(_) => Err(format!(
                     "{to}: tasks go to agents on this machine only (for now)"
                 )),
@@ -1415,7 +1656,7 @@ fn deliver_framed(
         .unwrap_or_else(|_| agent.to_string());
     let result = result.map(|(r, _)| r);
     let to = received_address(&my_machine(), session, agent, result.as_ref().ok());
-    if result.is_ok() && matches!(frame, Frame::Msg | Frame::Task(_)) {
+    if result.is_ok() && matches!(frame, Frame::Msg | Frame::Fyi | Frame::Task(_)) {
         if let Err(e) = record_sender(&data_dir(), session, &pane, from) {
             eprintln!("klark msg: could not record sender: {e}");
         }
@@ -2166,6 +2407,60 @@ mod tests {
             resolve(&old, &hooks_session, "m"),
             Ok(Route::Local { .. })
         ));
+    }
+
+    #[test]
+    fn fyi_drops_the_reply_hint() {
+        let t = format_fyi_prompt("m/s/a", "build is green");
+        assert_eq!(t, "[klark msg from m/s/a] build is green\n(FYI, no reply needed)");
+        assert!(!t.contains("reply:"));
+        assert!(Frame::Msg.prompt("m/s/a", "x").contains("(reply: klark msg reply"));
+        assert_eq!(Frame::Fyi.prompt("m/s/a", "build is green"), t);
+    }
+
+    #[test]
+    fn recipients_are_picked_by_status() {
+        let mut idle = agent("s", Some("a"), "p1");
+        idle.status = "idle".into();
+        let mut work = agent("s", Some("b"), "p2");
+        work.status = "working".into();
+        let mut blocked = agent("s", Some("c"), "p3");
+        blocked.status = "blocked".into();
+        let mut done = agent("s", Some("d"), "p4");
+        done.status = "done".into();
+        let mut other = agent("t", Some("e"), "p5");
+        other.status = "idle".into();
+        let me = agent("s", Some("me"), "p9");
+        let all = vec![idle, work, blocked, done, other, me];
+        let names = |status: &str, every: bool| -> Vec<String> {
+            select_targets(&all, "s", Some("p9"), every, status)
+                .into_iter()
+                .map(|l| l.name.unwrap())
+                .collect()
+        };
+        assert_eq!(names("any", false), ["a", "b", "c", "d"]);
+        assert_eq!(names("idle", false), ["a", "d"]);
+        assert_eq!(names("working", false), ["b"]);
+        assert_eq!(names("blocked", false), ["c"]);
+        assert_eq!(names("idle", true), ["a", "d", "e"]);
+    }
+
+    #[test]
+    fn send_flags_are_checked() {
+        let parse = |v: &[&str]| {
+            let v: Vec<String> = v.iter().map(|s| s.to_string()).collect();
+            Args::parse(
+                &v,
+                &["--status", "--wait", "--wait-reply", "--task"],
+                &["--all", "--now", "--fyi", "--when-idle"],
+            )
+            .unwrap()
+        };
+        assert!(check_send_flags(&parse(&["--all", "--status", "idle", "hi"])).is_ok());
+        assert!(check_send_flags(&parse(&["--status", "idle", "a", "hi"])).is_err());
+        assert!(check_send_flags(&parse(&["--all", "--status", "busy", "hi"])).is_err());
+        assert!(check_send_flags(&parse(&["--now", "--when-idle", "--all", "hi"])).is_err());
+        assert!(check_send_flags(&parse(&["--fyi", "--wait-reply", "5", "a", "hi"])).is_err());
     }
 
     fn agent(session: &str, name: Option<&str>, pane: &str) -> LocalAgent {

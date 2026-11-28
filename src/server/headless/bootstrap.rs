@@ -267,4 +267,10 @@ fn init_logging() {
             crate::housekeeping::run_daily();
             std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
         });
+    // Messages queued for busy agents (klark#34): typed when the agent is idle.
+    let session = crate::session::active_name()
+        .unwrap_or_else(|| crate::session::DEFAULT_SESSION_NAME.into());
+    let _ = std::thread::Builder::new()
+        .name("msg-queue".into())
+        .spawn(move || crate::msg_queue::run_drainer(session));
 }
