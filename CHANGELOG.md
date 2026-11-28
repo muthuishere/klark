@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Hub chat on a phone: opening an agent no longer visibly jumps while rows are measured (the list stays transparent until the bottom has settled, 300 ms at most), and the list no longer moves itself while you touch, wheel or coast through momentum scrolling. Scrolling up unpins at once instead of after 80 px.
+
 ## 0.12.0
 
 ### Added
