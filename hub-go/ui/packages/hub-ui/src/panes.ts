@@ -128,25 +128,22 @@ export const serializeRecent = (r: Record<string, number>) => Object.entries(r).
 
 /**
  * Sidebar grouping: by project folder. With a search: best match first (groups ranked by their best row; a matching row always keeps its group).
- * Without: the most recently touched (`recent`) first, then needs-you, then name.
+ * Without: the machine's own order, unchanged (opening an agent never reorders it; recents live in their own section).
  */
-export function groupRows(rows: Row[], filter: string, showAll: boolean, recent: Record<string, number> = {}): Group[] {
+export function groupRows(rows: Row[], filter: string, showAll: boolean): Group[] {
   const words = filter.split(/\s+/).filter(Boolean);
-  const at = (r: Row) => recent[recentKey(r.machineId, r.pane.pane_id)] ?? 0;
   const scored = rows.filter((r) => showAll || isAgent(r.pane)).map((r) => ({ r, s: rowScore(r, words) })).filter((x) => x.s > 0);
   const by = new Map<string, typeof scored>();
   for (const x of scored) {
     const k = folderName(paneCwd(x.r.pane));
     by.set(k, [...(by.get(k) ?? []), x]);
   }
-  const byName = (a: Row, b: Row) => displayName(a.pane).localeCompare(displayName(b.pane));
-  const rowOrder = (a: { r: Row; s: number }, b: { r: Row; s: number }) =>
-    b.s - a.s || at(b.r) - at(a.r) || statusRank(paneStatus(b.r.pane)) - statusRank(paneStatus(a.r.pane)) || byName(a.r, b.r);
+  const rowOrder = (a: { r: Row; s: number }, b: { r: Row; s: number }) => b.s - a.s; // stable: ties keep the natural order
   const groups = [...by.entries()].map(([key, xs]) => {
     const sorted = xs.slice().sort(rowOrder);
-    return { key, name: key, path: paneCwd(sorted[0].r.pane), rows: sorted.map((x) => x.r), best: sorted[0].s, last: Math.max(...xs.map((x) => at(x.r))), rank: Math.max(...xs.map((x) => statusRank(paneStatus(x.r.pane)))) };
+    return { key, name: key, path: paneCwd(sorted[0].r.pane), rows: sorted.map((x) => x.r), best: sorted[0].s };
   });
-  groups.sort((a, b) => b.best - a.best || b.last - a.last || b.rank - a.rank || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  groups.sort((a, b) => b.best - a.best);
   return groups.map(({ key, name, path, rows }) => ({ key, name, path, rows }));
 }
 
@@ -167,20 +164,19 @@ export function plainWorkspaceLabel(label: string | undefined, session: string, 
   return cut || `workspace ${number ?? ''}`.trim();
 }
 
-interface Stat { best: number; last: number; rank: number; name: string }
-const better = (a: Stat, b: Stat) => b.best - a.best || b.last - a.last || b.rank - a.rank || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+interface Stat { best: number }
+const better = (a: Stat, b: Stat) => b.best - a.best; // Array.sort is stable: ties keep the machine's natural order
 
 /**
  * The machine > session > workspace > worktree > agent tree for machines that send the hierarchy fields.
  * A matching agent keeps every ancestor (workspace, its main repo, session, machine). Ordered like `groupRows`:
- * best match first, else most recently touched, then needs-you, then name; a main checkout always stays above its own worktrees.
+ * best match first, else the machine's natural order; a main checkout always stays above its own worktrees.
  */
-export function buildHierarchy(items: MachineTree[], filter: string, showAll: boolean, recent: Record<string, number> = {}): { machines: MachineNode[]; flat: Row[] } {
+export function buildHierarchy(items: MachineTree[], filter: string, showAll: boolean): { machines: MachineNode[]; flat: Row[] } {
   const words = filter.split(/\s+/).filter(Boolean);
-  const at = (r: Row) => recent[recentKey(r.machineId, r.pane.pane_id)] ?? 0;
-  const rowStat = (r: Row, s: number): Stat => ({ best: s, last: at(r), rank: statusRank(paneStatus(r.pane)), name: displayName(r.pane) });
+  const rowStat = (_r: Row, s: number): Stat => ({ best: s });
   const stats = new Map<object, Stat>();
-  const merge = (xs: Stat[], name: string): Stat => ({ best: Math.max(0, ...xs.map((x) => x.best)), last: Math.max(0, ...xs.map((x) => x.last)), rank: Math.max(0, ...xs.map((x) => x.rank)), name });
+  const merge = (xs: Stat[], _name: string): Stat => ({ best: Math.max(0, ...xs.map((x) => x.best)) });
   const machines: MachineNode[] = [];
   for (const { machine, tree } of items) {
     if (!machine.online || !hasHierarchy(tree)) continue;
