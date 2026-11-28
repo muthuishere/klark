@@ -44,35 +44,91 @@ describe('hierarchy model', () => {
   });
 });
 
-describe('Sidebar hierarchy UI', () => {
-  it('renders machine, session, repo, worktrees with tree lines, git badges and dots', () => {
+const rowCount = (c: HTMLElement) => c.querySelectorAll('.ent, .proj-head').length;
+
+describe('Sidebar hierarchy UI (compact)', () => {
+  it('one row per agent: a single-agent workspace is one row, no machine level for one machine, session labels for several', () => {
     const { container } = render(<Sidebar items={items} store={memoryStorage()} />);
-    const heads = [...container.querySelectorAll('.proj-head')].map((h) => h.textContent);
-    expect(heads[0]).toContain('mac');
-    expect(heads.some((h) => h?.includes('default'))).toBe(true);
-    expect(heads.some((h) => h?.includes('klark') && h.includes('↑2') && h.includes('↓1'))).toBe(true);
-    expect(heads.some((h) => h?.includes('klark-fix') && h.includes('↓3') && h.includes('└─') || h?.includes('klark-ui') && h.includes('↑1'))).toBe(true);
-    expect(container.querySelectorAll('.ws-head.linked')).toHaveLength(2);
+    expect(container.querySelector('.machine-head')).toBeNull();
+    const heads = [...container.querySelectorAll('.proj-head')].map((h) => h.textContent ?? '');
+    expect(container.querySelector('.sess-head')).toBeNull(); // each session holds one workspace: flattened, name kept as prefix
+    expect(heads).toHaveLength(1);
+    expect(heads[0]).toContain('default');
+    // repo with an agent and two worktrees: header with git badge; the worktrees (one agent each) collapse to rows
+    expect(heads.some((h) => h.includes('klark') && h.includes('↑2') && h.includes('↓1'))).toBe(true);
+    expect(container.querySelectorAll('.ent')).toHaveLength(4);
+    expect(container.querySelectorAll('.ent .ent-sub')).toHaveLength(0);
+    const fix = [...container.querySelectorAll('.ent')].find((e) => e.textContent?.includes('klark-fix'))!;
+    expect(fix.textContent).toContain('↓3');
+    expect(fix.querySelector('.tl')).toBeTruthy();
+    expect(container.querySelectorAll('.ent .tl')).toHaveLength(2); // only linked worktrees get tree lines
     expect(container.querySelector('.dot-working')).toBeTruthy();
     expect(container.querySelector('.dot-blocked')).toBeTruthy();
-    expect(container.querySelectorAll('.ent .tl').length).toBe(4);
+    // before: machine + 2 sessions + 2 workspaces + 2 worktrees = 7 headers and 4 agents x 2 lines = 15 rows; now 5
+    expect(rowCount(container)).toBe(5);
   });
-  it('search keeps ancestors and Enter opens the match', async () => {
+  it('flattens single-child levels recursively: machine > session > workspace > agent is one row, ancestors as a muted prefix', () => {
+    const t: Tree = { workspaces: [{ workspace_id: 'a', label: 'repo-a', session: 'default' }], panes: [pane('pa', 'a')] };
+    const t2: Tree = { workspaces: [{ workspace_id: 'b', label: 'repo-b', session: 'ops' }], panes: [pane('pb', 'b')] };
+    const { container } = render(<Sidebar items={[{ machine: { id: 'm', name: 'mac', online: true }, tree: t }, { machine: { id: 'm2', name: 'box', online: true }, tree: t2 }]} store={memoryStorage()} />);
+    expect(container.querySelectorAll('.proj-head')).toHaveLength(0);
+    expect(container.querySelectorAll('.ent')).toHaveLength(2);
+    expect([...container.querySelectorAll('.ws-pre')].map((e) => e.textContent).sort()).toEqual(['box · ops · repo-b', 'mac · default · repo-a']);
+  });
+  it('a main checkout holding only one worktree shows that worktree directly', () => {
+    const t: Tree = { workspaces: [
+      { workspace_id: 'a', label: 'repo', session: 'default' },
+      { workspace_id: 'b', label: 'repo-fix', session: 'default', worktree_of: 'a' }], panes: [pane('p1', 'b'), pane('p2', 'b')] };
+    const { container } = render(<Sidebar items={[{ machine: { id: 'm', name: 'mac', online: true }, tree: t }]} store={memoryStorage()} />);
+    const heads = [...container.querySelectorAll('.proj-head')];
+    expect(heads).toHaveLength(1);
+    expect(heads[0].querySelector('.ws-pre')?.textContent).toBe('repo');
+    expect(heads[0].querySelector('.proj-name')?.textContent).toBe('repo-fix');
+  });
+  it('collapses a single-agent workspace into the agent row', () => {
+    const t: Tree = { workspaces: [{ workspace_id: 'a', label: 'repo-a', session: 'default', branch: 'x' }], panes: [pane('pa', 'a')] };
+    const { container } = render(<Sidebar items={[{ machine: { id: 'm', name: 'mac', online: true }, tree: t }]} store={memoryStorage()} />);
+    expect(container.querySelectorAll('.proj-head')).toHaveLength(0);
+    expect(container.querySelectorAll('.ent')).toHaveLength(1);
+    expect(container.querySelector('.ws-pre')?.textContent).toBe('repo-a');
+    expect(container.querySelector('.ent-title')?.textContent).toContain('n-pa');
+  });
+  it('a workspace with several agents gets a header; indent stays 12px a level', () => {
+    const t: Tree = { workspaces: [{ workspace_id: 'a', label: 'repo-a', session: 'default' }], panes: [pane('p1', 'a'), pane('p2', 'a')] };
+    const { container } = render(<Sidebar items={[{ machine: { id: 'm', name: 'mac', online: true }, tree: t }]} store={memoryStorage()} />);
+    expect(container.querySelectorAll('.ws-head')).toHaveLength(1);
+    expect(container.querySelectorAll('.ent')).toHaveLength(2);
+    expect((container.querySelector('.ent') as HTMLElement).style.marginLeft).toBe('12px');
+  });
+  it('shows the machine level once there are two machines', () => {
+    const t: Tree = { workspaces: [{ workspace_id: 'a', label: 'repo-a', session: 'default' }], panes: [pane('pa', 'a')] };
+    const two: MachineTree[] = [...items, { machine: { id: 'm2', name: 'box', online: true }, tree: t }];
+    const { container } = render(<Sidebar items={two} store={memoryStorage()} />);
+    expect(container.querySelectorAll('.machine-head')).toHaveLength(1); // 'box' holds one session with one workspace: flattened into a row
+    expect([...container.querySelectorAll('.ws-pre')].map((e) => e.textContent)).toContain('box · default · repo-a');
+  });
+  it('search keeps ancestors (the repo) and Enter opens the match', async () => {
     const open = vi.fn();
     const { container } = render(<Sidebar items={items} store={memoryStorage()} onOpen={open} />);
     await userEvent.type(screen.getByLabelText('Search agents'), 'n-p2{Enter}');
     expect(open).toHaveBeenCalledWith('m', 'p2', expect.anything());
     const heads = [...container.querySelectorAll('.proj-head')].map((h) => h.textContent);
-    expect(heads.some((h) => h?.includes('mac'))).toBe(true);
-    expect(heads.some((h) => h?.includes('default'))).toBe(true);
     expect(container.querySelectorAll('.ent')).toHaveLength(1);
-    expect(heads.some((h) => h?.includes('site'))).toBe(false);
+    expect(container.querySelector('.ent .ws-pre')?.textContent).toBe('klark · klark-fix'); // ancestors kept as the prefix
+    expect(heads).toHaveLength(0);
+    expect(container.textContent).not.toContain('site');
+  });
+  it('folded state persists in the store', async () => {
+    const store = memoryStorage();
+    const { container } = render(<Sidebar items={items} store={store} />);
+    await userEvent.click(container.querySelector('.ws-head')!);
+    expect(store.get('folded')).toContain('w:m/w1');
   });
   it('falls back to folder groups for a machine without the fields, next to a new one', () => {
     const old: MachineTree = { machine: { id: 'o', name: 'old', online: true }, tree: { workspaces: [{ workspace_id: 'w9', label: 'legacy' }], panes: [pane('q1', 'w9')] } };
     const { container } = render(<Sidebar items={[...items, old]} store={memoryStorage()} />);
     expect(container.querySelectorAll('.ent')).toHaveLength(5);
-    expect(container.textContent).toContain('x/w9'.split('/')[1]); // folder group name "w9"
+    expect(container.textContent).toContain('w9');
     expect(container.querySelector('.machine-head')).toBeTruthy();
   });
 });
