@@ -90,4 +90,24 @@ describe('VirtualList initial scroll and interaction', () => {
     top = 4370; fireEvent.scroll(sc);
     expect(onPinned).toHaveBeenCalledWith(false);
   });
+
+  it('does not re-render rows while scrolling inside the drawn window, and does when the window moves', () => {
+    const renders = vi.fn();
+    const r = (x: { id: string }) => { renders(x.id); return <p>{x.id}</p>; };
+    const { container } = render(<VirtualList items={items} getKey={(x: { id: string }) => x.id} render={r} />);
+    act(() => { vi.advanceTimersByTime(400); });
+    const sc = scroller(container);
+    top = 4400; fireEvent.scroll(sc);
+    fireEvent.wheel(sc, { deltaY: -10 });
+    top = 4300; fireEvent.scroll(sc); // unpinned, scrolling up a little
+    act(() => { vi.advanceTimersByTime(100); });
+    top = 4299; fireEvent.scroll(sc);
+    act(() => { vi.advanceTimersByTime(100); });
+    renders.mockClear();
+    for (let y = 4299; y > 4290; y--) { top = y; fireEvent.scroll(sc); act(() => { vi.advanceTimersByTime(16); }); }
+    expect(renders).not.toHaveBeenCalled();
+    top = 1000; fireEvent.scroll(sc); // far outside the window
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(renders).toHaveBeenCalled();
+  });
 });

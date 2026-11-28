@@ -63,11 +63,11 @@
   color: var(--muted, #656d76); font-size: 1.1rem; border-radius: 10px; padding: 0 6px; cursor: pointer; }
 :where(.khu) .icon:hover, :where(.khu) .icon.on { background: var(--hover, #eaeef2); color: var(--fg, #1f2328); }
 :where(.khu) .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
-:where(.khu) .chat-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; overflow-anchor: none; scrollbar-gutter: stable; }
+:where(.khu) .chat-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; overflow-anchor: auto; scrollbar-gutter: stable; }
 :where(.khu) .chat-col { max-width: 900px; width: 100%; margin: 0 auto; padding: 20px 28px 12px; display: block; }
 :where(.khu) .vrow { padding-bottom: 14px; min-width: 0; }
 /* Stand-ins for the rows of a long chat that are not drawn; chat.js sets their height. */
-:where(.khu) .chat-pad { flex: none; pointer-events: none; }
+:where(.khu) .chat-pad { flex: none; pointer-events: none; overflow-anchor: none; }
 :where(.khu) .chat-empty, :where(.khu) .chat-note { text-align: center; }
 :where(.khu) .msg { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 :where(.khu) .msg.user { align-self: flex-end; max-width: 80%; }

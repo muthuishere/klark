@@ -16,6 +16,7 @@ interface Props<T> {
 
 const IDLE_MS = 150; // quiet time after the last touch/wheel/scroll event before the list may move itself again
 const SETTLE_CAP_MS = 300;
+const NATIVE_ANCHOR = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
 
 /**
  * Windowed chat list: only rows near the viewport are in the DOM; the rest are two spacers of the exact height
@@ -26,13 +27,13 @@ function VirtualListInner<T>({ items, getKey, render, estimate = 90, overscan = 
   const sc = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const nodes = useRef(new Map<string, HTMLElement>());
+  // First paint stays hidden (still laid out, so rows can be measured) until the bottom has settled.
+  const [ready, setReady] = useState(false);
   const [version, setVersion] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(() => (typeof window === 'undefined' ? 800 : window.innerHeight));
   const pinned = useRef(true);
   const ro = useRef<ResizeObserver | null>(null);
-  // First paint stays hidden (still laid out, so rows can be measured) until the bottom has settled.
-  const [ready, setReady] = useState(false);
   const touching = useRef(false);
   const lastActivity = useRef(0);
   const lastTop = useRef(0);
@@ -48,7 +49,12 @@ function VirtualListInner<T>({ items, getKey, render, estimate = 90, overscan = 
   const total = offs[items.length];
   // While pinned, the window follows the bottom even before the scroll position has caught up.
   const effTop = pinned.current ? Math.max(0, total - viewport) : scrollTop;
-  const w = computeWindow(offs, effTop, viewport, overscan);
+  // First paint draws little beyond the screen; the full overscan comes once revealed.
+  const ov = ready ? overscan : Math.min(overscan, 200);
+  const w = computeWindow(offs, effTop, viewport, ov);
+  const live = useRef({ offs, viewport, ov, w });
+  live.current = { offs, viewport, ov, w };
+  const scrollRaf = useRef(0);
 
   const measure = useCallback(() => {
     let changed = false;
@@ -70,7 +76,8 @@ function VirtualListInner<T>({ items, getKey, render, estimate = 90, overscan = 
       } else if (!heights.current.has(k)) heights.current.set(k, h);
     });
     if (changed) {
-      if (above && el && !pinned.current) el.scrollTop = top + above;
+      // Chrome/Firefox keep the reader's place natively (overflow-anchor); only Safari needs the manual correction.
+      if (above && el && !pinned.current && !NATIVE_ANCHOR) el.scrollTop = top + above;
       setVersion((v) => v + 1);
     }
   }, [items, getKey, estimate, offs]);
@@ -107,7 +114,7 @@ function VirtualListInner<T>({ items, getKey, render, estimate = 90, overscan = 
     if (pinned.current) stick();
   });
 
-  // Reveal once the rows near the bottom are measured and scrolled to: two quiet frames, or 300 ms at most.
+  // Reveal one frame after the rows near the bottom are measured and scrolled to (300 ms cap as a fallback).
   useEffect(() => {
     if (ready) return;
     const cap = setTimeout(() => setReady(true), SETTLE_CAP_MS);
@@ -115,9 +122,8 @@ function VirtualListInner<T>({ items, getKey, render, estimate = 90, overscan = 
   }, [ready, hasItems]);
   useEffect(() => {
     if (ready || !hasItems) return;
-    let f2 = 0;
-    const f1 = requestAnimationFrame(() => { f2 = requestAnimationFrame(() => setReady(true)); });
-    return () => { cancelAnimationFrame(f1); cancelAnimationFrame(f2); };
+    const f1 = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(f1);
   }, [ready, hasItems, version]);
 
   const bump = () => {
@@ -126,8 +132,13 @@ function VirtualListInner<T>({ items, getKey, render, estimate = 90, overscan = 
     // When the gesture and its momentum are over, catch up with anything that arrived meanwhile.
     idleTimer.current = setTimeout(() => { if (pinned.current) stick(); }, IDLE_MS + 20);
   };
-  useEffect(() => () => clearTimeout(idleTimer.current), []);
-  const unpin = () => { if (pinned.current) { pinned.current = false; onPinnedChange?.(false); } };
+  useEffect(() => () => { clearTimeout(idleTimer.current); cancelAnimationFrame(scrollRaf.current); }, []);
+  const unpin = () => {
+    if (!pinned.current) return;
+    pinned.current = false;
+    if (sc.current) setScrollTop(sc.current.scrollTop); // the window was following the bottom, not scrollTop
+    onPinnedChange?.(false);
+  };
   const onTouchStart = (e: React.TouchEvent) => { touching.current = true; touchY.current = e.touches[0]?.clientY ?? 0; bump(); };
   const onTouchMove = (e: React.TouchEvent) => {
     const y = e.touches[0]?.clientY ?? 0;
@@ -141,14 +152,28 @@ function VirtualListInner<T>({ items, getKey, render, estimate = 90, overscan = 
   const onScroll = () => {
     const el = sc.current;
     if (!el) return;
-    setScrollTop(el.scrollTop);
     const delta = el.scrollTop - lastTop.current;
     lastTop.current = el.scrollTop;
     const user = interacting();
     if (user) bump(); // scroll events of a gesture and its momentum extend it; programmatic ones never start one
-    if (user && delta < -1) { unpin(); return; }
-    const p = atBottom(el.scrollTop, el.clientHeight || viewport, el.scrollHeight);
-    if (p !== pinned.current) { pinned.current = p; onPinnedChange?.(p); }
+    if (user && delta < -1) unpin();
+    const p = !(user && delta < -1) && atBottom(el.scrollTop, el.clientHeight || viewport, el.scrollHeight);
+    if (p !== pinned.current) {
+      pinned.current = p;
+      if (!p) setScrollTop(el.scrollTop);
+      onPinnedChange?.(p);
+    }
+    // Re-render only when this scroll position would draw a different set of rows, at most once per frame.
+    if (!pinned.current && !scrollRaf.current) {
+      scrollRaf.current = requestAnimationFrame(() => {
+        scrollRaf.current = 0;
+        const e = sc.current;
+        if (!e || pinned.current) return;
+        const c = live.current;
+        const n = computeWindow(c.offs, e.scrollTop, c.viewport, c.ov);
+        if (n.start !== c.w.start || n.end !== c.w.end) setScrollTop(e.scrollTop);
+      });
+    }
   };
 
   useImperativeHandle(ref, () => ({
