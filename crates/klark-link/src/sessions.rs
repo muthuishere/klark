@@ -150,6 +150,60 @@ pub fn merge_snapshots(parts: &[(String, Value)]) -> Value {
     base
 }
 
+/// Hub tree hierarchy hints, added to every workspace of a merged snapshot:
+/// `session` (the session name, `default` when the machine has no other) and,
+/// for a linked git worktree, `worktree_of` (the `workspace_id` of the main
+/// checkout of the same repo in the same session). Both are additive: a
+/// snapshot without `worktree` info, or a worktree whose main checkout is not
+/// open, simply gets no `worktree_of`.
+pub fn annotate_hierarchy(snapshot: &mut Value) {
+    let Some(workspaces) = snapshot.get_mut("workspaces").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let session_of = |w: &Value| -> String {
+        w.get("session")
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_SESSION)
+            .to_string()
+    };
+    let wt = |w: &Value, f: &str| -> Option<String> {
+        w.get("worktree")?.get(f)?.as_str().map(str::to_string)
+    };
+    // (session, repo_key) -> id of the main (non-linked) workspace.
+    let mut mains = std::collections::HashMap::<(String, String), String>::new();
+    for w in workspaces.iter() {
+        let linked = w
+            .pointer("/worktree/is_linked_worktree")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if let (false, Some(key), Some(id)) = (linked, wt(w, "repo_key"), wt_id(w)) {
+            mains.entry((session_of(w), key)).or_insert(id);
+        }
+    }
+    for w in workspaces.iter_mut() {
+        let session = session_of(w);
+        let linked = w
+            .pointer("/worktree/is_linked_worktree")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let parent = if linked {
+            wt(w, "repo_key").and_then(|k| mains.get(&(session.clone(), k)).cloned())
+        } else {
+            None
+        };
+        if let Some(obj) = w.as_object_mut() {
+            obj.insert("session".into(), Value::String(session));
+            if let Some(p) = parent {
+                obj.insert("worktree_of".into(), Value::String(p));
+            }
+        }
+    }
+}
+
+fn wt_id(w: &Value) -> Option<String> {
+    w.get("workspace_id")?.as_str().map(str::to_string)
+}
+
 /// Call params addressed to a non-default session: (session, params with the
 /// prefix stripped). Every id-like value must name the same session; mixing
 /// sessions in one call is an error.
@@ -180,6 +234,35 @@ pub fn route_params(params: &Value) -> Result<(String, Value), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hierarchy_links_worktrees_within_a_session() {
+        let ws = |id: &str, key: &str, linked: bool, session: Option<&str>| {
+            let mut v = json!({"workspace_id": id, "branch": "b",
+                "worktree": {"repo_key": key, "is_linked_worktree": linked}});
+            if let Some(s) = session {
+                v["session"] = json!(s);
+            }
+            v
+        };
+        let mut snap = json!({"workspaces": [
+            ws("w1", "r", false, None),
+            ws("w2", "r", true, None),
+            ws("work/w3", "r", true, Some("work")),
+            ws("work/w4", "r", false, Some("work")),
+            ws("w5", "orphan", true, None),
+            json!({"workspace_id": "w6"}),
+        ]});
+        annotate_hierarchy(&mut snap);
+        let w = snap["workspaces"].as_array().unwrap();
+        assert_eq!(w[0]["session"], "default");
+        assert!(w[0].get("worktree_of").is_none());
+        assert_eq!(w[1]["worktree_of"], "w1");
+        assert_eq!(w[2]["worktree_of"], "work/w4");
+        assert!(w[4].get("worktree_of").is_none());
+        assert_eq!(w[5]["session"], "default");
+        assert_eq!(w[1]["branch"], "b");
+    }
 
     #[test]
     fn ids_round_trip() {
