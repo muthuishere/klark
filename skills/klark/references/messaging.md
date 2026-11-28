@@ -29,7 +29,7 @@ Who to message: only agents `klark msg ls` lists (panes running a coding agent),
 
 Parent agent: when the person says "tell / message / report to the parent (klark) agent" and you work in a git worktree, send `klark msg send parent "<text>"`. klark finds the repository's main checkout and the live agent working there (PARENT in `klark msg ls`; `parent` in `--json`). If it reports none or several, don't guess: show the person the error (it lists the candidates) and ask which one.
 
-Etiquette: one ask per message, say what you need back and in what form, include paths/branch/PR the other agent cannot see. Check `klark msg ls` first: don't message a `blocked` agent (it waits on a person). If the target is `working` and the message can wait, use `--wait <secs>` so it lands between turns instead of mid-turn. Remote targets are not waited on. No "thanks"/"ok" messages.
+Etiquette: one ask per message, say what you need back and in what form, include paths/branch/PR the other agent cannot see. Check `klark msg ls` first: don't message a `blocked` agent (it waits on a person). A message to a `working` or `blocked` agent is queued and typed when it is idle (`klark msg queue`); `--now` skips the queue, `--wait <secs>` blocks instead of queuing. Remote targets are not waited on. No "thanks"/"ok" messages.
 
 
 ## Commands
@@ -39,6 +39,10 @@ Etiquette: one ask per message, say what you need back and in what form, include
 | know / set my own address | `klark msg whoami` → `laptop/work/reviewer`; `klark msg name reviewer` |
 | ask an agent and get the answer back when you are NOT in a klark pane (`KLARK_PANE_ID` unset: a plain shell, a script, a coding agent outside klark) | `klark msg send --wait-reply 600 work/coder "<question>"`; it prints the answer. Never invent a `--from` name: nothing can be typed into it, so the answer only reaches `klark msg log`. |
 | message an agent only once it is idle | `klark msg send --wait 300 work/coder "<text>"` |
+| message a working or blocked agent without interrupting it | plain `klark msg send <to> "<text>"` queues it: prints `queued <id> ...`, the server types it when the agent is idle, oldest first, one at a time. `klark msg queue [--json]` lists, `klark msg queue cancel <id>` drops one; unsent after 24 h it expires (note in `klark msg log`). `--now` types immediately (an urgent interrupt) |
+| tell everyone something that needs no answer | `klark msg send --fyi --all "<text>"`: no reply hint, the text ends `(FYI, no reply needed)`. Use it for status, never for a question |
+| message only agents in a state | `klark msg send --all --status idle "<text>"` (`idle`, `working`, `blocked`, `any`; `idle` includes done). `--all-sessions` the same |
+| broadcast and let busy agents get it when free | `klark msg send --all --when-idle "<text>"`: idle agents get it now, working or blocked ones get it queued. Without `--when-idle` a broadcast types immediately |
 | message every agent in this session; on this machine | `klark msg send --all "<text>"`; `klark msg send --all-sessions "<text>"` |
 | message my parent agent (the one in the main checkout of my worktree) | `klark msg send parent "<text>"` |
 | list every agent: name, folder, main/worktree, parent, branch, title | `klark msg ls --local` (`--json`; without `--local` also the hub's machines) |
