@@ -1,4 +1,4 @@
-import type { PaneInfo, Tree } from './types';
+import type { MachineTree, PaneInfo, Tree } from './types';
 
 export const paneId = (p: PaneInfo) => p.pane_id;
 export const paneCwd = (p: PaneInfo) => p.foreground_cwd || p.cwd || '';
@@ -49,7 +49,8 @@ export function workspaceLabel(t: Tree | undefined, id?: string): string {
 
 export const statusRank = (s: string) => (s === 'blocked' ? 3 : s === 'working' ? 2 : s === 'idle' ? 1 : 0);
 
-export interface Row { machineId: string; machineName: string; pane: PaneInfo; session: string }
+/** `workspace` and `branch` are set for rows of a machine that sends the hierarchy fields (they are searched too). */
+export interface Row { machineId: string; machineName: string; pane: PaneInfo; session: string; workspace?: string; branch?: string }
 export interface Group { key: string; name: string; path: string; rows: Row[] }
 
 /** Every word (AND) must appear in the pane's name, agent, status, folder, full path, session or machine. */
@@ -79,6 +80,7 @@ function fields(r: Row): Array<[string, number, boolean]> {
   const p = r.pane;
   return [
     [displayName(p), 1, true], [folderName(paneCwd(p)), 0.9, true], [paneAgent(p), 0.6, false],
+    [r.workspace ?? '', 0.7, true], [r.branch ?? '', 0.5, false],
     [r.session, 0.5, false], [r.machineName, 0.5, false], [paneStatus(p), 0.4, false], [p.title ?? '', 0.4, false], [paneCwd(p), 0.3, false], [p.pane_id, 0.2, false],
   ];
 }
@@ -146,4 +148,96 @@ export function groupRows(rows: Row[], filter: string, showAll: boolean, recent:
   });
   groups.sort((a, b) => b.best - a.best || b.last - a.last || b.rank - a.rank || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   return groups.map(({ key, name, path, rows }) => ({ key, name, path, rows }));
+}
+
+// ---- Hierarchy: machine > session > workspace (repo) > its linked worktrees > agents -------------------------------------------
+
+/** One workspace in the tree; `trees` are its linked git worktrees (only on a main checkout). */
+export interface WsNode { id: string; label: string; branch?: string; ahead?: number; behind?: number; linked: boolean; rows: Row[]; trees: WsNode[]; count: number }
+export interface SessionNode { key: string; name: string; workspaces: WsNode[]; count: number }
+export interface MachineNode { id: string; name: string; sessions: SessionNode[]; count: number }
+
+/** True when the machine sent the hierarchy fields (`session` or `worktree_of`); older machines do not and keep the folder grouping. */
+export const hasHierarchy = (t?: Tree): boolean => !!t?.workspaces?.some((w) => w.session !== undefined || w.worktree_of !== undefined);
+
+/** A workspace label without the "<session> · " prefix a machine puts on other sessions' workspaces. */
+export function plainWorkspaceLabel(label: string | undefined, session: string, number?: number): string {
+  const l = (label ?? '').trim();
+  const cut = l.startsWith(session + ' · ') ? l.slice(session.length + 3) : l;
+  return cut || `workspace ${number ?? ''}`.trim();
+}
+
+interface Stat { best: number; last: number; rank: number; name: string }
+const better = (a: Stat, b: Stat) => b.best - a.best || b.last - a.last || b.rank - a.rank || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+
+/**
+ * The machine > session > workspace > worktree > agent tree for machines that send the hierarchy fields.
+ * A matching agent keeps every ancestor (workspace, its main repo, session, machine). Ordered like `groupRows`:
+ * best match first, else most recently touched, then needs-you, then name; a main checkout always stays above its own worktrees.
+ */
+export function buildHierarchy(items: MachineTree[], filter: string, showAll: boolean, recent: Record<string, number> = {}): { machines: MachineNode[]; flat: Row[] } {
+  const words = filter.split(/\s+/).filter(Boolean);
+  const at = (r: Row) => recent[recentKey(r.machineId, r.pane.pane_id)] ?? 0;
+  const rowStat = (r: Row, s: number): Stat => ({ best: s, last: at(r), rank: statusRank(paneStatus(r.pane)), name: displayName(r.pane) });
+  const stats = new Map<object, Stat>();
+  const merge = (xs: Stat[], name: string): Stat => ({ best: Math.max(0, ...xs.map((x) => x.best)), last: Math.max(0, ...xs.map((x) => x.last)), rank: Math.max(0, ...xs.map((x) => x.rank)), name });
+  const machines: MachineNode[] = [];
+  for (const { machine, tree } of items) {
+    if (!machine.online || !hasHierarchy(tree)) continue;
+    const wss = tree?.workspaces ?? [];
+    const nodes = new Map<string, WsNode & { session: string; parent?: string }>();
+    for (const w of wss) {
+      const session = w.session ?? 'default';
+      nodes.set(w.workspace_id, {
+        id: w.workspace_id, label: plainWorkspaceLabel(w.label, session, w.number), branch: w.branch, ahead: w.ahead, behind: w.behind,
+        linked: !!w.worktree_of, rows: [], trees: [], count: 0, session, parent: w.worktree_of,
+      });
+    }
+    for (const pane of tree?.panes ?? []) {
+      if (!showAll && !isAgent(pane)) continue;
+      const n = nodes.get(pane.workspace_id ?? '');
+      if (!n) continue;
+      const row: Row = { machineId: machine.id, machineName: machine.name, pane, session: n.session, workspace: n.label, branch: n.branch };
+      const sc = rowScore(row, words);
+      if (sc > 0) { n.rows.push(row); stats.set(row, rowStat(row, sc)); }
+    }
+    const byRow = (a: Row, b: Row) => better(stats.get(a)!, stats.get(b)!);
+    // Attach linked worktrees to their main checkout when it is in the same session; else they stand alone.
+    const tops = new Map<string, Array<WsNode & { session: string }>>();
+    for (const n of nodes.values()) {
+      const parent = n.parent ? nodes.get(n.parent) : undefined;
+      if (parent && parent.session === n.session && parent !== n) parent.trees.push(n);
+      else tops.set(n.session, [...(tops.get(n.session) ?? []), n]);
+    }
+    const stat = (n: WsNode): Stat => {
+      n.rows.sort(byRow);
+      n.trees = n.trees.filter((t) => t.rows.length > 0);
+      const st = merge([...n.rows.map((r) => stats.get(r)!), ...n.trees.map((t) => stats.get(t)!)], n.label);
+      n.trees.sort((a, b) => better(stats.get(a)!, stats.get(b)!));
+      n.count = n.rows.length + n.trees.reduce((a, t) => a + t.count, 0);
+      stats.set(n, st);
+      return st;
+    };
+    for (const n of nodes.values()) if (n.trees.length === 0) stat(n);
+    for (const n of nodes.values()) if (n.trees.length > 0) stat(n);
+    const sessions: SessionNode[] = [];
+    for (const [name, list] of tops) {
+      const live = list.filter((n) => n.count > 0);
+      if (live.length === 0) continue;
+      live.sort((a, b) => better(stats.get(a)!, stats.get(b)!));
+      const node: SessionNode = { key: `${machine.id}/${name}`, name, workspaces: live, count: live.reduce((a, n) => a + n.count, 0) };
+      stats.set(node, merge(live.map((n) => stats.get(n)!), name));
+      sessions.push(node);
+    }
+    if (sessions.length === 0) continue;
+    sessions.sort((a, b) => better(stats.get(a)!, stats.get(b)!));
+    const mn: MachineNode = { id: machine.id, name: machine.name || machine.id, sessions, count: sessions.reduce((a, s) => a + s.count, 0) };
+    stats.set(mn, merge(sessions.map((s) => stats.get(s)!), mn.name));
+    machines.push(mn);
+  }
+  machines.sort((a, b) => better(stats.get(a)!, stats.get(b)!));
+  const flat: Row[] = [];
+  const walk = (n: WsNode) => { flat.push(...n.rows); n.trees.forEach(walk); };
+  for (const m of machines) for (const s of m.sessions) s.workspaces.forEach(walk);
+  return { machines, flat };
 }

@@ -847,6 +847,9 @@ fn worktree_request_and_response_round_trip() {
                     checkout_path: "/worktrees/klark/worktree-api".into(),
                     is_linked_worktree: true,
                 }),
+                branch: Some("worktree/api".into()),
+                ahead: Some(2),
+                behind: Some(0),
             },
             tab: TabInfo {
                 tab_id: "w_1:1".into(),
@@ -934,6 +937,9 @@ fn worktree_lifecycle_events_round_trip() {
             checkout_path: "/worktrees/klark/worktree-api".into(),
             is_linked_worktree: true,
         }),
+        branch: None,
+        ahead: None,
+        behind: None,
     };
     let worktree = WorktreeInfo {
         path: "/worktrees/klark/worktree-api".into(),

@@ -5,8 +5,8 @@ export { connectSSE, backoff, type SseOptions, type SseState } from './sse';
 export { buildRows, mergeItems, pairCalls, phrase, verb, toolIcon, type ChatRowModel, type ToolCall } from './chat';
 export { offsets, computeWindow, atBottom, type WindowResult } from './windowing';
 export {
-  agentIcon, agentKey, displayName, folderName, groupRows, highlight, isAgent, matches, matchScore, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, paneAgent, paneCwd, paneId, paneStatus, statusRank, workspaceLabel,
-  type Group, type Row,
+  agentIcon, agentKey, buildHierarchy, hasHierarchy, plainWorkspaceLabel, displayName, folderName, groupRows, highlight, isAgent, matches, matchScore, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, paneAgent, paneCwd, paneId, paneStatus, statusRank, workspaceLabel,
+  type Group, type Row, type WsNode, type SessionNode, type MachineNode,
 } from './panes';
 export { defaultStorage, memoryStorage, webStorage, type Storage } from './storage';
 export { useChat, type ChatData } from './useChat';

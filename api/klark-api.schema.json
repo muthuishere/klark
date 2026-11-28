@@ -1089,6 +1089,31 @@
             "agent_status": {
               "$ref": "#/schemas/event/$defs/AgentStatus"
             },
+            "ahead": {
+              "description": "Commits ahead of the upstream branch (absent without an upstream).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "behind": {
+              "description": "Commits behind the upstream branch (absent without an upstream).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "branch": {
+              "description": "Checked-out git branch, when the workspace is in a repo.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "focused": {
               "type": "boolean"
             },
@@ -10997,6 +11022,31 @@
             },
             "agent_status": {
               "$ref": "#/schemas/success_response/$defs/AgentStatus"
+            },
+            "ahead": {
+              "description": "Commits ahead of the upstream branch (absent without an upstream).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "behind": {
+              "description": "Commits behind the upstream branch (absent without an upstream).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "branch": {
+              "description": "Checked-out git branch, when the workspace is in a repo.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "focused": {
               "type": "boolean"

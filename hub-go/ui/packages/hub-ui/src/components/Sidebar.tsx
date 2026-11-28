@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyEvent, type MouseEvent, type ReactNode } from 'react';
-import { agentIcon, agentKey, displayName, groupRows, highlight, paneAgent, paneCwd, paneStatus, parseRecent, serializeRecent, touchRecent, workspaceLabel, type Group, type Row } from '../panes';
+import { agentIcon, agentKey, buildHierarchy, displayName, groupRows, hasHierarchy, highlight, paneAgent, paneCwd, paneStatus, parseRecent, serializeRecent, touchRecent, workspaceLabel, type Group, type Row, type WsNode } from '../panes';
 import { defaultStorage, type Storage } from '../storage';
 import type { MachineTree } from '../types';
 
@@ -33,6 +33,10 @@ export interface SidebarProps {
 
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
+const GitBadge = ({ ahead, behind }: { ahead?: number; behind?: number }) => (
+  ahead || behind ? <span className="gitb" title={`${ahead ?? 0} ahead, ${behind ?? 0} behind`}>{ahead ? <span className="up">↑{ahead}</span> : null}{behind ? <span className="down">↓{behind}</span> : null}</span> : null
+);
+
 const Hl = ({ text, words }: { text: string; words: string[] }) => (
   words.length === 0 ? <>{text}</> : <>{highlight(text, words).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}</>
 );
@@ -56,8 +60,11 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
     return () => window.removeEventListener('keydown', k);
   }, []);
 
-  const rows: Row[] = useMemo(() => items.filter((i) => i.machine.online).flatMap(({ machine, tree }) =>
-    (tree?.panes ?? []).map((pane) => ({ machineId: machine.id, machineName: machine.name, pane, session: workspaceLabel(tree, pane.workspace_id) }))), [items]);
+  // Machines that send the hierarchy fields get the machine > session > workspace > worktree tree; the rest keep the folder grouping.
+  const plain = useMemo(() => items.filter((i) => !hasHierarchy(i.tree)), [items]);
+  const rows: Row[] = useMemo(() => plain.filter((i) => i.machine.online).flatMap(({ machine, tree }) =>
+    (tree?.panes ?? []).map((pane) => ({ machineId: machine.id, machineName: machine.name, pane, session: workspaceLabel(tree, pane.workspace_id) }))), [plain]);
+  const hier = useMemo(() => buildHierarchy(items, filter, showAll, recent), [items, filter, showAll, recent]);
   const groups = useMemo(() => groupRows(rows, filter, showAll, recent), [rows, filter, showAll, recent]);
   const words = useMemo(() => filter.split(/\s+/).filter(Boolean), [filter]);
   const offline = items.filter((i) => !i.machine.online);
@@ -76,12 +83,52 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
   };
   const onSearchKey = (e: ReactKeyEvent<HTMLInputElement>) => {
     if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); return; }
-    const top = groups[0]?.rows[0];
+    const top = hier.flat[0] ?? groups[0]?.rows[0];
     if (e.key !== 'Enter' || !top) return;
     e.preventDefault();
     touch(top.machineId, top.pane.pane_id);
     if (onOpen) onOpen(top.machineId, top.pane.pane_id, e as unknown as MouseEvent);
     else { const h = hrefFor?.(top.machineId, top.pane.pane_id); if (h) window.location.assign(h); }
+  };
+
+  const entry = (r: Row, tl: string, depth: number, hierarchy: boolean) => {
+    const st = paneStatus(r.pane);
+    const agent = paneAgent(r.pane);
+    const cur = current?.machine === r.machineId && current?.pane === r.pane.pane_id;
+    return (
+      <a key={r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (cur ? ' cur' : '')} title={paneCwd(r.pane)}
+        style={depth ? { marginLeft: depth * 14 } : undefined} onClick={click(r.machineId, r.pane.pane_id)} aria-current={cur ? 'page' : undefined}>
+        <span className={'dot dot-' + (st || 'none')} aria-hidden="true" />
+        <span className="badge-a" data-agent={agentKey(agent)} aria-hidden="true">{agentIcon(agent)}</span>
+        <span className="ent-title"><span className="tl" aria-hidden="true">{tl}</span><Hl text={displayName(r.pane)} words={words} /></span>
+        <span className="ent-time">{st === 'blocked' ? '!' : ''}</span>
+        <span className="ent-sub">
+          {st === 'blocked' && <b className="needs">needs you · </b>}
+          {renderSubtitle ? renderSubtitle(r) : hierarchy ? (agent && <b className="kind">{agent.toLowerCase()}</b>) : <>
+            {agent && <><b className="kind">{agent.toLowerCase()}</b> · </>}
+            {r.machineName} · {r.session}
+          </>}
+        </span>
+      </a>
+    );
+  };
+  // A workspace line (repo or linked worktree) with its agents; a main checkout also lists its worktrees under it.
+  const workspace = (w: WsNode, mid: string, depth: number, tl: string): ReactNode => {
+    const k = `w:${mid}/${w.id}`;
+    const open = !folded.has(k);
+    const kids = w.rows.length + w.trees.length;
+    return (
+      <div className="ws" key={k}>
+        <button type="button" className={'proj-head ws-head' + (w.linked ? ' linked' : '')} style={{ paddingLeft: 8 + depth * 14 }} aria-expanded={open} onClick={() => fold(k)} title={w.branch}>
+          {tl && <span className="tl" aria-hidden="true">{tl}</span>}<span className="chev">{open ? '▾' : '▸'}</span>
+          <span className="proj-name"><Hl text={w.label} words={words} /></span>
+          {w.branch && w.branch !== w.label && <span className="branch"><Hl text={w.branch} words={words} /></span>}
+          <GitBadge ahead={w.ahead} behind={w.behind} /><span className="proj-n">{w.count}</span>
+        </button>
+        {open && w.rows.map((r, i) => entry(r, i === kids - 1 ? '└─' : '├─', depth + 1, true))}
+        {open && w.trees.map((t, i) => workspace(t, mid, depth + 1, i === w.trees.length - 1 ? '└─' : '├─'))}
+      </div>
+    );
   };
 
   return (
@@ -94,6 +141,29 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
       </div>
       <nav className="side-list" aria-label="Panes">
         {loaded && items.length === 0 && (empty ?? <p className="empty pad">No machines are linked yet.</p>)}
+        {hier.machines.map((m) => {
+          const mk = `m:${m.id}`;
+          const mopen = !folded.has(mk);
+          return (
+            <section className="proj hier" key={mk}>
+              <button type="button" className="proj-head machine-head" aria-expanded={mopen} onClick={() => fold(mk)}>
+                <span className="chev">{mopen ? '▾' : '▸'}</span><span className="proj-name"><Hl text={m.name} words={words} /></span><span className="proj-n">{m.count}</span>
+              </button>
+              {mopen && m.sessions.map((s) => {
+                const sk = `s:${s.key}`;
+                const sopen = !folded.has(sk);
+                return (
+                  <div className="sess" key={sk}>
+                    <button type="button" className="proj-head sess-head" style={{ paddingLeft: 22 }} aria-expanded={sopen} onClick={() => fold(sk)}>
+                      <span className="chev">{sopen ? '▾' : '▸'}</span><span className="proj-name"><Hl text={s.name} words={words} /></span><span className="proj-n">{s.count}</span>
+                    </button>
+                    {sopen && s.workspaces.map((w) => workspace(w, m.id, 2, ''))}
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })}
         {groups.map((g) => {
           const open = !folded.has(g.key);
           return (
@@ -102,31 +172,11 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
                 <span className="chev">{open ? '▾' : '▸'}</span><span className="proj-name"><Hl text={g.name} words={words} /></span><span className="proj-n">{g.rows.length}</span>
                 {renderGroupExtra?.(g)}
               </button>
-              {open && g.rows.map((r, ri) => {
-                const st = paneStatus(r.pane);
-                const agent = paneAgent(r.pane);
-                const cur = current?.machine === r.machineId && current?.pane === r.pane.pane_id;
-                return (
-                  <a key={r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (cur ? ' cur' : '')} title={paneCwd(r.pane)}
-                    onClick={click(r.machineId, r.pane.pane_id)} aria-current={cur ? 'page' : undefined}>
-                    <span className={'dot dot-' + (st || 'none')} aria-hidden="true" />
-                    <span className="badge-a" data-agent={agentKey(agent)} aria-hidden="true">{agentIcon(agent)}</span>
-                    <span className="ent-title"><span className="tl" aria-hidden="true">{ri === g.rows.length - 1 ? '└─' : '├─'}</span><Hl text={displayName(r.pane)} words={words} /></span>
-                    <span className="ent-time">{st === 'blocked' ? '!' : ''}</span>
-                    <span className="ent-sub">
-                      {st === 'blocked' && <b className="needs">needs you · </b>}
-                      {renderSubtitle ? renderSubtitle(r) : <>
-                        {agent && <><b className="kind">{agent.toLowerCase()}</b> · </>}
-                        {r.machineName} · {r.session}
-                      </>}
-                    </span>
-                  </a>
-                );
-              })}
+              {open && g.rows.map((r, ri) => entry(r, ri === g.rows.length - 1 ? '└─' : '├─', 0, false))}
             </section>
           );
         })}
-        {filter && groups.length === 0 && <p className="empty pad">No match.</p>}
+        {filter && groups.length === 0 && hier.machines.length === 0 && <p className="empty pad">No match.</p>}
         {offline.length > 0 && !filter && (
           <section className="proj">
             <div className="proj-head static"><span className="proj-name">Offline machines</span></div>
