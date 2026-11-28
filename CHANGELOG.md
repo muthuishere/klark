@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+- `klark msg send` to a working or blocked agent now queues the message instead of typing it into a turn or onto a dialog (#34). It prints `queued <id>`; the session's server types it when the agent is idle, in order, one message at a time. The queue is durable (`<state dir>/msg-queue/`). `klark msg queue [--json]` lists it, `klark msg queue cancel <id>` drops one, and a message not delivered within 24 hours expires with a note in the sender's `klark msg log`. `--now` keeps the old immediate delivery; `--wait` and `--task` are unchanged.
+- Broadcast filters (#71): `klark msg send --all|--all-sessions --status idle|working|blocked|any` picks recipients by state, `--fyi` sends information only (no reply hint, ends `(FYI, no reply needed)`), and `--when-idle` queues the message for busy recipients and delivers it as each goes idle.
+
 ## 0.12.0
 
 ### Added
