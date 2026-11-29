@@ -32,5 +32,5 @@ export interface SidebarProps {
     /** Shown when there are no machines. */
     empty?: ReactNode;
 }
-/** Agents grouped by project folder, needs-you first; search with ⌘K. */
+/** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. */
 export declare function Sidebar({ items, loaded, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty }: SidebarProps): import("react").JSX.Element;

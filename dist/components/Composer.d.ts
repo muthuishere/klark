@@ -20,12 +20,18 @@ interface Props {
     attachments?: Attachment[];
     uploading?: boolean;
     onRemoveAttachment?: (a: Attachment) => void;
-    /** Images attached, pasted or dropped on the composer; omit to hide the attach button. */
+    /** Images and documents attached, pasted or dropped on the composer; omit to hide the attach button. */
     onFiles?: (files: File[]) => void;
     onSend: (text: string) => Promise<void> | void;
     onKey?: (key: string) => void;
 }
 /** The slash popup lists the commands that start with what is typed, only while the text is a single "/word". */
 export declare function slashMatches(text: string, commands: SlashCommand[]): SlashCommand[];
+/** No accept filter on the picker: any file can be chosen. Kept exported for hosts that read it. */
+export declare const ATTACH_ACCEPT = "";
+export declare function isAttachable(f: {
+    name: string;
+    type: string;
+}): boolean;
 export declare function Composer({ draftKey, storage, commands, terminal, attachments, uploading, onRemoveAttachment, onFiles, onSend, onKey }: Props): import("react").JSX.Element;
 export {};

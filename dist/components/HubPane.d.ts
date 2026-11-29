@@ -45,6 +45,7 @@ export interface HubPaneProps {
     /** The text a sent image becomes in front of the message; default "[image from hub] <path>". */
     imageLine?: (path: string) => string;
 }
+export declare function readerClass(agent: string): string;
 /**
  * One agent's page: header, chat or terminal, offered files, and the composer (with image upload and drop). Router
  * free: the host gives machine, pane, view and the menu. klark's own hub and hosts like the MCP Store console use it

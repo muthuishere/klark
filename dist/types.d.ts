@@ -63,6 +63,20 @@ export interface Workspace {
     label?: string;
     number?: number;
     agent_status?: string;
+    /** Hierarchy hints a machine adds (all optional: an older machine sends none and the sidebar groups by folder). */
+    session?: string;
+    branch?: string;
+    ahead?: number;
+    behind?: number;
+    /** Id of the main checkout's workspace when this one is a linked git worktree of it. */
+    worktree_of?: string;
+    worktree?: {
+        repo_key?: string;
+        repo_name?: string;
+        repo_root?: string;
+        checkout_path?: string;
+        is_linked_worktree?: boolean;
+    };
 }
 export interface Tab {
     tab_id: string;

@@ -304,7 +304,7 @@ const paneStatus = (p) => p.agent_status && p.agent_status !== "unknown" ? p.age
 const isAgent = (p) => paneAgent(p).length > 0 || paneStatus(p) !== "";
 function agentKey(agent) {
   const a = agent.toLowerCase();
-  return a.includes("claude") ? "claude" : a.includes("devin") ? "devin" : a.includes("codex") ? "codex" : a.includes("opencode") ? "opencode" : a === "" ? "shell" : "other";
+  return a.includes("claude") ? "claude" : a.includes("devin") ? "devin" : a.includes("codex") ? "codex" : a.includes("opencode") ? "opencode" : /\bagy\b/.test(a) || a.includes("antigravity") ? "agy" : a === "" ? "shell" : "other";
 }
 function agentIcon(agent) {
   switch (agentKey(agent)) {
@@ -316,6 +316,8 @@ function agentIcon(agent) {
       return "◎";
     case "opencode":
       return "◇";
+    case "agy":
+      return "✦";
     case "shell":
       return "$";
     default:
@@ -349,21 +351,177 @@ function matches(r, words) {
   const hay = `${r.machineName} ${r.session} ${displayName(p)} ${p.title ?? ""} ${paneAgent(p)} ${paneStatus(p)} ${paneCwd(p)} ${folderName(paneCwd(p))} ${p.pane_id}`.toLowerCase();
   return words.every((w) => hay.includes(w.toLowerCase()));
 }
+function matchScore(text, word, fuzzy = true) {
+  const t = text.toLowerCase(), w = word.toLowerCase();
+  if (!w || !t) return 0;
+  if (t === w) return 1e3;
+  if (t.startsWith(w)) return 800;
+  const at = t.indexOf(w);
+  if (at > 0) return /[\s/_.:-]/.test(t[at - 1]) ? 700 : 500;
+  if (!fuzzy || w.length < 3) return 0;
+  let j = 0, gaps = 0, last = -1;
+  for (let k = 0; k < t.length && j < w.length; k++) if (t[k] === w[j]) {
+    if (last >= 0 && k > last + 1) gaps++;
+    last = k;
+    j++;
+  }
+  return j === w.length ? Math.max(100, 300 - gaps * 40 - (t.length - w.length)) : 0;
+}
+function fields(r) {
+  const p = r.pane;
+  return [
+    [displayName(p), 1, true],
+    [folderName(paneCwd(p)), 0.9, true],
+    [paneAgent(p), 0.6, false],
+    [r.workspace ?? "", 0.7, true],
+    [r.branch ?? "", 0.5, false],
+    [r.session, 0.5, false],
+    [r.machineName, 0.5, false],
+    [paneStatus(p), 0.4, false],
+    [p.title ?? "", 0.4, false],
+    [paneCwd(p), 0.3, false],
+    [p.pane_id, 0.2, false]
+  ];
+}
+function rowScore(r, words) {
+  if (!words.length) return 1;
+  const fs = fields(r);
+  const per = words.map((w) => Math.max(0, ...fs.map(([t, k, fz]) => matchScore(t, w, fz) * k)));
+  if (per.some((x) => x === 0)) return 0;
+  return Math.min(...per) + per.reduce((a, b) => a + b, 0) / (per.length * 100);
+}
+function highlight(text, words) {
+  const lower = text.toLowerCase();
+  const on = new Array(text.length).fill(false);
+  for (const w of words.map((x) => x.toLowerCase()).filter(Boolean)) {
+    for (let at = lower.indexOf(w); at >= 0; at = lower.indexOf(w, at + w.length)) for (let k = at; k < at + w.length; k++) on[k] = true;
+  }
+  const out = [];
+  for (let k = 0; k < text.length; k++) {
+    if (out.length && out[out.length - 1].hit === on[k]) out[out.length - 1].text += text[k];
+    else out.push({ text: text[k], hit: on[k] });
+  }
+  return out;
+}
+const recentKey = (machine, pane) => `${machine}/${pane}`;
+const RECENT_MAX = 40;
+function parseRecent(raw) {
+  const out = {};
+  for (const line of (raw ?? "").split("\n")) {
+    const [k, t] = line.split("	");
+    if (k && Number(t) > 0) out[k] = Number(t);
+  }
+  return out;
+}
+function touchRecent(prev, machine, pane, now = Date.now()) {
+  const all = { ...prev, [recentKey(machine, pane)]: now };
+  return Object.fromEntries(Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, RECENT_MAX));
+}
+const serializeRecent = (r) => Object.entries(r).map(([k, t]) => `${k}	${t}`).join("\n");
 function groupRows(rows, filter, showAll) {
   const words = filter.split(/\s+/).filter(Boolean);
-  const kept = rows.filter((r) => (showAll || isAgent(r.pane)) && matches(r, words));
+  const scored = rows.filter((r) => showAll || isAgent(r.pane)).map((r) => ({ r, s: rowScore(r, words) })).filter((x) => x.s > 0);
   const by = /* @__PURE__ */ new Map();
-  for (const r of kept) {
-    const k = folderName(paneCwd(r.pane));
-    by.set(k, [...by.get(k) ?? [], r]);
+  for (const x of scored) {
+    const k = folderName(paneCwd(x.r.pane));
+    by.set(k, [...by.get(k) ?? [], x]);
   }
-  const rank = (rs) => Math.max(...rs.map((r) => statusRank(paneStatus(r.pane))));
-  return [...by.entries()].map(([key, rs]) => ({
-    key,
-    name: key,
-    path: paneCwd(rs[0].pane),
-    rows: rs.slice().sort((a, b) => statusRank(paneStatus(b.pane)) - statusRank(paneStatus(a.pane)) || displayName(a.pane).localeCompare(displayName(b.pane)))
-  })).sort((a, b) => rank(b.rows) - rank(a.rows) || a.name.localeCompare(b.name, void 0, { sensitivity: "base" }));
+  const rowOrder = (a, b) => b.s - a.s;
+  const groups = [...by.entries()].map(([key, xs]) => {
+    const sorted = xs.slice().sort(rowOrder);
+    return { key, name: key, path: paneCwd(sorted[0].r.pane), rows: sorted.map((x) => x.r), best: sorted[0].s };
+  });
+  groups.sort((a, b) => b.best - a.best);
+  return groups.map(({ key, name, path, rows: rows2 }) => ({ key, name, path, rows: rows2 }));
+}
+const hasHierarchy = (t) => {
+  var _a;
+  return !!((_a = t == null ? void 0 : t.workspaces) == null ? void 0 : _a.some((w) => w.session !== void 0 || w.worktree_of !== void 0));
+};
+function plainWorkspaceLabel(label, session, number) {
+  const l = (label ?? "").trim();
+  const cut = l.startsWith(session + " · ") ? l.slice(session.length + 3) : l;
+  return cut || `workspace ${number ?? ""}`.trim();
+}
+const better = (a, b) => b.best - a.best;
+function buildHierarchy(items, filter, showAll) {
+  const words = filter.split(/\s+/).filter(Boolean);
+  const rowStat = (_r, s2) => ({ best: s2 });
+  const stats = /* @__PURE__ */ new Map();
+  const merge = (xs, _name) => ({ best: Math.max(0, ...xs.map((x) => x.best)) });
+  const machines = [];
+  for (const { machine, tree } of items) {
+    if (!machine.online || !hasHierarchy(tree)) continue;
+    const wss = (tree == null ? void 0 : tree.workspaces) ?? [];
+    const nodes = /* @__PURE__ */ new Map();
+    for (const w of wss) {
+      const session = w.session ?? "default";
+      nodes.set(w.workspace_id, {
+        id: w.workspace_id,
+        label: plainWorkspaceLabel(w.label, session, w.number),
+        branch: w.branch,
+        ahead: w.ahead,
+        behind: w.behind,
+        linked: !!w.worktree_of,
+        rows: [],
+        trees: [],
+        count: 0,
+        session,
+        parent: w.worktree_of
+      });
+    }
+    for (const pane of (tree == null ? void 0 : tree.panes) ?? []) {
+      if (!showAll && !isAgent(pane)) continue;
+      const n = nodes.get(pane.workspace_id ?? "");
+      if (!n) continue;
+      const row = { machineId: machine.id, machineName: machine.name, pane, session: n.session, workspace: n.label, branch: n.branch };
+      const sc = rowScore(row, words);
+      if (sc > 0) {
+        n.rows.push(row);
+        stats.set(row, rowStat(row, sc));
+      }
+    }
+    const byRow = (a, b) => better(stats.get(a), stats.get(b));
+    const tops = /* @__PURE__ */ new Map();
+    for (const n of nodes.values()) {
+      const parent = n.parent ? nodes.get(n.parent) : void 0;
+      if (parent && parent.session === n.session && parent !== n) parent.trees.push(n);
+      else tops.set(n.session, [...tops.get(n.session) ?? [], n]);
+    }
+    const stat = (n) => {
+      n.rows.sort(byRow);
+      n.trees = n.trees.filter((t) => t.rows.length > 0);
+      const st = merge([...n.rows.map((r) => stats.get(r)), ...n.trees.map((t) => stats.get(t))], n.label);
+      n.trees.sort((a, b) => better(stats.get(a), stats.get(b)));
+      n.count = n.rows.length + n.trees.reduce((a, t) => a + t.count, 0);
+      stats.set(n, st);
+      return st;
+    };
+    for (const n of nodes.values()) if (n.trees.length === 0) stat(n);
+    for (const n of nodes.values()) if (n.trees.length > 0) stat(n);
+    const sessions = [];
+    for (const [name, list] of tops) {
+      const live = list.filter((n) => n.count > 0);
+      if (live.length === 0) continue;
+      live.sort((a, b) => better(stats.get(a), stats.get(b)));
+      const node = { key: `${machine.id}/${name}`, name, workspaces: live, count: live.reduce((a, n) => a + n.count, 0) };
+      stats.set(node, merge(live.map((n) => stats.get(n))));
+      sessions.push(node);
+    }
+    if (sessions.length === 0) continue;
+    sessions.sort((a, b) => better(stats.get(a), stats.get(b)));
+    const mn = { id: machine.id, name: machine.name || machine.id, sessions, count: sessions.reduce((a, s2) => a + s2.count, 0) };
+    stats.set(mn, merge(sessions.map((s2) => stats.get(s2)), mn.name));
+    machines.push(mn);
+  }
+  machines.sort((a, b) => better(stats.get(a), stats.get(b)));
+  const flat = [];
+  const walk = (n) => {
+    flat.push(...n.rows);
+    n.trees.forEach(walk);
+  };
+  for (const m of machines) for (const s2 of m.sessions) s2.workspaces.forEach(walk);
+  return { machines, flat };
 }
 function webStorage(area, prefix = "") {
   const a = area ?? (() => localStorage);
@@ -685,15 +843,25 @@ function ChoiceBar({ blocked, onKeys }) {
     ] })
   ] });
 }
+const IDLE_MS = 150;
+const SETTLE_CAP_MS = 300;
+const NATIVE_ANCHOR = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("overflow-anchor", "auto");
 function VirtualListInner({ items, getKey, render, estimate = 90, overscan = 900, className = "", onPinnedChange, header }, ref) {
   const sc = useRef(null);
   const heights = useRef(/* @__PURE__ */ new Map());
   const nodes = useRef(/* @__PURE__ */ new Map());
+  const [ready, setReady] = useState(false);
   const [version, setVersion] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(() => typeof window === "undefined" ? 800 : window.innerHeight);
   const pinned = useRef(true);
   const ro = useRef(null);
+  const touching = useRef(false);
+  const lastActivity = useRef(0);
+  const lastTop = useRef(0);
+  const touchY = useRef(0);
+  const idleTimer = useRef(void 0);
+  const hasItems = items.length > 0;
   const offs = useMemo(
     () => offsets(items.length, heights.current, (i) => getKey(items[i]), estimate),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -701,7 +869,11 @@ function VirtualListInner({ items, getKey, render, estimate = 90, overscan = 900
   );
   const total = offs[items.length];
   const effTop = pinned.current ? Math.max(0, total - viewport) : scrollTop;
-  const w = computeWindow(offs, effTop, viewport, overscan);
+  const ov = ready ? overscan : Math.min(overscan, 200);
+  const w = computeWindow(offs, effTop, viewport, ov);
+  const live = useRef({ offs, viewport, ov, w });
+  live.current = { offs, viewport, ov, w };
+  const scrollRaf = useRef(0);
   const measure = useCallback(() => {
     let changed = false;
     let above = 0;
@@ -722,14 +894,18 @@ function VirtualListInner({ items, getKey, render, estimate = 90, overscan = 900
       } else if (!heights.current.has(k)) heights.current.set(k, h);
     });
     if (changed) {
-      if (above && el && !pinned.current) el.scrollTop = top + above;
+      if (above && el && !pinned.current && !NATIVE_ANCHOR) el.scrollTop = top + above;
       setVersion((v) => v + 1);
     }
   }, [items, getKey, estimate, offs]);
-  useLayoutEffect(() => {
-    measure();
-    if (pinned.current && sc.current) sc.current.scrollTop = sc.current.scrollHeight;
-  });
+  const interacting = () => touching.current || Date.now() - lastActivity.current < IDLE_MS;
+  const stick = (force = false) => {
+    const el = sc.current;
+    if (!el || !force && interacting()) return;
+    const target = el.scrollHeight - (el.clientHeight || 0);
+    if (Math.abs(el.scrollTop - target) > 1) el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  };
   useLayoutEffect(() => {
     const el = sc.current;
     if (!el) return;
@@ -751,32 +927,104 @@ function VirtualListInner({ items, getKey, render, estimate = 90, overscan = 900
       (_a = ro.current) == null ? void 0 : _a.disconnect();
     };
   }, []);
+  useLayoutEffect(() => {
+    measure();
+    if (pinned.current) stick();
+  });
+  useEffect(() => {
+    if (ready) return;
+    const cap = setTimeout(() => setReady(true), SETTLE_CAP_MS);
+    return () => clearTimeout(cap);
+  }, [ready, hasItems]);
+  useEffect(() => {
+    if (ready || !hasItems) return;
+    const f1 = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(f1);
+  }, [ready, hasItems, version]);
+  const bump = () => {
+    lastActivity.current = Date.now();
+    clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(() => {
+      if (pinned.current) stick();
+    }, IDLE_MS + 20);
+  };
+  useEffect(() => () => {
+    clearTimeout(idleTimer.current);
+    cancelAnimationFrame(scrollRaf.current);
+  }, []);
+  const unpin = () => {
+    if (!pinned.current) return;
+    pinned.current = false;
+    if (sc.current) setScrollTop(sc.current.scrollTop);
+    onPinnedChange == null ? void 0 : onPinnedChange(false);
+  };
+  const onTouchStart = (e) => {
+    var _a;
+    touching.current = true;
+    touchY.current = ((_a = e.touches[0]) == null ? void 0 : _a.clientY) ?? 0;
+    bump();
+  };
+  const onTouchMove = (e) => {
+    var _a;
+    const y = ((_a = e.touches[0]) == null ? void 0 : _a.clientY) ?? 0;
+    if (y - touchY.current > 2) unpin();
+    touchY.current = y;
+    bump();
+  };
+  const onTouchEnd = () => {
+    touching.current = false;
+    bump();
+  };
+  const onWheel = (e) => {
+    if (e.deltaY < 0) unpin();
+    bump();
+  };
   const onScroll = () => {
     const el = sc.current;
     if (!el) return;
-    setScrollTop(el.scrollTop);
-    const p = atBottom(el.scrollTop, el.clientHeight || viewport, el.scrollHeight);
+    const delta = el.scrollTop - lastTop.current;
+    lastTop.current = el.scrollTop;
+    const user = interacting();
+    if (user) bump();
+    if (user && delta < -1) unpin();
+    const p = !(user && delta < -1) && atBottom(el.scrollTop, el.clientHeight || viewport, el.scrollHeight);
     if (p !== pinned.current) {
       pinned.current = p;
+      if (!p) setScrollTop(el.scrollTop);
       onPinnedChange == null ? void 0 : onPinnedChange(p);
+    }
+    if (!pinned.current && !scrollRaf.current) {
+      scrollRaf.current = requestAnimationFrame(() => {
+        scrollRaf.current = 0;
+        const e = sc.current;
+        if (!e || pinned.current) return;
+        const c = live.current;
+        const n = computeWindow(c.offs, e.scrollTop, c.viewport, c.ov);
+        if (n.start !== c.w.start || n.end !== c.w.end) setScrollTop(e.scrollTop);
+      });
     }
   };
   useImperativeHandle(ref, () => ({
     scrollToBottom() {
       pinned.current = true;
       onPinnedChange == null ? void 0 : onPinnedChange(true);
-      if (sc.current) sc.current.scrollTop = sc.current.scrollHeight;
+      touching.current = false;
+      lastActivity.current = 0;
+      stick(true);
       setVersion((v) => v + 1);
     },
     scrollToIndex(i) {
       pinned.current = false;
       onPinnedChange == null ? void 0 : onPinnedChange(false);
       const y = Math.max(0, (offs[i] ?? 0) - 60);
-      if (sc.current) sc.current.scrollTop = y;
+      if (sc.current) {
+        sc.current.scrollTop = y;
+        lastTop.current = y;
+      }
       setScrollTop(y);
     }
   }));
-  return /* @__PURE__ */ jsx("div", { className: "chat-scroll " + className, ref: sc, onScroll, "data-testid": "chat-scroll", children: /* @__PURE__ */ jsxs("div", { className: "chat-col", children: [
+  return /* @__PURE__ */ jsx("div", { className: "chat-scroll " + className, ref: sc, onScroll, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel: onTouchEnd, onWheel, "data-testid": "chat-scroll", "data-ready": ready ? "true" : "false", children: /* @__PURE__ */ jsxs("div", { className: "chat-col", style: ready ? void 0 : { opacity: 0 }, children: [
     header,
     /* @__PURE__ */ jsx("div", { className: "chat-pad", style: { height: w.padTop }, "aria-hidden": "true" }),
     items.slice(w.start, w.end).map((it, n) => {
@@ -925,6 +1173,13 @@ function slashMatches(text, commands) {
   return commands.filter((c) => c.name.toLowerCase().startsWith(t) && c.name.toLowerCase() !== t).slice(0, 60);
 }
 const none = [];
+const BLOCKED_EXTS = ["exe", "msi", "bat", "cmd", "com", "scr", "ps1", "sh", "bash", "zsh", "command", "app", "dmg", "pkg", "apk", "jar", "vbs"];
+const ATTACH_ACCEPT = "";
+function isAttachable(f) {
+  const ext = f.name.includes(".") ? f.name.slice(f.name.lastIndexOf(".") + 1).toLowerCase() : "";
+  if (BLOCKED_EXTS.includes(ext)) return false;
+  return !["application/x-msdownload", "application/x-sh", "application/x-msi"].includes(f.type);
+}
 function Composer({ draftKey, storage = defaultStorage, commands = none, terminal = false, attachments = none, uploading = false, onRemoveAttachment, onFiles, onSend, onKey }) {
   const [text, setText] = useState(() => storage.get("draft:" + draftKey) ?? "");
   const [sel, setSel] = useState(0);
@@ -988,10 +1243,10 @@ function Composer({ draftKey, storage = defaultStorage, commands = none, termina
     }
   };
   const paste = (e) => {
-    const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
-    if (imgs.length && onFiles) {
+    const files = [...e.clipboardData.files].filter(isAttachable);
+    if (files.length && onFiles) {
       e.preventDefault();
-      onFiles(imgs);
+      onFiles(files);
     }
   };
   return /* @__PURE__ */ jsxs("div", { className: "composer-wrap", children: [
@@ -1019,7 +1274,7 @@ function Composer({ draftKey, storage = defaultStorage, commands = none, termina
           "aria-controls": popId,
           "aria-expanded": open,
           "aria-activedescendant": open ? `${popId}-${Math.min(sel, options.length - 1)}` : void 0,
-          placeholder: uploading ? "Uploading image…" : attachments.length ? "Add a message, or send the image" : terminal ? "Type into the terminal" : "Type a message",
+          placeholder: uploading ? "Uploading…" : attachments.length ? "Add a message, or send the file" : terminal ? "Type into the terminal" : "Type a message",
           onChange: (e) => {
             setText(e.target.value);
             setSel(0);
@@ -1037,18 +1292,21 @@ function Composer({ draftKey, storage = defaultStorage, commands = none, termina
               ref: file,
               className: "hidden-file",
               type: "file",
-              accept: "image/*",
+              accept: void 0,
               multiple: true,
               tabIndex: -1,
-              "aria-label": "Attach an image",
+              "aria-label": "Attach a file",
               onChange: (e) => {
                 var _a;
-                if ((_a = e.target.files) == null ? void 0 : _a.length) onFiles == null ? void 0 : onFiles([...e.target.files]);
+                if ((_a = e.target.files) == null ? void 0 : _a.length) {
+                  const ok = [...e.target.files].filter(isAttachable);
+                  if (ok.length) onFiles == null ? void 0 : onFiles(ok);
+                }
                 e.target.value = "";
               }
             }
           ),
-          /* @__PURE__ */ jsx("button", { type: "button", className: "icon attach", title: "Attach an image (paste and drop work too)", "aria-label": "Attach an image", onClick: () => {
+          /* @__PURE__ */ jsx("button", { type: "button", className: "icon attach", title: "Attach a file (paste and drop work too)", "aria-label": "Attach a file", onClick: () => {
             var _a;
             return (_a = file.current) == null ? void 0 : _a.click();
           }, children: /* @__PURE__ */ jsx(IconPlus, {}) })
@@ -1080,7 +1338,7 @@ const sessionDrafts = webStorage(() => sessionStorage, "klark:");
 function readerClass(agent) {
   if (!agent) return "shell";
   const k = agentKey(agent);
-  return k === "claude" ? "claude" : k === "opencode" ? "opencode" : k === "other" ? "generic" : "devin";
+  return k === "claude" ? "claude" : k === "opencode" ? "opencode" : k === "agy" ? "agy" : k === "other" ? "generic" : "devin";
 }
 function sizeLabel(n) {
   if (n < 1024) return `${n} B`;
@@ -1149,7 +1407,7 @@ function HubPane({
     for (const f of files) {
       try {
         const r = await transport.upload(machine, pane, f);
-        const preview = typeof URL.createObjectURL === "function" ? URL.createObjectURL(f) : void 0;
+        const preview = f.type.startsWith("image/") && typeof URL.createObjectURL === "function" ? URL.createObjectURL(f) : void 0;
         setAttachments((cur) => [...cur, { name: r.name || f.name, path: r.path, preview }]);
       } catch (e) {
         setToast({ text: `Not uploaded: ${e.message}`, bad: true });
@@ -1174,7 +1432,7 @@ function HubPane({
         e.preventDefault();
         setDropping(false);
         if (!typing) return;
-        const f = [...e.dataTransfer.files].filter((x) => x.type.startsWith("image/"));
+        const f = [...e.dataTransfer.files].filter(isAttachable);
         if (f.length) void upload(f);
       },
       children: [
@@ -1219,7 +1477,8 @@ function HubPane({
                   o.size != null && /* @__PURE__ */ jsx("span", { className: "muted", children: sizeLabel(o.size) })
                 ] })
               ] }, o.id)) })
-            }
+            },
+            machine + "/" + pane
           ),
           /* @__PURE__ */ jsx(Terminal, { ref: term, cols: chat.size.cols, rows: chat.size.rows, visible: view === "terminal" })
         ] }),
@@ -1247,7 +1506,19 @@ function HubPane({
     }
   );
 }
+const RECENT_SHOWN = 20;
 const plainClick = (e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+const GitBadge = ({ ahead, behind }) => ahead || behind ? /* @__PURE__ */ jsxs("span", { className: "gitb", title: `${ahead ?? 0} ahead, ${behind ?? 0} behind`, children: [
+  ahead ? /* @__PURE__ */ jsxs("span", { className: "up", children: [
+    "↑",
+    ahead
+  ] }) : null,
+  behind ? /* @__PURE__ */ jsxs("span", { className: "down", children: [
+    "↓",
+    behind
+  ] }) : null
+] }) : null;
+const Hl = ({ text, words }) => words.length === 0 ? /* @__PURE__ */ jsx(Fragment, { children: text }) : /* @__PURE__ */ jsx(Fragment, { children: highlight(text, words).map((p, i) => p.hit ? /* @__PURE__ */ jsx("mark", { children: p.text }, i) : /* @__PURE__ */ jsx("span", { children: p.text }, i)) });
 function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store = defaultStorage, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty }) {
   const [own, setOwn] = useState("");
   const filter = filterProp ?? own;
@@ -1257,7 +1528,28 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
   };
   const [showAll, setShowAll] = useState(() => store.get("showall") === "1");
   const [folded, setFolded] = useState(() => new Set((store.get("folded") ?? "").split("\n").filter(Boolean)));
+  const [recent, setRecent] = useState(() => parseRecent(store.get("recent")));
+  const [tab, setTabState] = useState(() => store.get("tab") === "recent" ? "recent" : "all");
+  const snap = () => Object.entries(parseRecent(store.get("recent"))).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  const [snapshot, setSnapshot] = useState(snap);
+  const setTab = (t) => {
+    if (t === tab) return;
+    if (t === "recent") setSnapshot(snap());
+    setTabState(t);
+    store.set("tab", t === "recent" ? "recent" : null);
+  };
+  const listRef = useRef(null);
+  const saveTimer = useRef();
+  const firstShow = useRef(true);
   const search = useRef(null);
+  const touch = (m, p) => setRecent((prev) => {
+    const n = touchRecent(prev, m, p);
+    store.set("recent", serializeRecent(n));
+    return n;
+  });
+  useEffect(() => {
+    if (current) touch(current.machine, current.pane);
+  }, [current == null ? void 0 : current.machine, current == null ? void 0 : current.pane]);
   useEffect(() => {
     const k = (e) => {
       var _a;
@@ -1269,8 +1561,38 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, []);
-  const rows = useMemo(() => items.filter((i) => i.machine.online).flatMap(({ machine, tree }) => ((tree == null ? void 0 : tree.panes) ?? []).map((pane) => ({ machineId: machine.id, machineName: machine.name, pane, session: workspaceLabel(tree, pane.workspace_id) }))), [items]);
+  const plain = useMemo(() => items.filter((i) => !hasHierarchy(i.tree)), [items]);
+  const rows = useMemo(() => plain.filter((i) => i.machine.online).flatMap(({ machine, tree }) => ((tree == null ? void 0 : tree.panes) ?? []).map((pane) => ({ machineId: machine.id, machineName: machine.name, pane, session: workspaceLabel(tree, pane.workspace_id) }))), [plain]);
+  const hier = useMemo(() => buildHierarchy(items, filter, showAll), [items, filter, showAll]);
   const groups = useMemo(() => groupRows(rows, filter, showAll), [rows, filter, showAll]);
+  const words = useMemo(() => filter.split(/\s+/).filter(Boolean), [filter]);
+  const recentRows = useMemo(() => {
+    const byKey = /* @__PURE__ */ new Map();
+    for (const r of [...hier.flat, ...groups.flatMap((g) => g.rows)]) byKey.set(recentKey(r.machineId, r.pane.pane_id), r);
+    const hit = (r) => words.length === 0 || rowScore(r, words) > 0;
+    return snapshot.flatMap((k) => byKey.get(k) ?? []).filter(hit).slice(0, RECENT_SHOWN);
+  }, [hier, groups, snapshot, words]);
+  const hasItems = items.length > 0;
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el || !hasItems) return;
+    const saved = Number(store.get("scroll:" + tab));
+    if (saved > 0) el.scrollTop = saved;
+    if (firstShow.current) {
+      firstShow.current = false;
+      const cur = el.querySelector(".ent.cur");
+      if (cur && cur.scrollIntoView) {
+        const a = cur.getBoundingClientRect(), b = el.getBoundingClientRect();
+        if (b.height > 0 && (a.top < b.top || a.bottom > b.bottom)) cur.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }, [tab, hasItems]);
+  const onScroll = () => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      if (listRef.current) store.set("scroll:" + tab, String(Math.round(listRef.current.scrollTop)));
+    }, 150);
+  };
   const offline = items.filter((i) => !i.machine.online);
   const fold = (k) => {
     const n = new Set(folded);
@@ -1279,66 +1601,147 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
     store.set("folded", [...n].join("\n"));
   };
   const click = (m, p) => (e) => {
+    if (p) touch(m, p);
     if (!onOpen || !plainClick(e)) return;
     e.preventDefault();
     onOpen(m, p, e);
   };
+  const onSearchKey = (e) => {
+    var _a;
+    if (e.key === "Escape" && filter) {
+      e.preventDefault();
+      setFilter("");
+      return;
+    }
+    const top = tab === "recent" ? recentRows[0] : hier.flat[0] ?? ((_a = groups[0]) == null ? void 0 : _a.rows[0]);
+    if (e.key !== "Enter" || !top) return;
+    e.preventDefault();
+    touch(top.machineId, top.pane.pane_id);
+    if (onOpen) onOpen(top.machineId, top.pane.pane_id, e);
+    else {
+      const h = hrefFor == null ? void 0 : hrefFor(top.machineId, top.pane.pane_id);
+      if (h) window.location.assign(h);
+    }
+  };
+  const entry = (r, tl, depth, ws, pre = "", recentRow = false) => {
+    const st = paneStatus(r.pane);
+    const agent = paneAgent(r.pane);
+    const cur = (current == null ? void 0 : current.machine) === r.machineId && (current == null ? void 0 : current.pane) === r.pane.pane_id;
+    if (recentRow) pre = [items.filter((i) => i.machine.online).length > 1 ? r.machineName : "", r.session, r.workspace].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ");
+    const compact = !!ws || recentRow;
+    const tip = ws ? [pre, pre ? ws.branch : "", agent == null ? void 0 : agent.toLowerCase(), st === "blocked" ? "needs you" : "", paneCwd(r.pane)].filter(Boolean).join(" · ") : paneCwd(r.pane);
+    return /* @__PURE__ */ jsxs(
+      "a",
+      {
+        href: hrefFor == null ? void 0 : hrefFor(r.machineId, r.pane.pane_id),
+        className: "ent" + (compact ? " c" : "") + (cur ? " cur" : ""),
+        title: tip,
+        style: depth ? { marginLeft: depth * 12 } : void 0,
+        onClick: click(r.machineId, r.pane.pane_id),
+        "aria-current": cur ? "page" : void 0,
+        children: [
+          /* @__PURE__ */ jsx("span", { className: "dot dot-" + (st || "none"), "aria-hidden": "true" }),
+          /* @__PURE__ */ jsx("span", { className: "badge-a", "data-agent": agentKey(agent), "aria-hidden": "true", children: agentIcon(agent) }),
+          /* @__PURE__ */ jsxs("span", { className: "ent-title", children: [
+            tl && /* @__PURE__ */ jsx("span", { className: "tl", "aria-hidden": "true", children: tl }),
+            compact && pre && /* @__PURE__ */ jsx("span", { className: "ws-pre", children: /* @__PURE__ */ jsx(Hl, { text: pre, words }) }),
+            /* @__PURE__ */ jsx(Hl, { text: displayName(r.pane), words })
+          ] }),
+          ws && pre ? /* @__PURE__ */ jsx(GitBadge, { ahead: ws.ahead, behind: ws.behind }) : /* @__PURE__ */ jsx("span", { className: "ent-time", children: st === "blocked" ? "!" : "" }),
+          !compact && /* @__PURE__ */ jsxs("span", { className: "ent-sub", children: [
+            st === "blocked" && /* @__PURE__ */ jsx("b", { className: "needs", children: "needs you · " }),
+            renderSubtitle ? renderSubtitle(r) : /* @__PURE__ */ jsxs(Fragment, { children: [
+              agent && /* @__PURE__ */ jsxs(Fragment, { children: [
+                /* @__PURE__ */ jsx("b", { className: "kind", children: agent.toLowerCase() }),
+                " · "
+              ] }),
+              r.machineName,
+              " · ",
+              r.session
+            ] })
+          ] })
+        ]
+      },
+      (recentRow ? "r:" : "") + r.machineId + "/" + r.pane.pane_id
+    );
+  };
+  const workspace = (w, mid, depth, linked, ctx) => {
+    if (w.rows.length === 0 && w.trees.length === 1) return workspace(w.trees[0], mid, depth, true, [...ctx, w.label]);
+    if (w.rows.length === 1 && w.trees.length === 0) return entry(w.rows[0], linked ? "└─" : "", depth, w, [...ctx, w.label].join(" · "));
+    const k = `w:${mid}/${w.id}`;
+    const open = !folded.has(k);
+    return /* @__PURE__ */ jsxs("div", { className: "ws", children: [
+      /* @__PURE__ */ jsxs("button", { type: "button", className: "proj-head ws-head" + (w.linked ? " linked" : ""), style: { paddingLeft: 8 + depth * 12 }, "aria-expanded": open, onClick: () => fold(k), title: [...ctx, w.label, w.branch].filter(Boolean).join(" · "), children: [
+        linked && /* @__PURE__ */ jsx("span", { className: "tl", "aria-hidden": "true", children: "└─" }),
+        /* @__PURE__ */ jsx("span", { className: "chev", children: open ? "▾" : "▸" }),
+        ctx.length > 0 && /* @__PURE__ */ jsx("span", { className: "ws-pre", children: ctx.join(" · ") }),
+        /* @__PURE__ */ jsx("span", { className: "proj-name", children: /* @__PURE__ */ jsx(Hl, { text: w.label, words }) }),
+        w.branch && w.branch !== w.label && /* @__PURE__ */ jsx("span", { className: "branch", children: /* @__PURE__ */ jsx(Hl, { text: w.branch, words }) }),
+        /* @__PURE__ */ jsx(GitBadge, { ahead: w.ahead, behind: w.behind }),
+        /* @__PURE__ */ jsx("span", { className: "proj-n", children: w.count })
+      ] }),
+      open && w.rows.map((r) => entry(r, "", depth + 1, w)),
+      open && w.trees.map((t) => workspace(t, mid, depth + 1, true, []))
+    ] }, k);
+  };
+  const showMachines = hier.machines.length > 1 || groups.length > 0;
+  const sessionCount = hier.machines.reduce((a, m) => a + m.sessions.length, 0);
   return /* @__PURE__ */ jsxs("aside", { className: "side", "aria-label": "Agents", children: [
     header && /* @__PURE__ */ jsx("div", { className: "side-head", children: header }),
     belowHeader && /* @__PURE__ */ jsx("div", { className: "side-below", children: belowHeader }),
     /* @__PURE__ */ jsxs("div", { className: "side-search", children: [
-      /* @__PURE__ */ jsx("input", { ref: search, type: "search", placeholder: "Search agents", "aria-label": "Search agents", value: filter, onChange: (e) => setFilter(e.target.value) }),
+      /* @__PURE__ */ jsx("input", { ref: search, type: "search", placeholder: "Search agents", "aria-label": "Search agents", value: filter, onChange: (e) => setFilter(e.target.value), onKeyDown: onSearchKey }),
       /* @__PURE__ */ jsx("kbd", { children: "⌘K" })
     ] }),
-    /* @__PURE__ */ jsxs("nav", { className: "side-list", "aria-label": "Panes", children: [
-      loaded && items.length === 0 && (empty ?? /* @__PURE__ */ jsx("p", { className: "empty pad", children: "No machines are linked yet." })),
-      groups.map((g) => {
+    /* @__PURE__ */ jsx("div", { className: "side-tabs", role: "tablist", "aria-label": "Agent list", children: ["all", "recent"].map((t) => /* @__PURE__ */ jsx("button", { type: "button", role: "tab", className: "side-tab", "aria-selected": tab === t, onClick: () => setTab(t), children: t === "all" ? "All" : "Recent" }, t)) }),
+    /* @__PURE__ */ jsxs("nav", { className: "side-list", "aria-label": "Panes", ref: listRef, onScroll, children: [
+      tab === "all" && loaded && items.length === 0 && (empty ?? /* @__PURE__ */ jsx("p", { className: "empty pad", children: "No machines are linked yet." })),
+      tab === "recent" && /* @__PURE__ */ jsxs("section", { className: "proj recent", "aria-label": "Recent", children: [
+        recentRows.map((r) => entry(r, "", 0, void 0, "", true)),
+        recentRows.length === 0 && /* @__PURE__ */ jsx("p", { className: "empty pad", children: filter ? "No match." : "Nothing opened yet." })
+      ] }),
+      tab === "all" && hier.machines.map((m) => {
+        const mk = `m:${m.id}`;
+        const chain = m.sessions.length === 1 && m.sessions[0].workspaces.length === 1;
+        const mHead = showMachines && !chain;
+        const mopen = !mHead || !folded.has(mk);
+        const base = mHead ? 1 : 0;
+        return /* @__PURE__ */ jsxs("section", { className: "proj hier", children: [
+          mHead && /* @__PURE__ */ jsxs("button", { type: "button", className: "proj-head machine-head", "aria-expanded": mopen, onClick: () => fold(mk), children: [
+            /* @__PURE__ */ jsx("span", { className: "chev", children: mopen ? "▾" : "▸" }),
+            /* @__PURE__ */ jsx("span", { className: "proj-name", children: /* @__PURE__ */ jsx(Hl, { text: m.name, words }) }),
+            /* @__PURE__ */ jsx("span", { className: "proj-n", children: m.count })
+          ] }),
+          mopen && m.sessions.map((s2) => {
+            const sk = `s:${s2.key}`;
+            const sHead = m.sessions.length > 1 && s2.workspaces.length > 1;
+            const sopen = !sHead || !folded.has(sk);
+            const ctx = [...showMachines && chain ? [m.name] : [], ...!sHead && sessionCount > 1 ? [s2.name] : []];
+            return /* @__PURE__ */ jsxs("div", { className: "sess", children: [
+              sHead && /* @__PURE__ */ jsxs("button", { type: "button", className: "proj-head sess-head", style: { paddingLeft: 8 + base * 12 }, "aria-expanded": sopen, onClick: () => fold(sk), children: [
+                /* @__PURE__ */ jsx("span", { className: "chev", children: sopen ? "▾" : "▸" }),
+                /* @__PURE__ */ jsx("span", { className: "proj-name", children: /* @__PURE__ */ jsx(Hl, { text: s2.name, words }) }),
+                /* @__PURE__ */ jsx("span", { className: "proj-n", children: s2.count })
+              ] }),
+              sopen && s2.workspaces.map((w) => workspace(w, m.id, base + (sHead ? 1 : 0), false, ctx))
+            ] }, sk);
+          })
+        ] }, mk);
+      }),
+      tab === "all" && groups.map((g) => {
         const open = !folded.has(g.key);
         return /* @__PURE__ */ jsxs("section", { className: "proj", children: [
           /* @__PURE__ */ jsxs("button", { type: "button", className: "proj-head", title: g.path, "aria-expanded": open, onClick: () => fold(g.key), children: [
             /* @__PURE__ */ jsx("span", { className: "chev", children: open ? "▾" : "▸" }),
-            /* @__PURE__ */ jsx("span", { className: "proj-name", children: g.name }),
+            /* @__PURE__ */ jsx("span", { className: "proj-name", children: /* @__PURE__ */ jsx(Hl, { text: g.name, words }) }),
             /* @__PURE__ */ jsx("span", { className: "proj-n", children: g.rows.length }),
             renderGroupExtra == null ? void 0 : renderGroupExtra(g)
           ] }),
-          open && g.rows.map((r) => {
-            const st = paneStatus(r.pane);
-            const agent = paneAgent(r.pane);
-            const cur = (current == null ? void 0 : current.machine) === r.machineId && (current == null ? void 0 : current.pane) === r.pane.pane_id;
-            return /* @__PURE__ */ jsxs(
-              "a",
-              {
-                href: hrefFor == null ? void 0 : hrefFor(r.machineId, r.pane.pane_id),
-                className: "ent" + (cur ? " cur" : ""),
-                title: paneCwd(r.pane),
-                onClick: click(r.machineId, r.pane.pane_id),
-                "aria-current": cur ? "page" : void 0,
-                children: [
-                  /* @__PURE__ */ jsx("span", { className: "dot dot-" + (st || "none"), "aria-hidden": "true" }),
-                  /* @__PURE__ */ jsx("span", { className: "badge-a", "data-agent": agentKey(agent), "aria-hidden": "true", children: agentIcon(agent) }),
-                  /* @__PURE__ */ jsx("span", { className: "ent-title", children: displayName(r.pane) }),
-                  /* @__PURE__ */ jsx("span", { className: "ent-time", children: st === "blocked" ? "!" : "" }),
-                  /* @__PURE__ */ jsxs("span", { className: "ent-sub", children: [
-                    st === "blocked" && /* @__PURE__ */ jsx("b", { className: "needs", children: "needs you · " }),
-                    renderSubtitle ? renderSubtitle(r) : /* @__PURE__ */ jsxs(Fragment, { children: [
-                      agent && /* @__PURE__ */ jsxs(Fragment, { children: [
-                        /* @__PURE__ */ jsx("b", { className: "kind", children: agent.toLowerCase() }),
-                        " · "
-                      ] }),
-                      r.machineName,
-                      " · ",
-                      r.session
-                    ] })
-                  ] })
-                ]
-              },
-              r.machineId + "/" + r.pane.pane_id
-            );
-          })
+          open && g.rows.map((r, ri) => entry(r, ri === g.rows.length - 1 ? "└─" : "├─", 0))
         ] }, g.key);
       }),
-      filter && groups.length === 0 && /* @__PURE__ */ jsx("p", { className: "empty pad", children: "No match." }),
-      offline.length > 0 && !filter && /* @__PURE__ */ jsxs("section", { className: "proj", children: [
+      tab === "all" && filter && groups.length === 0 && hier.machines.length === 0 && /* @__PURE__ */ jsx("p", { className: "empty pad", children: "No match." }),
+      tab === "all" && offline.length > 0 && !filter && /* @__PURE__ */ jsxs("section", { className: "proj", children: [
         /* @__PURE__ */ jsx("div", { className: "proj-head static", children: /* @__PURE__ */ jsx("span", { className: "proj-name", children: "Offline machines" }) }),
         offline.map(({ machine }) => /* @__PURE__ */ jsxs("a", { href: hrefFor == null ? void 0 : hrefFor(machine.id), className: "ent off", onClick: click(machine.id), children: [
           /* @__PURE__ */ jsx("span", { className: "dot dot-none" }),
@@ -1360,6 +1763,7 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
   ] });
 }
 export {
+  ATTACH_ACCEPT,
   ChatRow,
   ChatView,
   ChoiceBar,
@@ -1384,6 +1788,7 @@ export {
   agentKey,
   atBottom,
   backoff,
+  buildHierarchy,
   buildRows,
   choiceKeys,
   computeWindow,
@@ -1393,8 +1798,12 @@ export {
   displayName,
   folderName,
   groupRows,
+  hasHierarchy,
+  highlight,
   httpTransport,
   isAgent,
+  isAttachable,
+  matchScore,
   matches,
   memoryStorage,
   mergeItems,
@@ -1404,11 +1813,17 @@ export {
   paneCwd,
   paneId,
   paneStatus,
+  parseRecent,
   phrase,
+  plainWorkspaceLabel,
+  recentKey,
+  rowScore,
+  serializeRecent,
   slashMatches,
   statusRank,
   stripTags,
   toolIcon,
+  touchRecent,
   useChat,
   verb,
   webStorage,

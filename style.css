@@ -16,10 +16,11 @@
   padding-top: env(safe-area-inset-top); min-height: 0; }
 :where(.khu) .side-head { display: flex; align-items: center; padding: 8px 8px 4px 16px; min-height: 52px; }
 :where(.khu) .side-below { display: flex; flex-direction: column; min-width: 0; border-bottom: 1px solid var(--line); }
-:where(.khu) .side-search { position: relative; padding: 4px 12px 8px; }
+:where(.khu) .side-search { position: sticky; top: 0; z-index: 2; background: var(--side, #f6f8fa); padding: 4px 12px 8px; }
+:where(.khu) .ent-title .tl { color: var(--muted, #656d76); opacity: .6; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-weight: 400; margin-right: 6px; letter-spacing: -1px; }
 :where(.khu) .side-search input { width: 100%; height: 38px; padding: 0 44px 0 12px; border: 1px solid var(--line, #d0d7de); border-radius: 10px; background: var(--card, #fff); color: var(--fg, #1f2328); font-size: 15px; }
 :where(.khu) .side-search kbd { position: absolute; right: 22px; top: 13px; }
-:where(.khu) .side-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 12px; }
+:where(.khu) .side-list { flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 12px; }
 :where(.khu) .proj { margin-top: 6px; content-visibility: auto; contain-intrinsic-size: auto 200px; }
 :where(.khu) .proj-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 2px 8px; border: 0; background: none; color: var(--muted, #656d76);
   font-size: .78rem; font-weight: 600; letter-spacing: .02em; border-radius: 8px; cursor: pointer; text-align: left; }
@@ -47,7 +48,9 @@
   background: color-mix(in srgb, var(--fg, #1f2328) 9%, transparent); color: var(--muted, #656d76); flex: none; }
 :where(.khu) .badge-a[data-agent="claude"] { background: color-mix(in srgb, #d97757 22%, transparent); color: #d97757; }
 :where(.khu) .badge-a[data-agent="devin"] { background: color-mix(in srgb, #3b82f6 20%, transparent); color: #3b82f6; }
+:where(.khu) .badge-a[data-agent="opencode"] { background: color-mix(in srgb, #8b5cf6 20%, transparent); color: #8b5cf6; }
 :where(.khu) .badge-a[data-agent="codex"] { background: color-mix(in srgb, #10a37f 20%, transparent); color: #10a37f; }
+:where(.khu) .badge-a[data-agent="agy"] { background: color-mix(in srgb, #0891b2 20%, transparent); color: #0891b2; }
 :where(.khu) .badge-a[data-agent="shell"] { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
 :where(.khu) .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted, #656d76); opacity: .45; flex: none; }
 :where(.khu) .dot-working { background: var(--working, #2563eb); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
@@ -63,11 +66,11 @@
   color: var(--muted, #656d76); font-size: 1.1rem; border-radius: 10px; padding: 0 6px; cursor: pointer; }
 :where(.khu) .icon:hover, :where(.khu) .icon.on { background: var(--hover, #eaeef2); color: var(--fg, #1f2328); }
 :where(.khu) .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
-:where(.khu) .chat-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; overflow-anchor: none; scrollbar-gutter: stable; }
+:where(.khu) .chat-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; overflow-anchor: auto; scrollbar-gutter: stable; }
 :where(.khu) .chat-col { max-width: 900px; width: 100%; margin: 0 auto; padding: 20px 28px 12px; display: block; }
 :where(.khu) .vrow { padding-bottom: 14px; min-width: 0; }
 /* Stand-ins for the rows of a long chat that are not drawn; chat.js sets their height. */
-:where(.khu) .chat-pad { flex: none; pointer-events: none; }
+:where(.khu) .chat-pad { flex: none; pointer-events: none; overflow-anchor: none; }
 :where(.khu) .chat-empty, :where(.khu) .chat-note { text-align: center; }
 :where(.khu) .msg { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 :where(.khu) .msg.user { align-self: flex-end; max-width: 80%; }
@@ -134,6 +137,8 @@
 :where(.khu) .a-b { font-weight: 700; } :where(.khu) .a-d { opacity: .65; } :where(.khu) .a-i { font-style: italic; } :where(.khu) .a-u { text-decoration: underline; }
 /* devin and other agents: same chat, their own accent */
 :where(.khu) .reader-devin .msg.user .bubble { background: color-mix(in srgb, #3b82f6 14%, var(--bubble, #f6f8fa)); }
+:where(.khu) .reader-opencode .msg.user .bubble { background: color-mix(in srgb, #8b5cf6 14%, var(--bubble, #f6f8fa)); }
+:where(.khu) .reader-agy .msg.user .bubble { background: color-mix(in srgb, #0891b2 14%, var(--bubble, #f6f8fa)); }
 :where(.khu) .reader-generic .msg.asst, :where(.khu) .reader-shell .msg.asst { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 1rem; }
 :where(.khu) .blocked { border: 1px solid var(--blocked, #c2410c); border-radius: 14px; padding: 12px 14px; background: color-mix(in srgb, var(--blocked, #c2410c) 7%, var(--card, #fff)); }
 :where(.khu) .blocked-label { font-weight: 600; color: var(--blocked, #c2410c); font-size: .85rem; margin-bottom: 4px; }
@@ -196,3 +201,36 @@
   :where(.khu) .side-search kbd { display: none; }
   :where(.khu) .side-search input { font-size: 16px; padding-right: 12px; }
 }
+:where(.khu) .ws-head .tl { opacity: .6; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-weight: 400; letter-spacing: -1px; }
+:where(.khu) .ws-head .branch { font-weight: 400; opacity: .75; font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.khu) .gitb { display: inline-flex; gap: 4px; font-weight: 500; font-size: .72rem; font-variant-numeric: tabular-nums; }
+:where(.khu) .gitb .up { color: var(--idle, #15803d); } :where(.khu) .gitb .down { color: var(--blocked, #c2410c); }
+:where(.khu) .machine-head { color: var(--fg, #1f2328); }
+
+:where(.khu) .ent.c { grid-template-columns: 8px 20px minmax(0, 1fr) auto; padding: 3px 8px; min-height: 28px; border-radius: 6px; }
+:where(.khu) .ent.c .dot, :where(.khu) .ent.c .badge-a { grid-row: auto; }
+:where(.khu) .ent.c .badge-a { width: 18px; height: 18px; font-size: .68rem; }
+:where(.khu) .ent.c .ent-title { font-weight: 500; font-size: .88rem; }
+:where(.khu) .ent.c .ent-title .tl { margin-right: 4px; }
+:where(.khu) .ws-pre { color: var(--muted, #656d76); font-weight: 400; margin-right: 6px; }
+:where(.khu) .proj-n { font-size: .72rem; opacity: .6; }
+:where(.khu) .hier { margin-top: 2px; }
+:where(.khu) .ws-head, :where(.khu) .sess-head { min-height: 26px; font-size: .82rem; }
+@media (max-width: 860px) { :where(.khu) .ent.c, :where(.khu) .ws-head, :where(.khu) .sess-head, :where(.khu) .machine-head { min-height: 40px; } }
+
+/* No horizontal scroll in the sidebar: every level shrinks, long text truncates. */
+:where(.khu) .side { min-width: 0; max-width: 100%; overflow-x: hidden; }
+:where(.khu) .side-list > *, :where(.khu) .proj, :where(.khu) .ws, :where(.khu) .sess { min-width: 0; max-width: 100%; }
+:where(.khu) .ent, :where(.khu) .proj-head { min-width: 0; box-sizing: border-box; max-width: 100%; }
+:where(.khu) .ent[style], :where(.khu) .proj-head[style] { width: auto; }
+:where(.khu) .ent > * { min-width: 0; }
+:where(.khu) .ent-title { min-width: 0; display: block; }
+:where(.khu) .ent .gitb, :where(.khu) .ent .ent-time, :where(.khu) .proj-n, :where(.khu) .proj-head .chev, :where(.khu) .proj-head .tl { flex: none; }
+:where(.khu) .proj-head .proj-name, :where(.khu) .proj-head .branch, :where(.khu) .proj-head .ws-pre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.khu) .proj-head .proj-name { flex: 0 1 auto; }
+:where(.khu) .ws-pre { white-space: nowrap; }
+:where(.khu) .ent-title .ws-pre { display: inline; }
+:where(.khu) .side-tabs { display: flex; gap: 4px; padding: 0 12px 6px; }
+:where(.khu) .side-tab { flex: 1; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--muted, #656d76); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
+:where(.khu) .side-tab[aria-selected="true"] { background: var(--hover, #eaeef2); color: var(--fg, #1f2328); }
+@media (max-width: 860px) { :where(.khu) .side { width: 100%; } }
