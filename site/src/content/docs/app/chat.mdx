@@ -123,17 +123,31 @@ terminal.
   backlog.
 - The terminal code (xterm) loads only the first time you open it.
 
-## Images to the agent
+## Scrolling on a phone
 
-On a pane, **paste, drop, pick (+) or photograph** an image (png, jpeg, gif,
-webp, heic, avif; 20 MB at most). The machine downloads it to a private uploads
-folder and the agent receives a prompt:
+Opening an agent on a phone no longer jumps while rows are measured: the list stays hidden until the
+bottom has settled, 300 ms at most. The list does not move itself while you touch, wheel or coast
+through momentum scrolling, and scrolling up stops following the bottom at once.
+
+## Images and files to the agent
+
+On a pane, **paste, drop, pick (+, "Attach a file") or photograph** an image or a document. The composer
+accepts any file except obvious executables and scripts (exe, msi, sh, ps1, dmg and the like). The hub
+accepts images (png, jpeg, gif, webp, heic, avif) plus pdf, txt, md, csv, json, yaml, yml, log, docx, xlsx,
+pptx and zip, 10 MB at most. It checks the type by content (pdf and zip signatures, UTF-8 for text; docx,
+xlsx and pptx by their zip plus the extension), not just by the name. The machine downloads the file to a
+private uploads folder and the agent receives a prompt with its path:
 
 ```text
-[image from alice] <klark data dir>/uploads/<sha256>.png
+[image from alice] <klark data dir>/uploads/<sha8>-<name>.png
 ```
 
-The machine checks the SHA-256, stores the file with mode 0600, and sweeps
-uploads after 24 hours.
+On the machine the file is stored as `<uploads>/<sha8>-<name>`. The name is cut to `[A-Za-z0-9._-]`, at
+most 80 characters. The folder is mode 0700, the file 0600, and uploads are swept after 24 hours.
 
-You must be allowed to type in that pane. Uploads expire after 24 hours.
+To keep uploads somewhere else, set `KLARK_UPLOAD_DIR` on the machine. `~` and `{date}` (the local
+date, YYYY-MM-DD) expand in it. Files keep their cleaned name there; if the same name arrives with
+different bytes, `-<4 hex>` is added before the extension. `KLARK_UPLOAD_KEEP_DAYS` (default 2) sweeps
+the dated sibling folders, or old files when the path has no `{date}`, and nothing else.
+
+You must be allowed to type in that pane.

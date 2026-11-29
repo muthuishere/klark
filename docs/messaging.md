@@ -21,11 +21,18 @@ klark msg send reviewer "please review PR 12"
 klark msg send --wait 300 reviewer "when you're done, run the tests"   # waits up to 300 s for it to go idle
 klark msg send --all "rebased on master, pull before pushing"          # every other agent in this session
 klark msg send --all-sessions "stand-up in 5"                          # every other agent on this machine
+klark msg send --now reviewer "stop, wrong branch"                     # type it now, even into a working agent
+klark msg send --all --status idle "rebased, pull first"               # only agents in that state (idle|working|blocked|any)
+klark msg send --fyi --all "deploy finished"                           # information only: no reply hint, "(FYI, no reply needed)"
+klark msg send --all --when-idle "pull master when free"               # busy agents get it queued, delivered when idle
+klark msg queue [--json]                                               # messages waiting for a busy agent
+klark msg queue cancel <id>                                            # drop one
 klark msg reply "done, 3 comments"                                     # answer the last agent that messaged you
 ```
 
 - Options go before the address. Everything after it is the message, word for word.
 - `--wait <secs>` sends only once the agent is idle: not working, and not showing a dialog. If it is still busy after `<secs>` seconds, the send fails.
+- A message to a working or blocked agent is queued, not typed into a turn or onto a dialog: `send` prints `queued <id>` and the session's server types it when the agent is idle, in order, one at a time. The queue is durable and a message not delivered within 24 hours expires, with a note in `klark msg log`. `--now` types immediately.
 - **Your typing is safe.** If the person has a half-typed prompt in the target pane, klark lifts that draft and sends the message on its own. It then puts the draft back, unsent.
 - Long messages get a longer pause before Enter. A prompt that didn't submit is entered again.
 
