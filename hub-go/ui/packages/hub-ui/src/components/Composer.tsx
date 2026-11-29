@@ -17,7 +17,7 @@ interface Props {
   attachments?: Attachment[];
   uploading?: boolean;
   onRemoveAttachment?: (a: Attachment) => void;
-  /** Images attached, pasted or dropped on the composer; omit to hide the attach button. */
+  /** Images and documents attached, pasted or dropped on the composer; omit to hide the attach button. */
   onFiles?: (files: File[]) => void;
   onSend: (text: string) => Promise<void> | void;
   onKey?: (key: string) => void;
@@ -31,6 +31,17 @@ export function slashMatches(text: string, commands: SlashCommand[]): SlashComma
 }
 
 const none: never[] = [];
+
+/** The attach button, paste and drop take any file except obvious executables and scripts; the server decides the rest. */
+const BLOCKED_EXTS = ['exe', 'msi', 'bat', 'cmd', 'com', 'scr', 'ps1', 'sh', 'bash', 'zsh', 'command', 'app', 'dmg', 'pkg', 'apk', 'jar', 'vbs'];
+/** No accept filter on the picker: any file can be chosen. Kept exported for hosts that read it. */
+export const ATTACH_ACCEPT = '';
+
+export function isAttachable(f: { name: string; type: string }): boolean {
+  const ext = f.name.includes('.') ? f.name.slice(f.name.lastIndexOf('.') + 1).toLowerCase() : '';
+  if (BLOCKED_EXTS.includes(ext)) return false;
+  return !['application/x-msdownload', 'application/x-sh', 'application/x-msi'].includes(f.type);
+}
 
 export function Composer({ draftKey, storage = defaultStorage, commands = none, terminal = false, attachments = none, uploading = false, onRemoveAttachment, onFiles, onSend, onKey }: Props) {
   const [text, setText] = useState(() => storage.get('draft:' + draftKey) ?? '');
@@ -66,8 +77,8 @@ export function Composer({ draftKey, storage = defaultStorage, commands = none, 
     if (e.key === 'Enter' && !e.shiftKey && !coarse && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
   };
   const paste = (e: ClipboardEvent) => {
-    const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
-    if (imgs.length && onFiles) { e.preventDefault(); onFiles(imgs); }
+    const files = [...e.clipboardData.files].filter(isAttachable);
+    if (files.length && onFiles) { e.preventDefault(); onFiles(files); }
   };
 
   return (
@@ -88,14 +99,14 @@ export function Composer({ draftKey, storage = defaultStorage, commands = none, 
         <textarea
           ref={ta} rows={1} value={text} aria-label="Message" aria-autocomplete="list" aria-controls={popId} aria-expanded={open}
           aria-activedescendant={open ? `${popId}-${Math.min(sel, options.length - 1)}` : undefined}
-          placeholder={uploading ? 'Uploading image…' : attachments.length ? 'Add a message, or send the image' : terminal ? 'Type into the terminal' : 'Type a message'}
+          placeholder={uploading ? 'Uploading…' : attachments.length ? 'Add a message, or send the file' : terminal ? 'Type into the terminal' : 'Type a message'}
           onChange={(e) => { setText(e.target.value); setSel(0); setDismissed(false); }} onKeyDown={keydown} onPaste={paste}
         />
         <div className="composer-row">
           {onFiles && <>
-          <input ref={file} className="hidden-file" type="file" accept="image/*" multiple tabIndex={-1} aria-label="Attach an image"
-            onChange={(e) => { if (e.target.files?.length) onFiles?.([...e.target.files]); e.target.value = ''; }} />
-          <button type="button" className="icon attach" title="Attach an image (paste and drop work too)" aria-label="Attach an image" onClick={() => file.current?.click()}><IconPlus /></button>
+          <input ref={file} className="hidden-file" type="file" accept={ATTACH_ACCEPT || undefined} multiple tabIndex={-1} aria-label="Attach a file"
+            onChange={(e) => { if (e.target.files?.length) { const ok = [...e.target.files].filter(isAttachable); if (ok.length) onFiles?.(ok); } e.target.value = ''; }} />
+          <button type="button" className="icon attach" title="Attach a file (paste and drop work too)" aria-label="Attach a file" onClick={() => file.current?.click()}><IconPlus /></button>
           </>}
           {terminal && <><button type="button" className="key" title="Esc" onClick={() => onKey?.('esc')}>esc</button><button type="button" className="key" title="Ctrl-C" onClick={() => onKey?.('ctrl+c')}>^C</button></>}
           <span className="grow" />

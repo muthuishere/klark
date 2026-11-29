@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/muthuishere/klark/hub-go/internal/auth"
 	"github.com/muthuishere/klark/hub-go/internal/store"
@@ -27,7 +28,7 @@ import (
 // machine downloads GET /api/assets/{sha256} with its own token, writes the file and answers with its path.
 
 const (
-	maxImageBytes    = 10 << 20
+	maxAssetBytes    = 10 << 20
 	assetRetention   = 24 * time.Hour
 	assetSweepEvery  = 10 * time.Minute
 	assetFetchWithin = 60 * time.Second
@@ -65,6 +66,48 @@ func sniffImage(b []byte) string {
 	return ""
 }
 
+// documentTypes are the non-image files a person may upload, by extension. Only text types are accepted on the
+// extension alone (and only when the bytes are UTF-8 text); pdf and zip-based types need their magic numbers.
+var documentTypes = map[string]string{
+	"pdf":  "application/pdf",
+	"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"zip":  "application/zip",
+	"txt":  "text/plain",
+	"md":   "text/markdown",
+	"csv":  "text/csv",
+	"json": "application/json",
+	"yaml": "application/yaml",
+	"yml":  "application/yaml",
+	"log":  "text/plain",
+}
+
+// sniffAsset is the type an upload is: an image by its magic numbers; a pdf by "%PDF-"; a zip, docx, xlsx or pptx
+// by "PK" plus the file name's extension (docx, xlsx and pptx are zips); txt, md, csv, json, yaml, yml and log by
+// the file name's extension when the bytes are UTF-8 text with no NUL. "" for anything else.
+func sniffAsset(b []byte, filename string) string {
+	if m := sniffImage(b); m != "" {
+		return m
+	}
+	ext := strings.ToLower(strings.TrimPrefix(path.Ext(cleanAssetName(filename)), "."))
+	m := documentTypes[ext]
+	switch {
+	case bytes.HasPrefix(b, []byte("%PDF-")):
+		return "application/pdf"
+	case bytes.HasPrefix(b, []byte("PK\x03\x04")), bytes.HasPrefix(b, []byte("PK\x05\x06")):
+		if strings.HasPrefix(m, "application/vnd.openxmlformats") {
+			return m
+		}
+		return "application/zip"
+	case strings.HasPrefix(m, "text/"), m == "application/json", m == "application/yaml":
+		if utf8.Valid(b) && !bytes.Contains(b, []byte{0}) {
+			return m
+		}
+	}
+	return ""
+}
+
 func imageExt(mime string) string {
 	switch mime {
 	case "image/png":
@@ -79,6 +122,11 @@ func imageExt(mime string) string {
 		return "heic"
 	case "image/avif":
 		return "avif"
+	}
+	for ext, m := range documentTypes {
+		if m == mime && ext != "yml" && ext != "log" {
+			return ext
+		}
 	}
 	return "bin"
 }
@@ -99,7 +147,7 @@ func cleanAssetName(name string) string {
 		n = string(r[len(r)-120:])
 	}
 	if n == "" {
-		return "image"
+		return "file"
 	}
 	return n
 }
@@ -116,7 +164,8 @@ func validSHA(s string) bool {
 	return true
 }
 
-// postUpload is the chat composer's image: multipart field "file" (at most 10 MB, an image by its bytes). The
+// postUpload is the chat composer's file: multipart field "file" (at most 10 MB; an image, pdf, office document,
+// zip or text file by its bytes, see sniffAsset). The
 // machine fetches it and answers with the absolute path it wrote; the reply is {name,path,sha256,size,mime}.
 // By default the machine only stores the file (the person sends it with the next message, as the Blazor hub
 // did); ?prompt=1 (and an optional form field "caption") makes the machine prompt the pane itself.
@@ -130,40 +179,40 @@ func (a *App) postUpload(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusServiceUnavailable, "machine is offline")
 		return
 	} else if info.Protocol < 3 {
-		jsonErr(w, http.StatusConflict, "machine "+id+" links with protocol "+strconv.Itoa(info.Protocol)+"; update klark there to receive images")
+		jsonErr(w, http.StatusConflict, "machine "+id+" links with protocol "+strconv.Itoa(info.Protocol)+"; update klark there to receive files")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+64<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, maxAssetBytes+64<<10)
 	f, hdr, err := r.FormFile("file")
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			jsonErr(w, http.StatusRequestEntityTooLarge, "image is larger than 10 MB")
+			jsonErr(w, http.StatusRequestEntityTooLarge, "file is larger than 10 MB")
 			return
 		}
-		jsonErr(w, http.StatusBadRequest, "send the image as multipart field \"file\"")
+		jsonErr(w, http.StatusBadRequest, "send the file as multipart field \"file\"")
 		return
 	}
 	defer f.Close()
 	if r.MultipartForm != nil {
 		defer func() { _ = r.MultipartForm.RemoveAll() }()
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxAssetBytes+1))
 	if err != nil {
-		jsonErr(w, http.StatusBadRequest, "could not read the image")
+		jsonErr(w, http.StatusBadRequest, "could not read the file")
 		return
 	}
-	if len(data) > maxImageBytes {
-		jsonErr(w, http.StatusRequestEntityTooLarge, "image is larger than 10 MB")
+	if len(data) > maxAssetBytes {
+		jsonErr(w, http.StatusRequestEntityTooLarge, "file is larger than 10 MB")
 		return
 	}
 	if len(data) == 0 {
-		jsonErr(w, http.StatusBadRequest, "the image is empty")
+		jsonErr(w, http.StatusBadRequest, "the file is empty")
 		return
 	}
-	mimeType := sniffImage(data)
+	mimeType := sniffAsset(data, hdr.Filename)
 	if mimeType == "" {
-		jsonErr(w, http.StatusUnsupportedMediaType, "not an image; send png, jpeg, gif, webp, heic or avif")
+		jsonErr(w, http.StatusUnsupportedMediaType, "unsupported file; send an image (png, jpeg, gif, webp, heic, avif), pdf, docx, xlsx, pptx, zip, or a txt, md, csv, json, yaml or log text file")
 		return
 	}
 	sum := sha256.Sum256(data)
@@ -174,12 +223,12 @@ func (a *App) postUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	me, _ := auth.FromContext(r.Context())
 	if _, err := a.Store.PutAssetBlob(sha, mimeType, data); err != nil {
-		jsonErr(w, 500, "could not store the image")
+		jsonErr(w, 500, "could not store the file")
 		return
 	}
 	if err := a.Store.AddAsset(store.Asset{SHA256: sha, Size: int64(len(data)), Mime: mimeType, Name: name, Time: time.Now().UnixMilli(),
 		Machine: id, Pane: pane, Direction: "to_agent", By: "user:" + me.Name}); err != nil {
-		jsonErr(w, 500, "could not record the image")
+		jsonErr(w, 500, "could not record the file")
 		return
 	}
 	prompt := r.URL.Query().Get("prompt") == "1" || r.URL.Query().Get("prompt") == "true"

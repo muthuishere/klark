@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Composer, slashMatches } from '../src/components/Composer';
+import { Composer, isAttachable, slashMatches } from '../src/components/Composer';
 import { webStorage } from '../src/storage';
 
 const cmds = ['/compact', '/config', '/context', '/cost', '/clear', '/help'].map((name) => ({ name, description: name.slice(1) }));
@@ -56,10 +56,33 @@ describe('Composer attachments', () => {
     const onFiles = vi.fn();
     const { unmount } = render(<Composer draftKey="x" onSend={() => {}} onFiles={onFiles} />);
     const img = new File(['x'], 'a.png', { type: 'image/png' });
-    await userEvent.upload(screen.getByLabelText('Attach an image', { selector: 'input' }), img);
+    await userEvent.upload(screen.getByLabelText('Attach a file', { selector: 'input' }), img);
     expect(onFiles).toHaveBeenCalledWith([img]);
     unmount();
     render(<Composer draftKey="y" onSend={() => {}} />);
-    expect(screen.queryByRole('button', { name: 'Attach an image' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Attach a file' })).toBeNull();
+  });
+
+  it('takes any file: no accept filter, picked pdf, pasted docx, drops executables', async () => {
+    const onFiles = vi.fn();
+    render(<Composer draftKey="d" onSend={() => {}} onFiles={onFiles} />);
+    const input = screen.getByLabelText('Attach a file', { selector: 'input' });
+    expect(input.hasAttribute('accept')).toBe(false);
+    const pdf = new File(['%PDF'], 'r.pdf', { type: 'application/pdf' });
+    await userEvent.upload(input, pdf);
+    expect(onFiles).toHaveBeenLastCalledWith([pdf]);
+    const docx = new File(['x'], 'a.docx', { type: '' });
+    const exe = new File(['x'], 'a.exe', { type: 'application/x-msdownload' });
+    fireEvent.paste(screen.getByLabelText('Message'), { clipboardData: { files: [docx, exe] } });
+    expect(onFiles).toHaveBeenLastCalledWith([docx]);
+  });
+});
+
+describe('isAttachable', () => {
+  it('accepts any file except obvious executables and scripts', () => {
+    const f = (name: string, type = '') => ({ name, type });
+    for (const x of [f('a.png', 'image/png'), f('x', 'image/heic'), f('a.PDF'), f('n.md'), f('d.csv'), f('c.yml'), f('s.xlsx'), f('p.pptx'), f('z.zip'), f('l.log'), f('x', 'application/pdf')]) expect(isAttachable(x)).toBe(true);
+    for (const x of [f('a.svgz', 'application/octet-stream'), f('noext'), f('a.html', 'text/html'), f('k.key'), f('v.mp4', 'video/mp4')]) expect(isAttachable(x)).toBe(true);
+    for (const x of [f('a.exe'), f('run.sh'), f('i.MSI'), f('x', 'application/x-msdownload'), f('s.ps1')]) expect(isAttachable(x)).toBe(false);
   });
 });

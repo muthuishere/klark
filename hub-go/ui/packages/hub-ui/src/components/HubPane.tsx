@@ -5,7 +5,7 @@ import { agentKey, displayName, isAgent, paneAgent, paneCwd, paneStatus } from '
 import { webStorage, type Storage } from '../storage';
 import { useChat } from '../useChat';
 import { ChatView, type ChatViewHandle } from './ChatView';
-import { Composer, type Attachment, type SlashCommand } from './Composer';
+import { Composer, isAttachable, type Attachment, type SlashCommand } from './Composer';
 import { IconFile } from './Icons';
 import { PaneHeader } from './PaneHeader';
 import { Terminal, type TerminalHandle } from './Terminal';
@@ -115,7 +115,7 @@ export function HubPane({
     for (const f of files) {
       try {
         const r = await transport.upload(machine, pane, f);
-        const preview = typeof URL.createObjectURL === 'function' ? URL.createObjectURL(f) : undefined;
+        const preview = f.type.startsWith('image/') && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(f) : undefined;
         setAttachments((cur) => [...cur, { name: r.name || f.name, path: r.path, preview }]);
       } catch (e) { setToast({ text: `Not uploaded: ${(e as Error).message}`, bad: true }); }
     }
@@ -131,7 +131,7 @@ export function HubPane({
       onDrop={(e) => {
         e.preventDefault(); setDropping(false);
         if (!typing) return;
-        const f = [...e.dataTransfer.files].filter((x) => x.type.startsWith('image/'));
+        const f = [...e.dataTransfer.files].filter(isAttachable);
         if (f.length) void upload(f);
       }}>
       <PaneHeader

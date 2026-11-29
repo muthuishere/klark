@@ -127,11 +127,30 @@ func TestImageUploadFetchAssetAndServe(t *testing.T) {
 		t.Fatal("blob should be stored once")
 	}
 
+	// A document goes through too, with its name and type handed to the machine.
+	pdf := []byte("%PDF-1.7 test")
+	if r, b := c.upload("/api/machines/mac/panes/p1/upload", "Q3 report.pdf", pdf); r.StatusCode != 200 {
+		t.Fatalf("pdf upload: %d %s", r.StatusCode, b)
+	} else {
+		var o struct{ Name, Mime string }
+		_ = json.Unmarshal(b, &o)
+		mu.Lock()
+		got := fetchMsg
+		mu.Unlock()
+		if o.Mime != "application/pdf" || o.Name != "Q3 report.pdf" || got["mime"] != "application/pdf" || got["name"] != "Q3 report.pdf" {
+			t.Fatalf("pdf reply %s, fetch %v", b, got)
+		}
+	}
+	// An executable is refused.
+	if r, b := c.upload("/api/machines/mac/panes/p1/upload", "x.exe", []byte("MZ\x90\x00")); r.StatusCode != 415 {
+		t.Fatalf("exe: %d %s", r.StatusCode, b)
+	}
+
 	// Type by content, not by name; size cap.
 	if r, b := c.upload("/api/machines/mac/panes/p1/upload", "evil.png", []byte("<svg onload=alert(1)>")); r.StatusCode != 415 {
 		t.Fatalf("svg as png: %d %s", r.StatusCode, b)
 	}
-	big := append(append([]byte{}, pngBytes...), make([]byte, maxImageBytes)...)
+	big := append(append([]byte{}, pngBytes...), make([]byte, maxAssetBytes)...)
 	if r, b := c.upload("/api/machines/mac/panes/p1/upload", "big.png", big); r.StatusCode != 413 {
 		t.Fatalf("over 10 MB: %d %s", r.StatusCode, b)
 	}
@@ -179,6 +198,38 @@ func TestSniffImage(t *testing.T) {
 	}
 	if n := cleanAssetName("C:\\x\\..\\a\"b.png"); n != "ab.png" {
 		t.Errorf("clean name: %q", n)
+	}
+}
+
+func TestSniffAsset(t *testing.T) {
+	ox := "application/vnd.openxmlformats-officedocument."
+	cases := []struct{ data, name, want string }{
+		{"\x89PNG\r\n\x1a\nxxxx", "a.png", "image/png"},
+		{"%PDF-1.7 ...", "r.pdf", "application/pdf"},
+		{"%PDF-1.7 ...", "noext", "application/pdf"},
+		{"PK\x03\x04...", "a.docx", ox + "wordprocessingml.document"},
+		{"PK\x03\x04...", "a.XLSX", ox + "spreadsheetml.sheet"},
+		{"PK\x03\x04...", "a.pptx", ox + "presentationml.presentation"},
+		{"PK\x03\x04...", "a.zip", "application/zip"},
+		{"PK\x03\x04...", "a.txt", "application/zip"},
+		{"hello", "a.txt", "text/plain"},
+		{"# hi", "a.md", "text/markdown"},
+		{"a,b\n1,2", "a.csv", "text/csv"},
+		{"{}", "a.json", "application/json"},
+		{"a: 1", "a.yaml", "application/yaml"},
+		{"a: 1", "a.yml", "application/yaml"},
+		{"line", "a.log", "text/plain"},
+		{"<svg onload=alert(1)>", "evil.png", ""},
+		{"<svg onload=alert(1)>", "evil.svg", ""},
+		{"a\x00b", "a.txt", ""},
+		{"\xff\xfe\xfa", "a.txt", ""},
+		{"MZ\x90\x00", "a.exe", ""},
+		{"hello", "a.docx", ""},
+	}
+	for _, c := range cases {
+		if got := sniffAsset([]byte(c.data), c.name); got != c.want {
+			t.Errorf("sniffAsset(%q, %q) = %q, want %q", c.data, c.name, got, c.want)
+		}
 	}
 }
 

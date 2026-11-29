@@ -611,6 +611,7 @@ impl Session {
                                 &sha256,
                                 size,
                                 mime.as_deref(),
+                                name.as_deref(),
                             )
                             .and_then(|path| {
                                 let text =
