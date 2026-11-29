@@ -17,7 +17,7 @@ interface Props {
   attachments?: Attachment[];
   uploading?: boolean;
   onRemoveAttachment?: (a: Attachment) => void;
-  /** Images attached, pasted or dropped on the composer; omit to hide the attach button. */
+  /** Images and documents attached, pasted or dropped on the composer; omit to hide the attach button. */
   onFiles?: (files: File[]) => void;
   onSend: (text: string) => Promise<void> | void;
   onKey?: (key: string) => void;
@@ -31,6 +31,19 @@ export function slashMatches(text: string, commands: SlashCommand[]): SlashComma
 }
 
 const none: never[] = [];
+
+/** What the attach button, paste and drop take: images, pdf, office documents, zip and common text files. */
+const DOC_EXTS = ['pdf', 'txt', 'md', 'csv', 'json', 'yaml', 'yml', 'log', 'docx', 'xlsx', 'pptx', 'zip'];
+export const ATTACH_ACCEPT = ['image/*', ...DOC_EXTS.map((e) => '.' + e)].join(',');
+const DOC_MIMES = new Set(['application/pdf', 'application/zip', 'application/x-zip-compressed', 'application/json', 'application/yaml', 'application/x-yaml', 'text/plain', 'text/markdown', 'text/csv', 'text/yaml',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.openxmlformats-officedocument.presentationml.presentation']);
+
+/** True for a file the hub takes: an image, or a document by its extension or type. */
+export function isAttachable(f: { name: string; type: string }): boolean {
+  if (f.type.startsWith('image/')) return true;
+  const ext = f.name.includes('.') ? f.name.slice(f.name.lastIndexOf('.') + 1).toLowerCase() : '';
+  return DOC_EXTS.includes(ext) || DOC_MIMES.has(f.type);
+}
 
 export function Composer({ draftKey, storage = defaultStorage, commands = none, terminal = false, attachments = none, uploading = false, onRemoveAttachment, onFiles, onSend, onKey }: Props) {
   const [text, setText] = useState(() => storage.get('draft:' + draftKey) ?? '');
@@ -66,8 +79,8 @@ export function Composer({ draftKey, storage = defaultStorage, commands = none, 
     if (e.key === 'Enter' && !e.shiftKey && !coarse && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
   };
   const paste = (e: ClipboardEvent) => {
-    const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
-    if (imgs.length && onFiles) { e.preventDefault(); onFiles(imgs); }
+    const files = [...e.clipboardData.files].filter(isAttachable);
+    if (files.length && onFiles) { e.preventDefault(); onFiles(files); }
   };
 
   return (
@@ -88,14 +101,14 @@ export function Composer({ draftKey, storage = defaultStorage, commands = none, 
         <textarea
           ref={ta} rows={1} value={text} aria-label="Message" aria-autocomplete="list" aria-controls={popId} aria-expanded={open}
           aria-activedescendant={open ? `${popId}-${Math.min(sel, options.length - 1)}` : undefined}
-          placeholder={uploading ? 'Uploading image…' : attachments.length ? 'Add a message, or send the image' : terminal ? 'Type into the terminal' : 'Type a message'}
+          placeholder={uploading ? 'Uploading…' : attachments.length ? 'Add a message, or send the file' : terminal ? 'Type into the terminal' : 'Type a message'}
           onChange={(e) => { setText(e.target.value); setSel(0); setDismissed(false); }} onKeyDown={keydown} onPaste={paste}
         />
         <div className="composer-row">
           {onFiles && <>
-          <input ref={file} className="hidden-file" type="file" accept="image/*" multiple tabIndex={-1} aria-label="Attach an image"
+          <input ref={file} className="hidden-file" type="file" accept={ATTACH_ACCEPT} multiple tabIndex={-1} aria-label="Attach a file"
             onChange={(e) => { if (e.target.files?.length) onFiles?.([...e.target.files]); e.target.value = ''; }} />
-          <button type="button" className="icon attach" title="Attach an image (paste and drop work too)" aria-label="Attach an image" onClick={() => file.current?.click()}><IconPlus /></button>
+          <button type="button" className="icon attach" title="Attach an image or document (paste and drop work too)" aria-label="Attach a file" onClick={() => file.current?.click()}><IconPlus /></button>
           </>}
           {terminal && <><button type="button" className="key" title="Esc" onClick={() => onKey?.('esc')}>esc</button><button type="button" className="key" title="Ctrl-C" onClick={() => onKey?.('ctrl+c')}>^C</button></>}
           <span className="grow" />

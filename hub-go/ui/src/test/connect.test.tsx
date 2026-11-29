@@ -98,7 +98,7 @@ describe('image upload in the chat', () => {
     mount('/m/macbook/p/p1');
     await screen.findByLabelText('Message');
     const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'shot.png', { type: 'image/png' });
-    await userEvent.upload(screen.getByLabelText('Attach an image', { selector: 'input' }), file);
+    await userEvent.upload(screen.getByLabelText('Attach a file', { selector: 'input' }), file);
     const chip = await screen.findByTitle('/home/me/.klark/uploads/abc.png');
     expect(chip).toHaveTextContent('shot.png');
     expect(chip.querySelector('img')).toHaveAttribute('src', 'blob:preview-1');
@@ -127,7 +127,7 @@ describe('image upload in the chat', () => {
     });
     mount('/m/macbook/p/p1');
     await screen.findByLabelText('Message');
-    await userEvent.upload(screen.getByLabelText('Attach an image', { selector: 'input' }), new File(['x'], 'x.png', { type: 'image/png' }));
+    await userEvent.upload(screen.getByLabelText('Attach a file', { selector: 'input' }), new File(['x'], 'x.png', { type: 'image/png' }));
     expect(await screen.findByText(/Not uploaded: not an image/)).toBeInTheDocument();
   });
 

@@ -13,7 +13,7 @@ export { useChat, type ChatData } from './useChat';
 export { ChatRow, OpenCtx, FileHrefCtx, stripTags } from './components/ChatRow';
 export { ChatView, type ChatViewHandle, type ChatViewProps } from './components/ChatView';
 export { ChoiceBar, choiceKeys } from './components/ChoiceBar';
-export { Composer, slashMatches, type Attachment, type SlashCommand } from './components/Composer';
+export { Composer, isAttachable, ATTACH_ACCEPT, slashMatches, type Attachment, type SlashCommand } from './components/Composer';
 export { PaneHeader, type PaneHeaderProps } from './components/PaneHeader';
 export { HubPane, type HubPaneProps, type HubPaneActions } from './components/HubPane';
 export { Sidebar, type SidebarProps } from './components/Sidebar';
