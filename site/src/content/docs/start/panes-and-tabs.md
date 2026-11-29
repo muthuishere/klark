@@ -35,6 +35,19 @@ the defaults (`klark --default-config` prints all of them).
 Change them under `[keys]` in `~/.config/klark/config.toml`, then run
 `klark server reload-config` (or `ctrl+b shift+r`).
 
+## Pasting an image
+
+With an image on the clipboard, `ctrl+v` (or your `remote_image_paste_key`) saves the PNG to
+`<state dir>/pastes/<date>/paste-<ms>.png` and pastes `@/that/path ` into the pane, so Claude, Devin and
+other agents that read files can open it. Text pastes are unchanged, and if anything fails the original
+input is forwarded. It works for local panes on macOS and Linux; `klark --remote` still uploads the image.
+
+```toml
+[paste]
+image_as_path = true   # default on
+keep_days = 2          # pasted images older than this are deleted
+```
+
 ## The same from the command line
 
 Every layout action is also a command. They print JSON.

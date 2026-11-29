@@ -113,20 +113,39 @@ usage: klark msg <command> ...
 Agents message agents: in this session, in another klark session on this
 machine, or on another machine linked to the same hub (ADR 0009).
 
-Addresses: <agent> | <session>/<agent> | <machine>/<session>/<agent>
-  agent   = an agent name (klark msg name / klark agent rename) or a pane id
+Addresses: <agent> | <session>/<agent> | <machine>/<session>/<agent> | parent
+  agent   = an agent name or a pane id; agents are named after their folder
+            automatically (change it: klark msg name / klark agent rename)
   session = a klark session name; the default session is "default"
   machine = the name the hub knows the machine by
 
 commands:
   whoami [--json]                        this agent's own address
-  ls [--local] [--json]                  agents in every running session, worktrees included (+ the hub's, unless --local)
+  ls [--local] [--json]                  agents in every running session, worktrees included (+ the hub's, unless --local):
+                                         address, status, kind, main checkout or worktree, parent, folder, title
   send [--from <addr>] [--json] <to> <text...>
-                                         deliver a message as a prompt to another agent
+                                         deliver a message as a prompt to another agent; to a working
+                                         or blocked agent it is queued (prints the id) and typed when
+                                         the agent is idle, in order
+  send --wait-reply <secs> <to> <text...>
+                                         send, then wait for the answer and print it
+                                         (works outside a klark pane: shells, scripts, other agents)
   send --wait <secs> <to> <text...>      wait until the agent is idle (not working, not on a dialog), then send
   send --all [--json] <text...>          every other agent in this session (worktrees included)
   send --all-sessions [--json] <text...> every other agent in every running session on this machine
-  reply <text...>                        answer the last agent that messaged this pane
+  send --all|--all-sessions --status idle|working|blocked|any <text...>
+                                         only the agents in that state (default any)
+  send --fyi <to|--all> <text...>        information only: no reply hint, says "(FYI, no reply needed)"
+  send --when-idle --all <text...>       a busy agent gets it queued and receives it when it is idle
+  send --now <to> <text...>              type it now, even into a working agent (default: queue)
+  queue [--json]                         messages waiting for a busy agent (id, target, age)
+  queue cancel <id>                      drop a queued message
+  send --task <id|new> [--owner U] [--parent P] [--correlation C] [--wait-reply <secs>] <to> <text...>
+                                         a durable task: recorded in SQLite, answered with
+                                         reply --task, read with klark task get/wait (prints the id)
+  reply [--to <addr>] <text...>          answer the agent that messaged this pane (--to: that
+                                         sender, as the message's hint gives it; else the last one)
+  reply --task <id> <result...>          answer a task sent to this pane (stores the result)
   log [-n N] [--json]                    recent sent/received messages
   name <new-name>                        rename this pane's agent (its address)
   login --hub <url> --user <name> [--name <machine>] [--password-stdin]
@@ -232,7 +251,7 @@ klark session commands:
 
 ```text
 klark agent commands:
-  klark agent list [--all-sessions]
+  klark agent list [--all-sessions] [--status STATE] [--idle-for DURATION] [--closed] [--json]
   klark agent get <TARGET>
   klark agent focus <TARGET>
   klark agent read <TARGET> [--source SOURCE] [--lines N] [--format FORMAT] [--ansi]
@@ -242,6 +261,13 @@ klark agent commands:
   klark agent prompt <TARGET> <TEXT> [--wait] [--until STATUS] [--timeout MS]
   klark agent start <NAME> --kind KIND --pane ID [--timeout MS] [-- <AGENT_ARG>...]
   klark agent attach <TARGET> [--takeover]
+  klark agent restart <TARGET>
+  klark agent resume <NAME>
+  klark agent pin <TARGET>
+  klark agent unpin <TARGET>
+  klark agent close (<TARGET> | --idle-for DURATION [-a] [--dry-run]) [--json]
+  klark agent models <TARGET|TYPE> [--json]
+  klark agent model <TARGET> <MODEL> [--restart | --live] [--wait] [--force] [--json]
   klark agent explain (<TARGET> | --file PATH) [--agent LABEL] [--json] [--format FORMAT] [--verbose]
 ```
 

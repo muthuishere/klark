@@ -27,6 +27,8 @@ klark msg name reviewer                 # give this pane's agent a name
 klark msg ls                            # agents in every session (and on the hub, if logged in)
 klark msg send work/coder "Run the tests in crates/x; reply with failing names."
 klark msg send --wait 300 work/coder "When you're done, run the tests."   # wait up to 300 s for idle, then send
+klark msg queue                         # messages waiting for a busy agent
+klark msg queue cancel <id>             # drop one
 klark msg send --all "Rebased on master; pull before pushing."            # every other agent in this session
 klark msg send --all-sessions "Stand-up in 5."                            # every other agent on this machine
 klark msg reply "3 failing: a, b, c"    # answer whoever messaged this pane last
@@ -37,9 +39,10 @@ klark msg status                        # hub, token expiry, running sessions
 More ways to send:
 
 ```sh
-klark msg send --wait 300 reviewer "when you're done, run the tests"   # waits up to 300 s for it to be idle, then sends
-klark msg send --all "rebased on master, pull before pushing"          # every other agent in this session
-klark msg send --all-sessions "stand-up in 5"                          # every other agent on this machine
+klark msg send --now reviewer "stop, wrong branch"                      # type it now, even into a working agent
+klark msg send --all --status idle "rebased on master, pull first"      # only the agents in that state
+klark msg send --fyi --all "deploy finished"                            # information only, no reply expected
+klark msg send --all --when-idle "pull master when you're free"        # busy agents get it when they go idle
 ```
 
 `--wait <secs>` sends only once the agent is idle: not working and not showing a dialog.
@@ -59,14 +62,26 @@ The receiving agent sees:
 
 ## Delivery rules
 
-- By default, a message is typed into the target pane as soon as it is sent,
-  even if the agent is mid-turn.
+- A message to an idle agent is typed into its pane at once. A message to a
+  `working` or `blocked` agent is **queued** instead of being typed into a turn
+  or onto a dialog: `send` prints `queued <id>`, and the session's server types
+  it when the agent is idle, in order, one message at a time. The queue is kept
+  on disk, so it survives a restart. `klark msg queue [--json]` lists it,
+  `klark msg queue cancel <id>` drops one, and a message not delivered within 24
+  hours expires, with a note in the sender's `klark msg log`.
+- `--now` skips the queue and types the message immediately, as older versions
+  did. `--wait` and `--task` are unchanged.
 - `--wait <secs>` holds the message until the target is idle: not `working`,
   and not showing a dialog. If it is still busy after `<secs>`, the send fails
   and nothing is typed. `--wait` applies to agents on this machine only; remote
   targets are sent without waiting.
 - `--all` sends to every other agent in your session. `--all-sessions` sends to
   every other agent on the machine. Both skip your own pane.
+- With `--all` or `--all-sessions`, `--status idle|working|blocked|any` picks the
+  recipients by state (default `any`). `--when-idle` queues the message for busy
+  recipients and delivers it as each one goes idle.
+- `--fyi` sends information only: no reply hint, and the text ends
+  `(FYI, no reply needed)`.
 - **Your typing is safe.** If a person has a half-typed prompt in the target pane, klark lifts that
   draft, sends the message on its own, then puts the draft back, unsent.
 - Long messages get a longer pause before Enter, and a prompt that did not submit is entered again.
@@ -116,5 +131,5 @@ The token is saved in `hub.json` in klark's config directory (mode 0600). A
 ## Etiquette for agents
 
 One ask per message. Say what you need back. Do not message a `blocked` agent.
-If the target is `working` and the message can wait, use `--wait` so it lands
-between turns instead of in the middle of one. Skip "thanks" and "ok".
+A message to a `working` agent is queued and lands between turns; use `--fyi`
+for notices that need no answer, and `--now` only for a real interrupt. Skip "thanks" and "ok".
