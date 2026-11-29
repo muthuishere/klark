@@ -63,11 +63,11 @@ describe('Composer attachments', () => {
     expect(screen.queryByRole('button', { name: 'Attach a file' })).toBeNull();
   });
 
-  it('takes documents too: accept list, picked pdf, pasted docx, ignores other types', async () => {
+  it('takes any file: no accept filter, picked pdf, pasted docx, drops executables', async () => {
     const onFiles = vi.fn();
     render(<Composer draftKey="d" onSend={() => {}} onFiles={onFiles} />);
     const input = screen.getByLabelText('Attach a file', { selector: 'input' });
-    for (const t of ['image/*', '.pdf', '.txt', '.md', '.csv', '.json', '.yaml', '.yml', '.log', '.docx', '.xlsx', '.pptx', '.zip']) expect(input.getAttribute('accept')?.split(',')).toContain(t);
+    expect(input.hasAttribute('accept')).toBe(false);
     const pdf = new File(['%PDF'], 'r.pdf', { type: 'application/pdf' });
     await userEvent.upload(input, pdf);
     expect(onFiles).toHaveBeenLastCalledWith([pdf]);
@@ -79,9 +79,10 @@ describe('Composer attachments', () => {
 });
 
 describe('isAttachable', () => {
-  it('accepts images and the document set by extension or type', () => {
+  it('accepts any file except obvious executables and scripts', () => {
     const f = (name: string, type = '') => ({ name, type });
     for (const x of [f('a.png', 'image/png'), f('x', 'image/heic'), f('a.PDF'), f('n.md'), f('d.csv'), f('c.yml'), f('s.xlsx'), f('p.pptx'), f('z.zip'), f('l.log'), f('x', 'application/pdf')]) expect(isAttachable(x)).toBe(true);
-    for (const x of [f('a.exe'), f('a.svgz', 'application/octet-stream'), f('noext'), f('a.html', 'text/html')]) expect(isAttachable(x)).toBe(false);
+    for (const x of [f('a.svgz', 'application/octet-stream'), f('noext'), f('a.html', 'text/html'), f('k.key'), f('v.mp4', 'video/mp4')]) expect(isAttachable(x)).toBe(true);
+    for (const x of [f('a.exe'), f('run.sh'), f('i.MSI'), f('x', 'application/x-msdownload'), f('s.ps1')]) expect(isAttachable(x)).toBe(false);
   });
 });
