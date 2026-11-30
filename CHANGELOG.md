@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Karya is detected as an agent (#81): `karya` panes report idle, working and blocked, and `klark agent start --kind karya` is accepted.
+
 ## 0.12.1
 
 ### Added

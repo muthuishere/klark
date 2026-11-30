@@ -907,3 +907,44 @@ contains = ["active"]
 "#;
     assert!(parse_manifest(manifest).is_err());
 }
+
+#[test]
+fn karya_bundled_manifest_classifies_idle_working_blocked_and_overlay() {
+    with_manifest_dirs("karya-states", || {
+        let idle = "\
+  ┃
+  ┃  › Ask anything, or / for commands
+  ┃
+  ┃  Bypass no asks · claude-sonnet-5-5 anthropic · karya   shift+tab mode
+  ┃
+  …/karya-workspace/karya        43.3k · 1 mcp · 60 skills · 5 turns in 2h · ctrl+p commands";
+        assert_eq!(explain(Agent::Karya, idle).state, AgentState::Idle);
+
+        let working = "\
+  ⠋ Working… (12s · esc to interrupt)
+  ┃  › Ask anything, or / for commands
+  ┃  Default asks first · model · karya   shift+tab mode
+  …/karya        43.3k · 5 turns in 2h · esc interrupt";
+        let result = explain(Agent::Karya, working);
+        assert_eq!(result.state, AgentState::Working);
+
+        let blocked = "\
+  ⠋ Working… (12s · esc to interrupt)
+  ╭──────────────────────────────╮
+  │ ? bash: python3 hello.py. Allow?
+  │ ❯ Allow  (y)
+  │   Deny  (n)
+  │ ↑↓ choose · enter confirm · or type an answer
+  ╰──────────────────────────────╯
+  ┃  › Ask anything, or / for commands
+  ┃  Default asks first · model · karya   shift+tab mode";
+        assert_eq!(explain(Agent::Karya, blocked).state, AgentState::Blocked);
+
+        let overlay = "\
+  Sub-agents
+  ❯ explore · find callers
+  ↑↓ move · enter select · esc close
+  ┃  Default asks first · model · karya   shift+tab mode";
+        assert!(explain(Agent::Karya, overlay).skip_state_update);
+    });
+}
