@@ -10,6 +10,7 @@ const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
     "feeds",
     "hooks",
     "keys",
+    "limit_handler",
     "onboarding",
     "remote",
     "server",
@@ -386,6 +387,14 @@ fn load_live_config_from_str(content: &str) -> Result<LoadedConfig, Vec<String>>
         &mut diagnostics,
         &mut invalid_sections,
         |section| config.feeds = section,
+    );
+    load_live_section(
+        table,
+        "limit_handler",
+        "limit handler config",
+        &mut diagnostics,
+        &mut invalid_sections,
+        |section| config.limit_handler = section,
     );
     load_live_section(
         table,
