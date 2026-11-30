@@ -30,7 +30,7 @@ Klark marks what it types into your pane; anything else came from the person (or
 | `[image from <user>] <path>` | the person, through the hub | read the file at that path |
 | anything else | the person, or another tool | normal work; use klark if the request names it, fits a route below, or needs another agent |
 
-A message to a working or blocked agent is queued and delivered when it is idle (`klark msg queue`); use `--fyi` for no-reply notices and `--all --status idle` to reach only free agents (`references/messaging.md`).
+When the person says inform / tell / notify / ping X: `klark msg ls`, resolve X yourself (name, folder, title), `klark msg send [--fyi] <address> "<text>"`; a loose name that matches one agent also works. Busy or blocked agents are queued, not skipped; ask the person only when `send` lists several candidates. `reply` queues too. A message to a working or blocked agent is queued and delivered when it is idle (`klark msg queue`); use `--fyi` for no-reply notices and `--all --status idle` to reach only free agents (`references/messaging.md`).
 
 `klark msg reply` goes to the last agent that messaged you: use it to answer that agent, or when the person tells you to reply to it, never to answer the person.
 

@@ -22,6 +22,10 @@ Addresses: <agent> | <session>/<agent> | <machine>/<session>/<agent> | parent
             automatically (change it: klark msg name / klark agent rename)
   session = a klark session name; the default session is \"default\"
   machine = the name the hub knows the machine by
+A loose <to> works when the exact address does not match: a unique agent name,
+folder or part of either (any case), across every running session here. send
+and reply print `resolved \"x\" -> <address>`; several matches fail and list
+them (address, status, folder, title) so you can pick one. Exact matches win.
 
 commands:
   whoami [--json]                        this agent's own address
@@ -47,8 +51,9 @@ commands:
   send --task <id|new> [--owner U] [--parent P] [--correlation C] [--wait-reply <secs>] <to> <text...>
                                          a durable task: recorded in SQLite, answered with
                                          reply --task, read with klark task get/wait (prints the id)
-  reply [--to <addr>] <text...>          answer the agent that messaged this pane (--to: that
-                                         sender, as the message's hint gives it; else the last one)
+  reply [--now] [--to <addr>] <text...>  answer the agent that messaged this pane (--to: that
+                                         sender, as the message's hint gives it; else the last one).
+                                         Queues for a busy or blocked agent like send; --now types it anyway
   reply --task <id> <result...>          answer a task sent to this pane (stores the result)
   log [-n N] [--json]                    recent sent/received messages
   name <new-name>                        rename this pane's agent (its address)
@@ -949,10 +954,11 @@ fn cmd_send(args: &[String]) -> R<()> {
     let parent;
     let to = if to == "parent" {
         parent = parent_address()?;
-        &parent
+        parent
     } else {
-        to
+        forgive_target(to)?
     };
+    let to = &to;
     let from = a.value("--from").unwrap_or_else(|| {
         let me = whoami();
         // Outside a pane every caller is <machine>/<session>/cli; one that
@@ -973,59 +979,10 @@ fn cmd_send(args: &[String]) -> R<()> {
     // A busy or blocked agent gets the message queued, not typed into its
     // turn or onto its dialog (klark#34); `--now` types it anyway.
     let may_queue = !a.has("--now") && wait.is_none();
-    let mut queued: Option<crate::msg_queue::Item> = None;
-    let (to_addr, outcome) = 'sent: {
-        if may_queue {
-            if let Some(t) = local_agent_for(to) {
-                if crate::msg_queue::must_wait(&t.status) {
-                    match queue_for(&t, &from, &text, frame) {
-                        Ok(item) => {
-                            queued = Some(item);
-                            break 'sent (t.address.clone(), Ok(()));
-                        }
-                        Err(e) => break 'sent (t.address.clone(), Err(e)),
-                    }
-                }
-            }
-        }
-        let (to_addr, route, outcome) = send_routed(to, &from, &text, frame);
-        // The screen can show a dialog before the agent's status says so.
-        if may_queue && outcome.as_ref().is_err_and(|e| e.contains("agent_blocked")) {
-            if let Some((session, pane)) = route {
-                match crate::msg_queue::enqueue(
-                    &crate::msg_queue::queue_dir(),
-                    crate::msg_queue::now_ms(),
-                    &to_addr,
-                    &session,
-                    &pane,
-                    &from,
-                    &text,
-                    frame_name(frame),
-                ) {
-                    Ok(item) => {
-                        log_queued(&item);
-                        queued = Some(item);
-                        break 'sent (to_addr, Ok(()));
-                    }
-                    Err(e) => break 'sent (to_addr, Err(e)),
-                }
-            }
-        }
-        (to_addr, outcome)
-    };
+    let (to_addr, queued, outcome) = send_or_queue(to, &from, &text, frame, may_queue);
     let json = a.has("--json");
     if let (Some(item), Ok(())) = (&queued, &outcome) {
-        if json {
-            println!(
-                "{}",
-                json!({"delivered": false, "queued": true, "id": item.id, "to": to_addr, "from": from})
-            );
-        } else {
-            println!(
-                "queued {} for {to_addr}: it is busy, the message is typed when it is idle (klark msg queue)",
-                item.id
-            );
-        }
+        print_queued(item, &to_addr, &from, json);
         if let Some(secs) = wait_reply {
             let reply = wait_for_reply(&data_dir(), seen, &from, secs)?;
             println!("{}", reply.text);
@@ -1314,6 +1271,158 @@ fn select_targets(
         .collect()
 }
 
+/// Send now, or queue when the target is busy or blocked (klark#34). Shared by
+/// `send` and `reply`. `may_queue` is false for `--now` and `--wait`.
+fn send_or_queue(
+    to: &str,
+    from: &str,
+    text: &str,
+    frame: Frame,
+    may_queue: bool,
+) -> (String, Option<crate::msg_queue::Item>, Result<(), String>) {
+    if may_queue {
+        if let Some(t) = local_agent_for(to) {
+            if crate::msg_queue::must_wait(&t.status) {
+                return match queue_for(&t, from, text, frame) {
+                    Ok(item) => (t.address.clone(), Some(item), Ok(())),
+                    Err(e) => (t.address.clone(), None, Err(e)),
+                };
+            }
+        }
+    }
+    let (to_addr, route, outcome) = send_routed(to, from, text, frame);
+    // The screen can show a dialog before the agent's status says so.
+    if may_queue && outcome.as_ref().is_err_and(|e| e.contains("agent_blocked")) {
+        if let Some((session, pane)) = route {
+            return match crate::msg_queue::enqueue(
+                &crate::msg_queue::queue_dir(),
+                crate::msg_queue::now_ms(),
+                &to_addr,
+                &session,
+                &pane,
+                from,
+                text,
+                frame_name(frame),
+            ) {
+                Ok(item) => {
+                    log_queued(&item);
+                    (to_addr, Some(item), Ok(()))
+                }
+                Err(e) => (to_addr, None, Err(e)),
+            };
+        }
+    }
+    (to_addr, None, outcome)
+}
+
+fn print_queued(item: &crate::msg_queue::Item, to_addr: &str, from: &str, json: bool) {
+    if json {
+        println!(
+            "{}",
+            json!({"delivered": false, "queued": true, "id": item.id, "to": to_addr, "from": from})
+        );
+    } else {
+        println!(
+            "queued {} for {to_addr}: it is busy, the message is typed when it is idle (klark msg queue)",
+            item.id
+        );
+    }
+}
+
+/// The agents a loose `<to>` names: case-insensitive match on the agent's
+/// name, its folder's basename or its pane id; an equal match beats a
+/// substring one. Plain shells (no agent) never match.
+fn fuzzy_agents<'a>(query: &str, agents: &'a [LocalAgent]) -> Vec<&'a LocalAgent> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let keys = |l: &LocalAgent| -> Vec<String> {
+        let folder = l
+            .cwd
+            .as_deref()
+            .and_then(|c| Path::new(c).file_name())
+            .map(|f| f.to_string_lossy().to_lowercase());
+        [l.name.as_deref().map(str::to_lowercase), folder, Some(l.pane_id.to_lowercase())]
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let live: Vec<&LocalAgent> = agents.iter().filter(|l| l.agent.is_some()).collect();
+    let exact: Vec<&LocalAgent> = live
+        .iter()
+        .copied()
+        .filter(|l| keys(l).iter().any(|k| *k == q))
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    live.into_iter()
+        .filter(|l| keys(l).iter().any(|k| k.contains(&q)))
+        .collect()
+}
+
+/// A loose `<to>` made exact: when `to` matches no agent, a unique fuzzy match
+/// across the running sessions is used (and said); several fail listing them.
+/// An address that resolves, names another machine or matches nothing is
+/// returned unchanged.
+fn forgive_target(to: &str) -> Result<String, String> {
+    let machine = my_machine();
+    let Ok(addr) = parse_address(to) else {
+        return Ok(to.to_string());
+    };
+    if addr.machine.as_deref().is_some_and(|m| m != machine) {
+        return Ok(to.to_string());
+    }
+    let local = local_agents(&machine);
+    pick_forgiven(to, &addr, &local, &machine)
+}
+
+fn pick_forgiven(
+    to: &str,
+    addr: &Address,
+    local: &[LocalAgent],
+    machine: &str,
+) -> Result<String, String> {
+    let route = resolve(addr, local, machine);
+    // An exact match wins; an ambiguous exact name is reported as it was.
+    if route.is_ok() || route.as_ref().is_err_and(|e| e.contains("ambiguous")) {
+        return Ok(to.to_string());
+    }
+    let scoped: Vec<LocalAgent> = local
+        .iter()
+        .filter(|l| addr.session.as_deref().is_none_or(|s| l.session == s))
+        .cloned()
+        .collect();
+    let found = fuzzy_agents(&addr.agent, &scoped);
+    match found.as_slice() {
+        [] => Ok(to.to_string()),
+        [one] => {
+            eprintln!("resolved \"{to}\" -> {}", one.address);
+            Ok(one.address.clone())
+        }
+        many => {
+            let lines: Vec<String> = many
+                .iter()
+                .map(|l| {
+                    format!(
+                        "  {}  {}  {}  {}",
+                        l.address,
+                        l.status,
+                        l.cwd.as_deref().unwrap_or("-"),
+                        l.title.as_deref().unwrap_or("-")
+                    )
+                })
+                .collect();
+            Err(format!(
+                "\"{to}\" matches {} agents; send to one address:\n{}",
+                many.len(),
+                lines.join("\n")
+            ))
+        }
+    }
+}
+
 /// The local agent an address names, when it resolves to one on this machine.
 fn local_agent_for(to: &str) -> Option<LocalAgent> {
     let machine = my_machine();
@@ -1336,8 +1445,20 @@ fn queue_for(
     text: &str,
     frame: Frame,
 ) -> Result<crate::msg_queue::Item, String> {
-    let item = crate::msg_queue::enqueue(
-        &crate::msg_queue::queue_dir(),
+    let item = queue_in(&crate::msg_queue::queue_dir(), t, from, text, frame)?;
+    log_queued(&item);
+    Ok(item)
+}
+
+fn queue_in(
+    dir: &Path,
+    t: &LocalAgent,
+    from: &str,
+    text: &str,
+    frame: Frame,
+) -> Result<crate::msg_queue::Item, String> {
+    crate::msg_queue::enqueue(
+        dir,
         crate::msg_queue::now_ms(),
         &t.address,
         &t.session,
@@ -1345,9 +1466,7 @@ fn queue_for(
         from,
         text,
         frame_name(frame),
-    )?;
-    log_queued(&item);
-    Ok(item)
+    )
 }
 
 fn log_queued(item: &crate::msg_queue::Item) {
@@ -1826,13 +1945,15 @@ fn cmd_deliver(args: &[String]) -> R<()> {
 }
 
 fn cmd_reply(args: &[String]) -> R<()> {
-    let a = Args::parse(args, &["--to", "--task"], &["--json"])?;
+    let a = Args::parse(args, &["--to", "--task"], &["--json", "--now"])?;
     let text = text_of(&a.positional)?;
     if let Some(id) = a.value("--task") {
         return reply_task(&id, &text);
     }
     let to = match a.value("--to") {
-        Some(to) => to,
+        // A loose --to ("klark") is resolved like send's; the last sender is
+        // already an address, and a non-pane one must stay as it is.
+        Some(to) => forgive_target(&to)?,
         None => {
             let pane =
                 my_pane().ok_or("reply works inside a klark pane (KLARK_PANE_ID is not set)")?;
@@ -1841,9 +1962,12 @@ fn cmd_reply(args: &[String]) -> R<()> {
         }
     };
     let from = whoami().address;
-    let (to_addr, outcome) = send(&to, &from, &text);
+    let (to_addr, queued, outcome) = send_or_queue(&to, &from, &text, Frame::Msg, !a.has("--now"));
     match outcome {
-        Ok(()) => println!("delivered to {to_addr}"),
+        Ok(()) => match &queued {
+            Some(item) => print_queued(item, &to_addr, &from, a.has("--json")),
+            None => println!("delivered to {to_addr}"),
+        },
         // The sender is not a pane (a shell, a script, a coding agent run
         // outside klark): there is nothing to type into, but the reply is in
         // the shared log, where `send --wait-reply` and `klark msg log` read it.
@@ -2483,6 +2607,79 @@ mod tests {
         };
         a.address = format!("m1/{session}/{}", a.handle());
         a
+    }
+
+    #[test]
+    fn forgiving_resolution_picks_a_unique_agent() {
+        let mut a = agent("s", Some("klark-2"), "p1");
+        a.cwd = Some("/work/klark".into());
+        let mut b = agent("s", Some("deemwar"), "p2");
+        b.cwd = Some("/work/deemwar-site".into());
+        let local = vec![a, b];
+        let addr = parse_address("Klark").unwrap();
+        // substring of the name, any case
+        assert_eq!(pick_forgiven("Klark", &addr, &local, "m1").unwrap(), "m1/s/klark-2");
+        // folder basename
+        let addr = parse_address("deemwar-site").unwrap();
+        assert_eq!(pick_forgiven("deemwar-site", &addr, &local, "m1").unwrap(), "m1/s/deemwar");
+        // nothing matches: unchanged, so the usual error follows
+        let addr = parse_address("zzz").unwrap();
+        assert_eq!(pick_forgiven("zzz", &addr, &local, "m1").unwrap(), "zzz");
+    }
+
+    #[test]
+    fn forgiving_resolution_exact_wins_and_ambiguity_lists() {
+        let mut a = agent("s", Some("klark"), "p1");
+        a.cwd = Some("/work/a".into());
+        let mut b = agent("s", Some("klark-2"), "p2");
+        b.cwd = Some("/work/klark-b".into());
+        b.status = "blocked".into();
+        b.title = Some("fixing tests".into());
+        let local = vec![a, b];
+        // exact name is left alone even though it is also a substring of another
+        let addr = parse_address("klark").unwrap();
+        assert_eq!(pick_forgiven("klark", &addr, &local, "m1").unwrap(), "klark");
+        // two substring matches fail and name both with status, folder, title
+        let addr = parse_address("lark").unwrap();
+        let e = pick_forgiven("lark", &addr, &local, "m1").unwrap_err();
+        assert!(e.contains("matches 2 agents"), "{e}");
+        assert!(e.contains("m1/s/klark ") && e.contains("m1/s/klark-2 "), "{e}");
+        assert!(e.contains("blocked") && e.contains("/work/klark-b") && e.contains("fixing tests"), "{e}");
+    }
+
+    #[test]
+    fn forgiving_resolution_skips_plain_shells() {
+        let mut shell = agent("s", Some("klark-shell"), "p1");
+        shell.agent = None;
+        let local = vec![shell];
+        let addr = parse_address("klark").unwrap();
+        assert_eq!(pick_forgiven("klark", &addr, &local, "m1").unwrap(), "klark");
+        assert!(fuzzy_agents("klark", &local).is_empty());
+    }
+
+    /// `reply` shares `send`'s queueing: a working or blocked target is queued
+    /// (the item lands in the queue dir), an idle one is typed.
+    #[test]
+    fn reply_queues_for_busy_and_blocked_agents() {
+        let dir = scratch("reply-queue");
+        for (status, waits) in [("working", true), ("blocked", true), ("idle", false)] {
+            let mut t = agent("s", Some("peer"), "p1");
+            t.status = status.into();
+            assert_eq!(crate::msg_queue::must_wait(&t.status), waits, "{status}");
+            if waits {
+                let item = queue_in(&dir, &t, "m1/s/me", "ok, done", Frame::Msg).unwrap();
+                assert_eq!(item.to, "m1/s/peer");
+            }
+        }
+        let queued = crate::msg_queue::list(&dir);
+        assert_eq!(queued.len(), 2);
+        assert!(queued.iter().all(|i| i.from == "m1/s/me" && i.text == "ok, done"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reply_accepts_now() {
+        assert!(Args::parse(&["--now".to_string(), "hi".to_string()], &["--to", "--task"], &["--json", "--now"]).unwrap().has("--now"));
     }
 
     fn scratch(tag: &str) -> PathBuf {
