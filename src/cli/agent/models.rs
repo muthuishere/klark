@@ -123,7 +123,7 @@ fn config_path() -> std::path::PathBuf {
     crate::config::config_dir().join("models.toml")
 }
 
-fn load() -> Result<BTreeMap<String, ModelSpec>, String> {
+pub(super) fn load() -> Result<BTreeMap<String, ModelSpec>, String> {
     match std::fs::read_to_string(config_path()) {
         Ok(text) => parse_config(&text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(defaults()),
@@ -409,7 +409,7 @@ fn read_tail(target: &str) -> std::io::Result<String> {
 }
 
 /// Runs inside the session that holds `target` (see `send_routed`).
-fn switch(
+pub(super) fn switch(
     cmd: &ModelCmd,
     config: &BTreeMap<String, ModelSpec>,
     target: &str,

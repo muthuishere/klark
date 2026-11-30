@@ -249,14 +249,26 @@ impl Drainer {
     }
 }
 
-/// The server's delivery loop for one session. Never returns.
+/// The server's delivery loop for one session. Never returns. The same tick
+/// also feeds the usage-limit handler (klark#84) the agents' states; it reads
+/// a screen only when an agent has just gone idle, done or blocked.
 pub(crate) fn run_drainer(session: String) -> ! {
     let mut drainer = Drainer::default();
+    let mut watcher = crate::limit_handler::Watcher::default();
+    let ops: std::sync::Arc<dyn crate::limit_handler::Ops> =
+        std::sync::Arc::new(crate::cli::agent::limit_ops::RealOps);
     let machine = crate::msg_cmd::my_machine();
+    let mut limit_cfg = crate::config::Config::load().config.limit_handler;
+    let mut cfg_loaded = std::time::Instant::now();
     loop {
         std::thread::sleep(TICK);
+        if cfg_loaded.elapsed() >= std::time::Duration::from_secs(10) {
+            limit_cfg = crate::config::Config::load().config.limit_handler;
+            cfg_loaded = std::time::Instant::now();
+        }
         let root = queue_dir();
-        if for_session(&root, &session).is_empty() {
+        let queued = !for_session(&root, &session).is_empty();
+        if !queued && !limit_cfg.enabled {
             continue;
         }
         let socket = crate::agent_index::session_socket(&session);
@@ -265,6 +277,12 @@ pub(crate) fn run_drainer(session: String) -> ! {
             continue;
         };
         let agents = crate::agent_index::agents_from_list(&session, &machine, &listed);
+        if limit_cfg.enabled {
+            watcher.observe(&limit_cfg, &ops, now_ms(), &agents);
+        }
+        if !queued {
+            continue;
+        }
         let status_of = |pane: &str| {
             agents
                 .iter()
