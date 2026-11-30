@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Usage-limit handler (#84), off by default. `[limit_handler]` in config.toml (`enabled`, `patterns`, `fallbacks`, `lines`, `cooldown_secs`). When an agent goes idle, done or blocked and the bottom `lines` lines of its screen show a limit (a pattern such as "hit your limit", or `0% remaining`), klark moves the pane on through `fallbacks` (`kind` or `kind:model`, in order, each at most once per pane, at most one switch per `cooldown_secs`). Same kind: `klark agent model --restart` on the conversation, then "continue". Other kind: a handoff file under `<state dir>/limit-handoff/`, the old agent is exited with Ctrl-C until the pane shows a shell prompt, the new agent starts in the same pane and is told to read the file. Steps are logged to the server log and `klark msg log`. Not shown in `klark agent list` yet. See the Usage-limit handler page.
+
 ## 0.12.1
 
 ### Added
