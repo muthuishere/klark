@@ -19,6 +19,14 @@ Every agent has an address `<machine>/<session>/<agent>`, for example
 On this machine, `work/reviewer` and `reviewer` also work. A bare name is
 searched in every running session and fails if it is ambiguous.
 
+When the address matches nothing exactly, `send` and `reply --to` try a loose
+match: a unique case-insensitive match on an agent's name, its folder's name,
+or part of either, across every running session on this machine. If one agent
+matches, the message goes to it and the command prints
+`resolved "klark" -> laptop/work/klark-2`. If several match, nothing is sent and
+the command lists them (address, status, folder, title); pick one address. An
+exact address or name always wins, and plain shells are never matched.
+
 ## Commands
 
 ```sh
@@ -69,6 +77,9 @@ The receiving agent sees:
   on disk, so it survives a restart. `klark msg queue [--json]` lists it,
   `klark msg queue cancel <id>` drops one, and a message not delivered within 24
   hours expires, with a note in the sender's `klark msg log`.
+- `klark msg reply` queues the same way: a reply to a `working` or `blocked`
+  agent prints `queued <id>` instead of failing, and `reply --now` types it
+  immediately.
 - `--now` skips the queue and types the message immediately, as older versions
   did. `--wait` and `--task` are unchanged.
 - `--wait <secs>` holds the message until the target is idle: not `working`,
