@@ -8,7 +8,7 @@ the screen and terminal title against built-in rules, one manifest per agent
 (`src/detect/manifests/`). Nothing is fetched from the network.
 
 Recognised agents include Claude Code, Codex, Devin, GitHub Copilot, Gemini,
-Cursor, OpenCode, Amp, Cline, Droid, Grok, Kimi, Kiro, Qwen, pi and others.
+Cursor, OpenCode, Amp, Cline, Droid, Grok, Karya, Kimi, Kiro, Qwen, pi and others.
 
 ## States
 
