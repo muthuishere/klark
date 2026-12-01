@@ -287,6 +287,91 @@ impl<'de> Deserialize<'de> for FeedsConfig {
     }
 }
 
+/// `[limit_handler]`: what klark does when an agent stops at a usage or rate
+/// limit (klark#84). Off by default. Each key on its own: a missing or
+/// wrong-typed value keeps its default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LimitHandlerConfig {
+    pub enabled: bool,
+    /// Case-insensitive substrings looked for in the bottom `lines` lines.
+    /// "0% remaining" is always a limit signal, whatever is listed here.
+    pub patterns: Vec<String>,
+    /// Tried in order: `kind` or `kind:model`.
+    pub fallbacks: Vec<String>,
+    /// How many bottom lines of the screen are inspected.
+    pub lines: usize,
+    /// Least time between two switch attempts for one pane.
+    pub cooldown_secs: u64,
+}
+
+pub const DEFAULT_LIMIT_PATTERNS: &[&str] = &[
+    "hit your limit",
+    "usage limit",
+    "rate limit",
+    "quota",
+    "resets at",
+    "resets in",
+];
+
+impl Default for LimitHandlerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            patterns: DEFAULT_LIMIT_PATTERNS.iter().map(|p| (*p).to_string()).collect(),
+            fallbacks: Vec::new(),
+            lines: 15,
+            cooldown_secs: 600,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for LimitHandlerConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let mut c = Self::default();
+        let toml::Value::Table(t) = toml::Value::deserialize(deserializer)? else {
+            return Ok(c);
+        };
+        let strings = |k: &str| -> Option<Vec<String>> {
+            let arr = t.get(k)?.as_array()?;
+            Some(
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+            )
+        };
+        if let Some(v) = t.get("enabled").and_then(toml::Value::as_bool) {
+            c.enabled = v;
+        }
+        if let Some(v) = strings("patterns") {
+            c.patterns = v;
+        }
+        if let Some(v) = strings("fallbacks") {
+            c.fallbacks = v;
+        }
+        if let Some(v) = t
+            .get("lines")
+            .and_then(toml::Value::as_integer)
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n > 0)
+        {
+            c.lines = v;
+        }
+        if let Some(v) = t
+            .get("cooldown_secs")
+            .and_then(toml::Value::as_integer)
+            .and_then(|n| u64::try_from(n).ok())
+        {
+            c.cooldown_secs = v;
+        }
+        Ok(c)
+    }
+}
+
 /// `[agents]`: `close_idle_after = "3h"` closes agents idle that long (klark#58).
 /// Off by default. A value that is not a valid duration leaves it off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -480,6 +565,7 @@ pub struct Config {
     pub remote: RemoteConfig,
     pub feeds: FeedsConfig,
     pub agents: AgentsConfig,
+    pub limit_handler: LimitHandlerConfig,
     pub hooks: super::HooksConfig,
 }
 
@@ -1511,6 +1597,30 @@ mod tests {
         for bad in ["[agents]\nclose_idle_after = 5\n", "[agents]\nclose_idle_after = \"soon\"\n", "agents = 3\n", "[agents]\nclose_idle_after = \"0m\"\n"] {
             let c = toml::from_str::<Config>(bad).expect("config loads");
             assert_eq!(c.agents.close_idle_after_secs(), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn limit_handler_is_off_by_default_and_tolerant() {
+        let c = toml::from_str::<Config>("").unwrap().limit_handler;
+        assert!(!c.enabled);
+        assert_eq!(c.lines, 15);
+        assert_eq!(c.cooldown_secs, 600);
+        assert!(c.fallbacks.is_empty());
+        assert!(c.patterns.iter().any(|p| p == "hit your limit"));
+        let toml = "[limit_handler]\nenabled = true\npatterns = [\"Out of Credit\"]\n\
+                    fallbacks = [\"claude:sonnet-5-5\", \"codex\"]\nlines = 8\ncooldown_secs = 30\n";
+        let c = toml::from_str::<Config>(toml).unwrap().limit_handler;
+        assert!(c.enabled);
+        assert_eq!(c.patterns, ["Out of Credit"]);
+        assert_eq!(c.fallbacks, ["claude:sonnet-5-5", "codex"]);
+        assert_eq!((c.lines, c.cooldown_secs), (8, 30));
+        for bad in [
+            "[limit_handler]\nenabled = \"yes\"\nlines = 0\ncooldown_secs = -1\nfallbacks = 3\n",
+            "limit_handler = 3\n",
+        ] {
+            let c = toml::from_str::<Config>(bad).expect("config loads").limit_handler;
+            assert_eq!(c, LimitHandlerConfig::default(), "{bad}");
         }
     }
 

@@ -13,6 +13,7 @@ pub(crate) mod bindings;
 #[cfg(test)]
 mod bindings_tests;
 mod lifecycle;
+pub(crate) mod limit_ops;
 mod models;
 mod restart;
 

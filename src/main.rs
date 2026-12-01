@@ -33,6 +33,7 @@ mod hooks;
 mod housekeeping;
 mod hub_cmd;
 mod msg_cmd;
+mod limit_handler;
 mod msg_queue;
 mod offer_cmd;
 mod permissions;

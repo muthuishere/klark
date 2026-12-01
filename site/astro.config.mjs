@@ -55,6 +55,7 @@ export default defineConfig({
 						{ slug: 'agents/detection' },
 						{ slug: 'agents/messaging' },
 						{ slug: 'agents/lifecycle' },
+						{ slug: 'agents/limits' },
 						{ slug: 'agents/skill' },
 					],
 				},

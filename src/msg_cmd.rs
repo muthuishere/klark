@@ -1479,6 +1479,11 @@ pub(crate) fn deliver_queued(item: &crate::msg_queue::Item) -> Result<(), String
     deliver_framed(&item.session, &item.pane, &item.from, &item.text, frame).map(|_| ())
 }
 
+/// One step of the usage-limit handler (klark#84), in the message log.
+pub(crate) fn note_limit_handler(to: &str, text: &str) {
+    log("sent", crate::limit_handler::FROM, to, text, None);
+}
+
 /// What the drainer did, in the sender's message log.
 pub(crate) fn note_queue_event(event: &crate::msg_queue::Event) {
     use crate::msg_queue::Event;
