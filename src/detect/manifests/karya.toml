@@ -1,0 +1,73 @@
+id = "karya"
+version = "2026.11.30.1"
+min_engine_version = 2
+updated_at = "2026-11-30T00:00:00Z"
+aliases = []
+
+# Evidence: Karya's terminal UI source (karya repo, term/internal/ui/model.go, picker.go) plus
+# a live idle Karya pane captured in Klark. Strings below are from one of those two, as noted.
+#
+# Idle (live pane + source): the composer shows `› Ask anything, or / for commands` and an info
+# footer `Bypass no asks · <model> <provider> · karya   shift+tab mode` (`Default asks first`
+# in the default permission mode). The right-hand status footer shows `ctrl+p commands`
+# while idle. The `shift+tab mode` hint is always on screen, so it only means idle when no
+# working or blocked evidence is present; those rules have higher priority.
+#
+# Working (source only, not captured live): busyLine renders `Working… (<elapsed> · esc to interrupt)`
+# above the composer, or `Cancelling…` after an interrupt. While busy the status footer swaps
+# `ctrl+p commands` for `esc interrupt`.
+#
+# Blocked (source only, not captured live): permission prompts and agent questions share one popup
+# (askBox): `? <prompt>`, options such as `Allow (y)` / `Deny (n)`, and the hint line
+# `↑↓ choose · enter confirm · or type an answer`. The hint line is the only fixed string, so it
+# is the only gate; it is not combined with `Allow`/`Deny` because question options vary.
+#
+# Menu overlays (source only): user-opened pickers show `↑↓ move · enter select · esc close`
+# (or `tab/←→ switch · ↑↓ move · esc close`). They are not blockers; the prior state is kept.
+#
+# Not covered: no trust-folder or startup blocker was found in Karya's UI source, so none is
+# declared. Add one when a real capture shows it.
+
+[[rules]]
+id = "blocked_ask"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(24)"
+visible_blocker = true
+contains = ["↑↓ choose", "enter confirm", "or type an answer"]
+
+[[rules]]
+id = "menu_overlay"
+state = "unknown"
+priority = 940
+region = "bottom_non_empty_lines(24)"
+skip_state_update = true
+any = [
+  { contains = ["↑↓ move", "enter select", "esc close"] },
+  { contains = ["tab/←→ switch", "↑↓ move", "esc close"] },
+]
+
+[[rules]]
+id = "working_busy_line"
+state = "working"
+priority = 900
+region = "bottom_non_empty_lines(12)"
+visible_working = true
+any = [
+  { contains = ["Working…", "esc to interrupt"] },
+  { contains = ["Cancelling…"] },
+  { contains = ["esc interrupt"] },
+]
+
+[[rules]]
+id = "idle_prompt"
+state = "idle"
+priority = 700
+region = "bottom_non_empty_lines(12)"
+visible_idle = true
+contains = ["shift+tab mode"]
+not = [
+  { contains = ["esc to interrupt"] },
+  { contains = ["esc interrupt"] },
+  { contains = ["Cancelling…"] },
+]

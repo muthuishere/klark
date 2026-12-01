@@ -8,6 +8,8 @@
 
 ### Changed
 - `klark msg reply` now queues for a working or blocked agent like `send` (it used to fail with `agent_blocked`), prints `queued <id> ...`, and takes `--now` to type immediately.
+||||||| 2c8c20b8
+- Karya is detected as an agent (#81): `karya` panes report idle, working and blocked, and `klark agent start --kind karya` is accepted.
 
 ## 0.12.1
 
