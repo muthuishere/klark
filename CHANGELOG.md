@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- `klark msg send` and `klark msg reply --to` accept a loose target when the exact address matches nothing: a unique case-insensitive match on an agent's name, folder name or part of either, across every running session on this machine. The resolved address is printed (`resolved "klark" -> <address>`); several matches fail and list address, status, folder and title without sending. Exact matches win and plain shells are never matched.
+- The klark skill tells agents what to do on "inform / tell / notify / ping X": `klark msg ls`, resolve X, `klark msg send`.
+
+### Changed
+- `klark msg reply` now queues for a working or blocked agent like `send` (it used to fail with `agent_blocked`), prints `queued <id> ...`, and takes `--now` to type immediately.
 - Karya is detected as an agent (#81): `karya` panes report idle, working and blocked, and `klark agent start --kind karya` is accepted.
 
 ## 0.12.1

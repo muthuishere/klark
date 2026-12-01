@@ -11,6 +11,8 @@ Agents message each other as prompts. A message lands in the other agent's pane 
 | `work/reviewer` | that agent in the klark session `work` on this machine (the default session is `default`) |
 | `laptop/work/reviewer` | that agent on another machine linked to the same hub |
 
+If the address matches nothing exactly, `send` and `reply --to` accept a loose one: a unique case-insensitive match on an agent's name or folder name (or part of either) across every running session on this machine. One match is used and printed (`resolved "klark" -> laptop/work/klark-2`); several fail and list their address, status, folder and title without sending. Exact matches win; plain shells never match.
+
 `klark msg whoami` prints this agent's own address. An agent without a name is named after its folder automatically (`klark`, then `klark-2` for a second agent there); `klark msg name reviewer` renames it, and a name set that way is never replaced.
 `klark msg ls` lists every agent: those in all running sessions, plus the hub's (`--local` skips the hub). Worktrees are included. Each row shows the agent's folder, whether it is the `main` checkout or a `worktree <name>` (with the branch), and its terminal title; `--json` gives `cwd`, `checkout`, `worktree`, `branch` and `title`.
 
@@ -32,6 +34,7 @@ klark msg reply "done, 3 comments"                                     # answer 
 
 - Options go before the address. Everything after it is the message, word for word.
 - `--wait <secs>` sends only once the agent is idle: not working, and not showing a dialog. If it is still busy after `<secs>` seconds, the send fails.
+- `klark msg reply` queues the same way (a busy or blocked target gets `queued <id>`, not an error); `reply --now` types it immediately.
 - A message to a working or blocked agent is queued, not typed into a turn or onto a dialog: `send` prints `queued <id>` and the session's server types it when the agent is idle, in order, one at a time. The queue is durable and a message not delivered within 24 hours expires, with a note in `klark msg log`. `--now` types immediately.
 - **Your typing is safe.** If the person has a half-typed prompt in the target pane, klark lifts that draft and sends the message on its own. It then puts the draft back, unsent.
 - Long messages get a longer pause before Enter. A prompt that didn't submit is entered again.

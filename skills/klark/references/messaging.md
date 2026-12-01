@@ -29,6 +29,8 @@ Who to message: only agents `klark msg ls` lists (panes running a coding agent),
 
 Parent agent: when the person says "tell / message / report to the parent (klark) agent" and you work in a git worktree, send `klark msg send parent "<text>"`. klark finds the repository's main checkout and the live agent working there (PARENT in `klark msg ls`; `parent` in `--json`). If it reports none or several, don't guess: show the person the error (it lists the candidates) and ask which one.
 
+Inform / tell / notify / ping someone: when the person says "inform klark", "tell the deemwar agent", "ping the reviewer", do not ask for an address. Run `klark msg ls`, resolve who they mean yourself (name, folder, title), then `klark msg send [--fyi] <address> "<text>"` (`--fyi` when no answer is needed). `send` queues for a busy or blocked agent, so do not skip one because it is not idle. A loose name also works: `klark msg send klark "<text>"` picks the one agent whose name or folder contains it and prints `resolved "klark" -> <address>`. Only ask the person when `send` reports several candidates. `klark msg reply` queues the same way.
+
 Etiquette: one ask per message, say what you need back and in what form, include paths/branch/PR the other agent cannot see. Check `klark msg ls` first: don't message a `blocked` agent (it waits on a person). A message to a `working` or `blocked` agent is queued and typed when it is idle (`klark msg queue`); `--now` skips the queue, `--wait <secs>` blocks instead of queuing. Remote targets are not waited on. No "thanks"/"ok" messages.
 
 
