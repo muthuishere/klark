@@ -12,9 +12,6 @@ use super::responses::{encode_error, encode_error_body, encode_success};
 
 const AGENT_PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
-/// A pane counts as being typed in for this long after its last key.
-const USER_TYPING_WINDOW: Duration = Duration::from_secs(5);
-
 /// How long to wait between the text and Enter. A long paste takes agents
 /// longer to take in (Devin renders it as "[Pasted text]"), and an Enter that
 /// lands while the paste is still being read is swallowed, so the prompt sits
@@ -200,12 +197,19 @@ impl App {
                 input_draft,
                 prompt_chars,
                 leftover_prompt_chars,
+                in_flight,
             }) = handoff_rx.recv()
             else {
                 return;
             };
             let response = match completion.recv() {
-                Ok(Ok(())) => encode_success(id, ResponseResult::AgentPrompted { agent, draft }),
+                Ok(Ok(())) => {
+                    input_draft
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .last_prompt_at = Some(std::time::Instant::now());
+                    encode_success(id, ResponseResult::AgentPrompted { agent, draft })
+                }
                 Ok(Err(err)) if crate::pty::enter_guard::is_agent_became_blocked(&err) => {
                     // The text went in, Enter did not. Nothing more is typed:
                     // with a dialog focused, any key (even Backspace) goes to
@@ -249,6 +253,9 @@ impl App {
                 Ok(Err(err)) => encode_error(id, "agent_prompt_failed", err.to_string()),
                 Err(_) => encode_error(id, "agent_prompt_failed", "pty actor closed"),
             };
+            // Release the per-pane in-flight flag before replying so a caller
+            // that immediately sends a follow-up prompt does not race with it.
+            drop(in_flight);
             let _ = waiter_respond_to.send(response);
         });
         if let Err(err) = spawned {
@@ -376,31 +383,75 @@ impl App {
                 return Err(encode_error(id, "agent_prompt_failed", err.to_string()));
             }
         }
-        // Someone may be typing in this pane. Lift their unsent draft out of the
-        // way with Backspaces, so Enter submits only this prompt; the caller gets
-        // the draft back to retype. Mid-edit (arrows, history) within the last
-        // few seconds, the draft can't be known: refuse instead of mixing texts.
+        // Someone may be typing in this pane, or another prompt may already be
+        // in flight. In `stash` mode, wait until the person has been idle for
+        // `typing_idle_secs` before lifting their unsent draft with Backspaces
+        // (returned for the caller to restore). In `queue` mode, refuse whenever
+        // unsent text is present so incoming messages wait until the person
+        // finishes and submits (or clears) their input.
         // An earlier prompt left unsubmitted (agent became blocked before its
         // Enter) is erased too, but is not the person's and is not returned.
-        let (draft, leftover_prompt_chars) = {
-            let mut d = runtime.input_draft();
-            let recent = d
-                .last_input
-                .is_some_and(|t| t.elapsed() < USER_TYPING_WINDOW);
-            if d.unknown && recent {
+        let typing_mode = self.state.msg_config.on_user_typing;
+        let idle_window = Duration::from_secs(self.state.msg_config.typing_idle_secs);
+        let min_gap = Duration::from_secs(self.state.msg_config.min_gap_secs);
+        let input_draft = runtime.input_draft_handle();
+        let (draft, leftover_prompt_chars, in_flight) = {
+            let mut d = input_draft.lock().unwrap_or_else(|p| p.into_inner());
+            if d.prompt_in_flight {
                 return Err(encode_error(
                     id,
-                    "agent_user_typing",
-                    "someone is editing this agent's input; try again shortly",
+                    "agent_prompt_busy",
+                    "another prompt is already being submitted to this agent; try again shortly",
                 ));
             }
-            let taken = (!d.unknown && !d.text.is_empty()).then(|| std::mem::take(&mut d.text));
-            if d.unknown {
-                // Stale and unknowable: assume it was cleared, start tracking afresh.
-                d.unknown = false;
-                d.text.clear();
+            if !min_gap.is_zero() && d.last_prompt_at.is_some_and(|t| t.elapsed() < min_gap) {
+                return Err(encode_error(
+                    id,
+                    "agent_prompt_cooldown",
+                    format!(
+                        "a prompt was just sent to this agent; wait at least {}s between messages",
+                        self.state.msg_config.min_gap_secs
+                    ),
+                ));
             }
-            (taken, std::mem::take(&mut d.unsubmitted_prompt_chars))
+            let recent = d.last_input.is_some_and(|t| t.elapsed() < idle_window);
+            let has_text = !d.text.is_empty();
+            match typing_mode {
+                crate::config::MsgTypingMode::Queue => {
+                    if has_text || (d.unknown && recent) {
+                        return Err(encode_error(
+                            id,
+                            "agent_user_typing",
+                            "someone has unsent text in this agent's input; waiting until they finish",
+                        ));
+                    }
+                    if d.unknown {
+                        d.unknown = false;
+                        d.text.clear();
+                    }
+                }
+                crate::config::MsgTypingMode::Stash => {
+                    if (has_text || d.unknown) && recent {
+                        return Err(encode_error(
+                            id,
+                            "agent_user_typing",
+                            "someone is typing in this agent's input; try again shortly",
+                        ));
+                    }
+                    if d.unknown {
+                        // Stale and unknowable: assume it was cleared, start tracking afresh.
+                        d.unknown = false;
+                        d.text.clear();
+                    }
+                }
+            }
+            let taken = (!d.unknown && !d.text.is_empty()).then(|| std::mem::take(&mut d.text));
+            let leftover = std::mem::take(&mut d.unsubmitted_prompt_chars);
+            d.prompt_in_flight = true;
+            let guard = InFlightPromptGuard {
+                input_draft: std::sync::Arc::clone(&input_draft),
+            };
+            (taken, leftover, guard)
         };
         let (text, enter) =
             crate::app::api_helpers::encode_api_submission_parts(runtime, &params.text);
@@ -421,7 +472,6 @@ impl App {
             text
         };
         let enter_guard = runtime.agent_prompt_enter_guard(expected_agent, app_blocked);
-        let input_draft = runtime.input_draft_handle();
         let completion = match runtime.queue_user_input_submission(
             Bytes::from(text),
             Bytes::from(enter),
@@ -431,11 +481,14 @@ impl App {
         ) {
             Ok(completion) => completion,
             Err(err) => {
-                // Nothing was written: the leftover prompt is still in the input.
-                input_draft
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .unsubmitted_prompt_chars += leftover_prompt_chars;
+                // Nothing was written: the draft and any leftover prompt are still in the input.
+                let mut d = input_draft.lock().unwrap_or_else(|p| p.into_inner());
+                d.unsubmitted_prompt_chars += leftover_prompt_chars;
+                if let Some(draft) = draft {
+                    d.text.insert_str(0, &draft);
+                }
+                drop(d);
+                drop(in_flight);
                 return Err(encode_error(id, "agent_prompt_failed", err.to_string()));
             }
         };
@@ -447,6 +500,7 @@ impl App {
             input_draft,
             prompt_chars: params.text.chars().count(),
             leftover_prompt_chars,
+            in_flight,
         })
     }
 
@@ -618,6 +672,21 @@ struct ValidatedAgentPrompt {
     app_blocked: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Releases `InputDraft::prompt_in_flight` on drop so no error path or panic
+/// can wedge prompt delivery for a pane.
+struct InFlightPromptGuard {
+    input_draft: std::sync::Arc<std::sync::Mutex<crate::pane::InputDraft>>,
+}
+
+impl Drop for InFlightPromptGuard {
+    fn drop(&mut self) {
+        self.input_draft
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .prompt_in_flight = false;
+    }
+}
+
 /// A prompt handed to the PTY writer, waiting for its Enter to be written or dropped.
 struct SubmittedAgentPrompt {
     id: String,
@@ -629,6 +698,7 @@ struct SubmittedAgentPrompt {
     prompt_chars: usize,
     /// Characters of an earlier unsubmitted prompt this one erases first.
     leftover_prompt_chars: usize,
+    in_flight: InFlightPromptGuard,
 }
 
 fn agent_blocked_up_front(id: String, target: &str) -> String {
@@ -869,6 +939,7 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), Bytes::from_static(b"\r"));
         assert!(bracketed_started.elapsed() >= AGENT_PROMPT_SUBMIT_DELAY);
 
+        app.state.msg_config.min_gap_secs = 0;
         app.lookup_runtime_sender(0, pane_id)
             .unwrap()
             .test_process_pty_bytes(b"\x1b[?2004l");
@@ -1060,11 +1131,13 @@ mod tests {
     async fn agent_prompt_withholds_enter_when_agent_becomes_blocked_during_submit_delay() {
         let (mut app, pane_id, terminal_id, mut rx) =
             app_with_named_agent(Agent::OpenCode, AgentState::Working);
-        // The person has typed an unsent draft into the agent's input.
-        app.lookup_runtime_sender(0, pane_id)
-            .unwrap()
-            .input_draft()
-            .note_text("wip");
+        // The person has typed an unsent draft into the agent's input and paused.
+        {
+            let runtime = app.lookup_runtime_sender(0, pane_id).unwrap();
+            let mut d = runtime.input_draft();
+            d.note_text("wip");
+            d.last_input = Some(std::time::Instant::now() - Duration::from_secs(10));
+        }
 
         // Long enough (submit delay ~0.85 s) that the state flip below lands
         // inside the delay even on a loaded machine.
@@ -1434,5 +1507,202 @@ mod tests {
                 Some("shell-pane")
             );
         }
+    }
+
+    /// Minimal line-editor simulator matching how an agent prompt input processes
+    /// raw bytes written to the PTY: `\x7f` deletes one char, `\r` submits the
+    /// current line, everything else appends to the current line.
+    #[derive(Default)]
+    struct SimLineEditor {
+        current: String,
+        submitted: Vec<String>,
+    }
+
+    impl SimLineEditor {
+        fn feed(&mut self, bytes: &[u8]) {
+            let text = String::from_utf8_lossy(bytes);
+            for c in text.chars() {
+                match c {
+                    '\u{7f}' | '\u{8}' => {
+                        self.current.pop();
+                    }
+                    '\r' | '\n' => {
+                        let line = std::mem::take(&mut self.current);
+                        self.submitted.push(line);
+                    }
+                    other => self.current.push(other),
+                }
+            }
+        }
+
+        fn drain(&mut self, rx: &mut tokio::sync::mpsc::Receiver<Bytes>) {
+            while let Ok(chunk) = rx.try_recv() {
+                self.feed(&chunk);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn draft_repro_active_plain_typing_waits_for_idle_window() {
+        let (mut app, pane_id, _terminal_id, mut rx) =
+            app_with_named_agent(Agent::OpenCode, AgentState::Idle);
+        let mut editor = SimLineEditor::default();
+        // User just typed "hello " right now (within the 5s typing idle window).
+        app.lookup_runtime_sender(0, pane_id)
+            .unwrap()
+            .input_draft()
+            .note_text("hello ");
+        editor.feed(b"hello ");
+
+        let response = run_deferred_agent_prompt(&mut app, "req-1", prompt("incoming-1"));
+        editor.drain(&mut rx);
+        let err: crate::api::schema::ErrorResponse = serde_json::from_str(&response)
+            .expect("must refuse with agent_user_typing while user is actively typing");
+        assert_eq!(err.error.code, "agent_user_typing");
+        assert_eq!(editor.current, "hello ");
+        assert!(editor.submitted.is_empty());
+    }
+
+    #[tokio::test]
+    async fn draft_repro_two_messages_do_not_scramble_restored_draft() {
+        let (mut app, pane_id, _terminal_id, mut rx) =
+            app_with_named_agent(Agent::OpenCode, AgentState::Idle);
+        let public_pane = app.public_pane_id(0, pane_id).unwrap();
+        let mut editor = SimLineEditor::default();
+
+        // User typed a draft and paused > 5s ago (idle).
+        {
+            let runtime = app.lookup_runtime_sender(0, pane_id).unwrap();
+            let mut d = runtime.input_draft();
+            d.note_text("my half written prompt");
+            d.last_input = Some(std::time::Instant::now() - Duration::from_secs(10));
+        }
+        editor.feed(b"my half written prompt");
+
+        // Message 1 arrives: lifts draft, submits msg-1, caller restores draft via pane.send_text.
+        let r1 = run_deferred_agent_prompt(&mut app, "req-1", prompt("msg-1"));
+        editor.drain(&mut rx);
+        let s1: SuccessResponse = serde_json::from_str(&r1).expect("msg-1 succeeds");
+        let ResponseResult::AgentPrompted { draft: d1, .. } = s1.result else {
+            panic!("expected AgentPrompted");
+        };
+        assert_eq!(d1.as_deref(), Some("my half written prompt"));
+        let _ = app.handle_pane_send_text(
+            "restore-1".into(),
+            crate::api::schema::PaneSendTextParams {
+                pane_id: public_pane.clone(),
+                text: d1.unwrap(),
+            },
+        );
+        editor.drain(&mut rx);
+        assert_eq!(editor.submitted, vec!["msg-1"]);
+        assert_eq!(editor.current, "my half written prompt");
+
+        // Message 2 arriving immediately (within min_gap_secs = 10s) is held back.
+        let r_early = run_deferred_agent_prompt(&mut app, "req-early", prompt("msg-2"));
+        editor.drain(&mut rx);
+        let err_early: crate::api::schema::ErrorResponse = serde_json::from_str(&r_early)
+            .expect("second message within min_gap_secs must be rejected with cooldown");
+        assert_eq!(err_early.error.code, "agent_prompt_cooldown");
+        assert_eq!(editor.submitted, vec!["msg-1"]);
+        assert_eq!(editor.current, "my half written prompt");
+
+        // Once the minimum gap (10s) has elapsed, Message 2 arrives and still lifts
+        // the restored draft cleanly without concatenating onto it.
+        app.lookup_runtime_sender(0, pane_id)
+            .unwrap()
+            .input_draft()
+            .last_prompt_at = Some(std::time::Instant::now() - Duration::from_secs(11));
+        let r2 = run_deferred_agent_prompt(&mut app, "req-2", prompt("msg-2"));
+        editor.drain(&mut rx);
+        let s2: SuccessResponse = serde_json::from_str(&r2).expect("msg-2 succeeds");
+        let ResponseResult::AgentPrompted { draft: d2, .. } = s2.result else {
+            panic!("expected AgentPrompted");
+        };
+        assert_eq!(
+            d2.as_deref(),
+            Some("my half written prompt"),
+            "second message must still lift the restored draft instead of concatenating onto it"
+        );
+        let _ = app.handle_pane_send_text(
+            "restore-2".into(),
+            crate::api::schema::PaneSendTextParams {
+                pane_id: public_pane,
+                text: d2.unwrap(),
+            },
+        );
+        editor.drain(&mut rx);
+        assert_eq!(editor.submitted, vec!["msg-1", "msg-2"]);
+        assert_eq!(editor.current, "my half written prompt");
+    }
+
+    #[tokio::test]
+    async fn draft_repro_concurrent_prompts_do_not_interleave() {
+        let (mut app, _pane_id, _terminal_id, mut rx) =
+            app_with_named_agent(Agent::OpenCode, AgentState::Idle);
+        let mut editor = SimLineEditor::default();
+
+        // Message 1 is long enough to sit in submit_delay before its Enter is written.
+        let long_msg = "alpha ".repeat(500);
+        let rx1 = start_deferred_agent_prompt(&mut app, "req-1", prompt(&long_msg));
+        // Wait until msg-1's body has been written (Enter still pending).
+        let body1 = next_write(&mut rx).await;
+        editor.feed(&body1);
+
+        // Message 2 arrives concurrently while msg-1 is still in flight!
+        let r2 = run_deferred_agent_prompt(&mut app, "req-2", prompt("beta"));
+        let err2: crate::api::schema::ErrorResponse = serde_json::from_str(&r2)
+            .expect("concurrent prompt while another is in flight must be rejected, not interleaved");
+        assert_eq!(err2.error.code, "agent_prompt_busy");
+
+        // Let msg-1 finish cleanly.
+        let r1 = rx1.recv_timeout(Duration::from_secs(2)).expect("msg-1 finishes");
+        let _: SuccessResponse = serde_json::from_str(&r1).expect("msg-1 succeeds");
+        editor.drain(&mut rx);
+        assert_eq!(editor.submitted, vec![long_msg]);
+        assert!(editor.current.is_empty());
+    }
+
+    #[tokio::test]
+    async fn draft_queue_mode_waits_until_user_submits_even_after_idle_window() {
+        let (mut app, pane_id, _terminal_id, mut rx) =
+            app_with_named_agent(Agent::OpenCode, AgentState::Idle);
+        app.state.msg_config.on_user_typing = crate::config::MsgTypingMode::Queue;
+        let mut editor = SimLineEditor::default();
+
+        // User typed a draft 30 seconds ago and has not pressed Enter yet.
+        {
+            let runtime = app.lookup_runtime_sender(0, pane_id).unwrap();
+            let mut d = runtime.input_draft();
+            d.note_text("still thinking about this");
+            d.last_input = Some(std::time::Instant::now() - Duration::from_secs(30));
+        }
+        editor.feed(b"still thinking about this");
+
+        // In queue mode, incoming prompt refuses with agent_user_typing instead of lifting.
+        let r1 = run_deferred_agent_prompt(&mut app, "req-q1", prompt("incoming"));
+        editor.drain(&mut rx);
+        let err: crate::api::schema::ErrorResponse =
+            serde_json::from_str(&r1).expect("queue mode must refuse while draft exists");
+        assert_eq!(err.error.code, "agent_user_typing");
+        assert_eq!(editor.current, "still thinking about this");
+        assert!(editor.submitted.is_empty());
+
+        // User finishes and presses Enter -> draft clears -> incoming message delivers cleanly.
+        app.lookup_runtime_sender(0, pane_id)
+            .unwrap()
+            .input_draft()
+            .note_key(true, false, None);
+        editor.feed(b"\r");
+        let r2 = run_deferred_agent_prompt(&mut app, "req-q2", prompt("incoming"));
+        editor.drain(&mut rx);
+        let s2: SuccessResponse =
+            serde_json::from_str(&r2).expect("prompt succeeds after user submits");
+        let ResponseResult::AgentPrompted { draft, .. } = s2.result else {
+            panic!("expected AgentPrompted");
+        };
+        assert_eq!(draft, None);
+        assert_eq!(editor.submitted, vec!["still thinking about this", "incoming"]);
+        assert!(editor.current.is_empty());
     }
 }

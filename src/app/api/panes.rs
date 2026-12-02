@@ -1920,9 +1920,10 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
-        if let Err(err) = runtime.try_send_bytes(Bytes::from(params.text)) {
+        if let Err(err) = runtime.try_send_bytes(Bytes::copy_from_slice(params.text.as_bytes())) {
             return encode_error(id, "pane_send_failed", err.to_string());
         }
+        runtime.input_draft().note_programmatic_text(&params.text);
 
         encode_success(id, ResponseResult::Ok {})
     }
@@ -1951,6 +1952,11 @@ impl App {
         }
         if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
             return encode_error(id, "pane_send_failed", err.to_string());
+        }
+        {
+            let mut draft = runtime.input_draft();
+            draft.note_programmatic_text(&params.text);
+            draft.note_programmatic_keys(&params.keys);
         }
 
         encode_success(id, ResponseResult::Ok {})
@@ -2057,6 +2063,7 @@ impl App {
                 return encode_error(id, "pane_send_failed", err.to_string());
             }
         }
+        runtime.input_draft().note_programmatic_keys(&params.keys);
 
         encode_success(id, ResponseResult::Ok {})
     }

@@ -1529,7 +1529,10 @@ impl Worker {
                 }
             }
             Err(e) => {
-                if !e.contains("agent_user_typing") {
+                if !e.contains("agent_user_typing")
+                    && !e.contains("agent_prompt_busy")
+                    && !e.contains("agent_prompt_cooldown")
+                {
                     eprintln!("klark feed {}: not delivered yet: {e}", self.id);
                 }
                 self.subs[i].queue.put_back(batch);
