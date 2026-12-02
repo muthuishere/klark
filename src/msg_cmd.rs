@@ -1290,9 +1290,25 @@ fn send_or_queue(
             }
         }
     }
-    let (to_addr, route, outcome) = send_routed(to, from, text, frame);
-    // The screen can show a dialog before the agent's status says so.
-    if may_queue && outcome.as_ref().is_err_and(|e| e.contains("agent_blocked")) {
+    let typing_wait = if may_queue
+        && crate::config::Config::load().config.msg.on_user_typing
+            == crate::config::MsgTypingMode::Queue
+    {
+        Duration::ZERO
+    } else {
+        Duration::from_secs(60)
+    };
+    let (to_addr, route, outcome) = send_routed_with_wait(to, from, text, frame, typing_wait);
+    // The screen can show a dialog before the agent's status says so, or the
+    // person may be typing / another prompt may be in flight.
+    if may_queue
+        && outcome.as_ref().is_err_and(|e| {
+            e.contains("agent_blocked")
+                || e.contains("agent_user_typing")
+                || e.contains("agent_prompt_busy")
+                || e.contains("agent_prompt_cooldown")
+        })
+    {
         if let Some((session, pane)) = route {
             return match crate::msg_queue::enqueue(
                 &crate::msg_queue::queue_dir(),
@@ -1473,10 +1489,20 @@ fn log_queued(item: &crate::msg_queue::Item) {
     log("queued", &item.from, &item.to, &item.text, None);
 }
 
-/// The server's drainer types one queued message.
+/// The server's drainer types one queued message. Uses a zero typing wait so a
+/// pane whose user is mid-edit never blocks the drainer loop for other panes;
+/// the drainer retries on its next tick.
 pub(crate) fn deliver_queued(item: &crate::msg_queue::Item) -> Result<(), String> {
     let frame = if item.frame == crate::msg_queue::FRAME_FYI { Frame::Fyi } else { Frame::Msg };
-    deliver_framed(&item.session, &item.pane, &item.from, &item.text, frame).map(|_| ())
+    deliver_framed_with_wait(
+        &item.session,
+        &item.pane,
+        &item.from,
+        &item.text,
+        frame,
+        Duration::ZERO,
+    )
+    .map(|_| ())
 }
 
 /// One step of the usage-limit handler (klark#84), in the message log.
@@ -1645,6 +1671,16 @@ fn send_routed(
     text: &str,
     frame: Frame,
 ) -> (String, Option<(String, String)>, Result<(), String>) {
+    send_routed_with_wait(to, from, text, frame, Duration::from_secs(60))
+}
+
+fn send_routed_with_wait(
+    to: &str,
+    from: &str,
+    text: &str,
+    frame: Frame,
+    typing_wait: Duration,
+) -> (String, Option<(String, String)>, Result<(), String>) {
     let mut route = None;
     let machine = my_machine();
     let addr = match parse_address(to) {
@@ -1664,7 +1700,8 @@ fn send_routed(
                 .find(|l| l.session == session && l.pane_id == agent)
                 .map(|l| l.address.clone())
                 .unwrap_or_else(|| format!("{machine}/{session}/{agent}"));
-            let r = deliver_framed(&session, &agent, from, text, frame).map(|_| ());
+            let r = deliver_framed_with_wait(&session, &agent, from, text, frame, typing_wait)
+                .map(|_| ());
             route = Some((session, agent));
             (shown, r)
         }
@@ -1766,14 +1803,20 @@ fn deliver_framed(
     text: &str,
     frame: Frame,
 ) -> Result<String, String> {
-    // Someone mid-edit in that agent's input: wait (up to a minute) rather
+    deliver_framed_with_wait(session, agent, from, text, frame, Duration::from_secs(60))
+}
+
+fn deliver_framed_with_wait(
+    session: &str,
+    agent: &str,
+    from: &str,
+    text: &str,
+    frame: Frame,
+    typing_wait: Duration,
+) -> Result<String, String> {
+    // Someone mid-edit in that agent's input: wait (up to `typing_wait`) rather
     // than mix this message into their half-written text.
-    let result = prompt_agent(
-        session,
-        agent,
-        &frame.prompt(from, text),
-        Duration::from_secs(60),
-    );
+    let result = prompt_agent(session, agent, &frame.prompt(from, text), typing_wait);
     let pane = result
         .as_ref()
         .map(|(_, pane)| pane.clone())
@@ -1813,10 +1856,12 @@ pub(crate) fn prompt_agent(
         .map_err(prompt_error_text);
         match &r {
             Err(e)
-                if e.contains("agent_user_typing")
+                if (e.contains("agent_user_typing")
+                    || e.contains("agent_prompt_busy")
+                    || e.contains("agent_prompt_cooldown"))
                     && std::time::Instant::now() < typing_deadline =>
             {
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(Duration::from_millis(500));
             }
             _ => break r,
         }

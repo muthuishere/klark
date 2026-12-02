@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.12.2
 
 ### Added
+- Configurable incoming-message typing guard and minimum message gap under `[msg]` in `config.toml`: `on_user_typing = "stash" | "queue"` (default `"stash"`, `"buffer"` accepted as alias), `typing_idle_secs = 5`, and `min_gap_secs = 10` (default and floor 10s). In `stash` mode klark waits until keyboard input has been idle for `typing_idle_secs` before lifting and restoring the user's draft; in `queue` mode it never touches an unsent draft and holds incoming messages in `msg_queue` until the user submits or clears their input.
 - Usage-limit handler (#84), off by default. `[limit_handler]` in config.toml (`enabled`, `patterns`, `fallbacks`, `lines`, `cooldown_secs`). When an agent goes idle, done or blocked and the bottom `lines` lines of its screen show a limit (a pattern such as "hit your limit", or `0% remaining`), klark moves the pane on through `fallbacks` (`kind` or `kind:model`, in order, each at most once per pane, at most one switch per `cooldown_secs`). Same kind: `klark agent model --restart` on the conversation, then "continue". Other kind: a handoff file under `<state dir>/limit-handoff/`, the old agent is exited with Ctrl-C until the pane shows a shell prompt, the new agent starts in the same pane and is told to read the file. Steps are logged to the server log and `klark msg log`. Not shown in `klark agent list` yet. See the Usage-limit handler page.
 - `klark msg send` and `klark msg reply --to` accept a loose target when the exact address matches nothing: a unique case-insensitive match on an agent's name, folder name or part of either, across every running session on this machine. The resolved address is printed (`resolved "klark" -> <address>`); several matches fail and list address, status, folder and title without sending. Exact matches win and plain shells are never matched.
 - The klark skill tells agents what to do on "inform / tell / notify / ping X": `klark msg ls`, resolve X, `klark msg send`.
@@ -10,6 +11,9 @@
 ### Changed
 - `klark msg reply` now queues for a working or blocked agent like `send` (it used to fail with `agent_blocked`), prints `queued <id> ...`, and takes `--now` to type immediately.
 - Karya is detected as an agent (#81): `karya` panes report idle, working and blocked, and `klark agent start --kind karya` is accepted.
+
+### Fixed
+- Incoming messages no longer scramble a user's draft or interleave when multiple messages arrive: active plain-text typing now waits for `typing_idle_secs` before stashing, `pane.send_text` / `pane.send_keys` / `pane.send_input` keep `input_draft` in sync so restored drafts are still lifted cleanly on subsequent messages, concurrent `agent.prompt` calls are serialized per pane (`agent_prompt_busy`), and back-to-back messages to the same pane respect `min_gap_secs` (`agent_prompt_cooldown` and `msg_queue` settle interval).
 
 ## 0.12.1
 

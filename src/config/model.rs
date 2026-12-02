@@ -372,6 +372,81 @@ impl<'de> Deserialize<'de> for LimitHandlerConfig {
     }
 }
 
+/// How klark delivers an incoming message (`agent.prompt` / `klark msg`) when
+/// the person has unsent text in the target agent's pane.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MsgTypingMode {
+    /// Wait until the person has been idle for `typing_idle_secs`, then lift
+    /// their draft out of the input, submit the message, and restore the draft.
+    #[default]
+    Stash,
+    /// Never touch the person's unsent draft: hold incoming messages until the
+    /// person submits (or clears) their input and the agent is idle again.
+    Queue,
+}
+
+/// `[msg]`: controls how incoming messages interact with a person's unsent
+/// typing in an agent pane. Tolerant per key: unknown or wrong-typed values
+/// keep their defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MsgConfig {
+    /// `"stash"` (default; `"buffer"` accepted as alias) or `"queue"`.
+    pub on_user_typing: MsgTypingMode,
+    /// Seconds of keyboard silence before stashing an unsent draft (default 5).
+    pub typing_idle_secs: u64,
+    /// Minimum seconds between two delivered messages to the same pane
+    /// (default 10, minimum 10).
+    pub min_gap_secs: u64,
+}
+
+pub const DEFAULT_TYPING_IDLE_SECS: u64 = 5;
+pub const MIN_MSG_GAP_SECS: u64 = 10;
+
+impl Default for MsgConfig {
+    fn default() -> Self {
+        Self {
+            on_user_typing: MsgTypingMode::Stash,
+            typing_idle_secs: DEFAULT_TYPING_IDLE_SECS,
+            min_gap_secs: MIN_MSG_GAP_SECS,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MsgConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let mut c = Self::default();
+        let toml::Value::Table(t) = toml::Value::deserialize(deserializer)? else {
+            return Ok(c);
+        };
+        if let Some(v) = t.get("on_user_typing").and_then(toml::Value::as_str) {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "stash" | "buffer" => c.on_user_typing = MsgTypingMode::Stash,
+                "queue" => c.on_user_typing = MsgTypingMode::Queue,
+                _ => {}
+            }
+        }
+        if let Some(v) = t
+            .get("typing_idle_secs")
+            .and_then(toml::Value::as_integer)
+            .and_then(|n| u64::try_from(n).ok())
+        {
+            c.typing_idle_secs = v;
+        }
+        if let Some(v) = t
+            .get("min_gap_secs")
+            .and_then(toml::Value::as_integer)
+            .and_then(|n| u64::try_from(n).ok())
+        {
+            c.min_gap_secs = v.max(MIN_MSG_GAP_SECS);
+        }
+        Ok(c)
+    }
+}
+
 /// `[agents]`: `close_idle_after = "3h"` closes agents idle that long (klark#58).
 /// Off by default. A value that is not a valid duration leaves it off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -566,6 +641,7 @@ pub struct Config {
     pub feeds: FeedsConfig,
     pub agents: AgentsConfig,
     pub limit_handler: LimitHandlerConfig,
+    pub msg: MsgConfig,
     pub hooks: super::HooksConfig,
 }
 
@@ -1621,6 +1697,41 @@ mod tests {
         ] {
             let c = toml::from_str::<Config>(bad).expect("config loads").limit_handler;
             assert_eq!(c, LimitHandlerConfig::default(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn msg_config_defaults_and_is_tolerant() {
+        let c = toml::from_str::<Config>("").unwrap().msg;
+        assert_eq!(c.on_user_typing, MsgTypingMode::Stash);
+        assert_eq!(c.typing_idle_secs, DEFAULT_TYPING_IDLE_SECS);
+        assert_eq!(c.min_gap_secs, MIN_MSG_GAP_SECS);
+
+        let c = toml::from_str::<Config>(
+            "[msg]\non_user_typing = \"queue\"\ntyping_idle_secs = 8\nmin_gap_secs = 20\n",
+        )
+        .unwrap()
+        .msg;
+        assert_eq!(c.on_user_typing, MsgTypingMode::Queue);
+        assert_eq!(c.typing_idle_secs, 8);
+        assert_eq!(c.min_gap_secs, 20);
+
+        let c = toml::from_str::<Config>(
+            "[msg]\non_user_typing = \"buffer\"\ntyping_idle_secs = 0\nmin_gap_secs = 3\n",
+        )
+        .unwrap()
+        .msg;
+        assert_eq!(c.on_user_typing, MsgTypingMode::Stash);
+        assert_eq!(c.typing_idle_secs, 0);
+        // Floor is enforced at MIN_MSG_GAP_SECS (10s).
+        assert_eq!(c.min_gap_secs, MIN_MSG_GAP_SECS);
+
+        for bad in [
+            "[msg]\non_user_typing = \"invalid\"\ntyping_idle_secs = -2\nmin_gap_secs = -5\n",
+            "msg = 42\n",
+        ] {
+            let c = toml::from_str::<Config>(bad).expect("config loads").msg;
+            assert_eq!(c, MsgConfig::default(), "{bad}");
         }
     }
 

@@ -1513,11 +1513,26 @@ pub struct InputDraft {
     /// (ahead of anything typed since) and are erased before the next prompt.
     /// Not part of the person's draft and never handed back as one.
     pub unsubmitted_prompt_chars: usize,
+    /// True while an `agent.prompt` submission is currently in flight on this
+    /// pane (between typing the body and finishing Enter), so a concurrent
+    /// prompt cannot interleave bytes into it.
+    pub prompt_in_flight: bool,
+    /// When the last `agent.prompt` completed on this pane, used to enforce
+    /// the minimum gap (`[msg] min_gap_secs`, >= 10s) between messages.
+    pub last_prompt_at: Option<std::time::Instant>,
 }
 
 impl InputDraft {
     pub fn note_text(&mut self, text: &str) {
         self.last_input = Some(std::time::Instant::now());
+        self.note_programmatic_text(text);
+    }
+
+    /// Track text written via an API call (such as restoring a stashed draft
+    /// via `pane.send_text`) without bumping `last_input`, so a subsequent
+    /// prompt still knows the text is sitting in the input buffer while
+    /// preserving when the human last touched the keyboard.
+    pub fn note_programmatic_text(&mut self, text: &str) {
         for c in text.chars() {
             match c {
                 '\r' | '\n' => {
@@ -1529,6 +1544,28 @@ impl InputDraft {
                 }
                 c if c.is_control() => self.unknown = true,
                 c => self.text.push(c),
+            }
+        }
+    }
+
+    /// Track keys sent via an API call (`pane.send_keys` / `pane.send_input`)
+    /// without bumping `last_input`, so programmatic Enter clears the tracked
+    /// draft and Backspace trims it.
+    pub fn note_programmatic_keys(&mut self, keys: &[String]) {
+        for key in keys {
+            match key.trim().to_ascii_lowercase().as_str() {
+                "enter" | "return" | "cr" | "kpenter" | "ctrl+c" | "c-c" | "ctrl+u" | "c-u" => {
+                    self.text.clear();
+                    self.unknown = false;
+                }
+                "backspace" | "bs" | "bspace" => {
+                    self.text.pop();
+                }
+                _ => {
+                    if !self.text.is_empty() {
+                        self.unknown = true;
+                    }
+                }
             }
         }
     }
@@ -7056,5 +7093,17 @@ mod input_draft_tests {
         d.note_key(true, false, None); // Enter
         assert!(!d.unknown);
         assert_eq!(d.text, "");
+    }
+
+    #[test]
+    fn programmatic_text_tracks_draft_without_bumping_last_input() {
+        let mut d = InputDraft::default();
+        assert!(d.last_input.is_none());
+        d.note_programmatic_text("restored draft");
+        assert_eq!(d.text, "restored draft");
+        assert!(d.last_input.is_none());
+        d.note_programmatic_text("\r");
+        assert_eq!(d.text, "");
+        assert!(!d.unknown);
     }
 }

@@ -196,11 +196,24 @@ pub(crate) struct Drainer {
 }
 
 impl Drainer {
+    #[cfg(test)]
     pub(crate) fn pass(
         &mut self,
         root: &Path,
         session: &str,
         now_ms: u64,
+        status_of: &dyn Fn(&str) -> Option<String>,
+        deliver: &mut dyn FnMut(&Item) -> Result<(), String>,
+    ) -> Vec<Event> {
+        self.pass_with_settle(root, session, now_ms, SETTLE_MS, status_of, deliver)
+    }
+
+    pub(crate) fn pass_with_settle(
+        &mut self,
+        root: &Path,
+        session: &str,
+        now_ms: u64,
+        settle_ms: u64,
         status_of: &dyn Fn(&str) -> Option<String>,
         deliver: &mut dyn FnMut(&Item) -> Result<(), String>,
     ) -> Vec<Event> {
@@ -225,7 +238,7 @@ impl Drainer {
             let settled = self
                 .last_delivery_ms
                 .get(&item.pane)
-                .is_none_or(|t| now_ms.saturating_sub(*t) >= SETTLE_MS);
+                .is_none_or(|t| now_ms.saturating_sub(*t) >= settle_ms);
             if !(status_matches("idle", &status) && settled) {
                 blocked_panes.push(item.pane.clone());
                 continue;
@@ -258,12 +271,16 @@ pub(crate) fn run_drainer(session: String) -> ! {
     let ops: std::sync::Arc<dyn crate::limit_handler::Ops> =
         std::sync::Arc::new(crate::cli::agent::limit_ops::RealOps);
     let machine = crate::msg_cmd::my_machine();
-    let mut limit_cfg = crate::config::Config::load().config.limit_handler;
+    let loaded_cfg = crate::config::Config::load().config;
+    let mut limit_cfg = loaded_cfg.limit_handler;
+    let mut msg_cfg = loaded_cfg.msg;
     let mut cfg_loaded = std::time::Instant::now();
     loop {
         std::thread::sleep(TICK);
         if cfg_loaded.elapsed() >= std::time::Duration::from_secs(10) {
-            limit_cfg = crate::config::Config::load().config.limit_handler;
+            let loaded_cfg = crate::config::Config::load().config;
+            limit_cfg = loaded_cfg.limit_handler;
+            msg_cfg = loaded_cfg.msg;
             cfg_loaded = std::time::Instant::now();
         }
         let root = queue_dir();
@@ -289,9 +306,15 @@ pub(crate) fn run_drainer(session: String) -> ! {
                 .find(|a| a.pane_id == pane)
                 .map(|a| a.status.clone())
         };
-        let events = drainer.pass(&root, &session, now_ms(), &status_of, &mut |item| {
-            crate::msg_cmd::deliver_queued(item)
-        });
+        let settle_ms = msg_cfg.min_gap_secs.saturating_mul(1000).max(SETTLE_MS);
+        let events = drainer.pass_with_settle(
+            &root,
+            &session,
+            now_ms(),
+            settle_ms,
+            &status_of,
+            &mut |item| crate::msg_cmd::deliver_queued(item),
+        );
         for e in events {
             crate::msg_cmd::note_queue_event(&e);
         }

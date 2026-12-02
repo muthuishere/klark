@@ -568,6 +568,7 @@ impl App {
             pane_scrollback_limit_bytes: config.advanced.scrollback_limit_bytes,
             sound: config.ui.sound.clone(),
             toast_config: config.ui.toast.clone(),
+            msg_config: config.msg.clone(),
             keybinds: config.keybinds(),
             palette: theme_palette,
             theme_name,
@@ -1034,6 +1035,10 @@ impl App {
         if !invalid_section("worktrees") {
             self.state.worktree_directory =
                 crate::worktree::expand_tilde_absolute_path(&config.worktrees.directory);
+        }
+
+        if !invalid_section("msg") {
+            self.state.msg_config = config.msg.clone();
         }
 
         if !invalid_section("theme") {
