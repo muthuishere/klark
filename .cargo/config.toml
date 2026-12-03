@@ -1,6 +1,11 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
+# The 0.12.2 minimum gap between messages to one pane (10 s) would stall the integration tests,
+# which send many; this lets the test runs lower it (see MSG_MIN_GAP_ENV in src/config/model.rs).
+[env]
+KLARK_MSG_MIN_GAP_SECS = "0"
+
 # Every macOS build is signed as dev.klark.klark, so macOS keeps one set of
 # permissions for all of them (scripts/macos_link.sh).
 [target.aarch64-apple-darwin]

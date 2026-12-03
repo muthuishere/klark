@@ -402,6 +402,28 @@ pub struct MsgConfig {
 
 pub const DEFAULT_TYPING_IDLE_SECS: u64 = 5;
 pub const MIN_MSG_GAP_SECS: u64 = 10;
+/// Test hook: when set to a number of seconds, the running server and the message queue use it as
+/// `min_gap_secs` instead of the configured value, below the 10 s floor too. Set by .cargo/config.toml
+/// so the integration tests, which send many messages to one pane, are not held back by the gap.
+pub const MSG_MIN_GAP_ENV: &str = "KLARK_MSG_MIN_GAP_SECS";
+
+impl MsgConfig {
+    /// This config with `KLARK_MSG_MIN_GAP_SECS` applied, when it is set to a whole number.
+    /// A no-op in the bin's own unit tests, which exercise the real gap.
+    #[must_use]
+    pub fn with_env_override(mut self) -> Self {
+        if cfg!(test) {
+            return self;
+        }
+        if let Some(v) = std::env::var(MSG_MIN_GAP_ENV)
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            self.min_gap_secs = v;
+        }
+        self
+    }
+}
 
 impl Default for MsgConfig {
     fn default() -> Self {
