@@ -228,6 +228,7 @@ func (a *App) postUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.Store.AddAsset(store.Asset{SHA256: sha, Size: int64(len(data)), Mime: mimeType, Name: name, Time: time.Now().UnixMilli(),
 		Machine: id, Pane: pane, Direction: "to_agent", By: "user:" + me.Name}); err != nil {
+		log.Printf("asset %s: could not record the file: %v", sha[:12], err)
 		jsonErr(w, 500, "could not record the file")
 		return
 	}
