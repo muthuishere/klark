@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.3
+
+### Fixed
+- Upgrading `klarkhub` in place against a hub.db written by an older build no longer breaks uploads and machine polling (#87). The embedded migrations use `CREATE TABLE IF NOT EXISTS`, which skips a table that already exists, so old columns stayed. On start the hub now checks the live schema and repairs it: `assets.by` becomes `by_user` (uploads failed with "could not record the file"), the old C# `machines` table is kept as `machines_legacy` and the machine tokens in `hub_machines` move into the current `machines` table (the log repeated `no such column: name`), and `messages.from_addr`/`to_addr` become `from_`/`to_`. It is idempotent and does nothing on a fresh database. A failed asset record now logs its SQL error.
+
 ## 0.12.2
 
 ### Added

@@ -273,14 +273,14 @@ pub(crate) fn run_drainer(session: String) -> ! {
     let machine = crate::msg_cmd::my_machine();
     let loaded_cfg = crate::config::Config::load().config;
     let mut limit_cfg = loaded_cfg.limit_handler;
-    let mut msg_cfg = loaded_cfg.msg;
+    let mut msg_cfg = loaded_cfg.msg.with_env_override();
     let mut cfg_loaded = std::time::Instant::now();
     loop {
         std::thread::sleep(TICK);
         if cfg_loaded.elapsed() >= std::time::Duration::from_secs(10) {
             let loaded_cfg = crate::config::Config::load().config;
             limit_cfg = loaded_cfg.limit_handler;
-            msg_cfg = loaded_cfg.msg;
+            msg_cfg = loaded_cfg.msg.with_env_override();
             cfg_loaded = std::time::Instant::now();
         }
         let root = queue_dir();
