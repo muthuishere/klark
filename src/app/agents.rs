@@ -75,6 +75,15 @@ fn fit(name: &str, max: usize) -> String {
     cut.trim_end_matches(['-', '_']).to_string()
 }
 
+/// Turns what a person typed into a valid agent name: trimmed, lowercased, runs of whitespace become one
+/// `-`. "Devin  Finder" -> "devin-finder". Other invalid characters are left for `valid_agent_name` to reject.
+pub(crate) fn normalize_agent_name(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase()
+}
+
 fn valid_agent_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some('a'..='z'))
@@ -222,7 +231,9 @@ impl App {
             .resolve_agent_target(target)
             .map_err(AgentRenameError::Target)?;
         let normalized_name = match name {
-            Some(name) if valid_agent_name(&name) => Some(name),
+            Some(name) if valid_agent_name(&normalize_agent_name(&name)) => {
+                Some(normalize_agent_name(&name))
+            }
             Some(_) => return Err(AgentRenameError::InvalidName),
             None => None,
         };
@@ -272,7 +283,7 @@ impl App {
         &mut self,
         params: AgentStartParams,
     ) -> Result<(crate::api::schema::AgentInfo, Vec<String>), AgentStartError> {
-        let name = params.name;
+        let name = normalize_agent_name(&params.name);
         if !valid_agent_name(&name) {
             return Err(AgentStartError::InvalidName);
         }
@@ -621,7 +632,7 @@ pub(super) enum AgentRenameError {
 
 #[cfg(test)]
 mod tests {
-    use super::{automatic_agent_name, valid_agent_name};
+    use super::{automatic_agent_name, normalize_agent_name, valid_agent_name};
     use std::path::Path;
 
     fn auto(folder: &str, kind: &str, taken: &[&str]) -> String {
@@ -699,5 +710,14 @@ mod tests {
         ] {
             assert!(!valid_agent_name(name), "expected {name:?} to be invalid");
         }
+    }
+
+    #[test]
+    fn normalize_agent_name_turns_spaces_into_dashes_and_lowercases() {
+        assert_eq!(normalize_agent_name("Devin Finder"), "devin-finder");
+        assert_eq!(normalize_agent_name("  wt   my  tree "), "wt-my-tree");
+        assert_eq!(normalize_agent_name("already-fine"), "already-fine");
+        assert!(valid_agent_name(&normalize_agent_name("Devin Finder")));
+        assert!(!valid_agent_name(&normalize_agent_name("9 lives")));
     }
 }

@@ -5,6 +5,9 @@
 ### Added
 - The hub web UI is installable as an app (PWA): a web manifest, app icons (including a maskable one) and the iOS/Android home-screen tags. "Add to Home Screen" (iOS) or "Install app" (Chrome) opens it in its own window. The manifest and icons use relative URLs, so it works under a `HUB_BASE_PATH` prefix. Install needs the hub served over HTTPS (a reverse proxy or Cloudflare Tunnel). There is no service worker yet, so no offline mode and no push notifications.
 
+### Changed
+- `klark agent rename` and `klark agent start --name` accept spaces and capitals: the name is trimmed, lowercased and spaces become `-` ("Devin Finder" becomes `devin-finder`). Other invalid characters are still rejected.
+
 ## 0.12.3
 
 ### Fixed
