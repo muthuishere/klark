@@ -53,9 +53,20 @@ const LEAVES: [Leaf; 4] = [
 
 pub(crate) fn command() -> Command {
     Command::new("worktree")
-        .about("Manage Git worktree-backed workspaces")
-        .subcommand_required(true)
+        .about("Manage Git worktree-backed workspaces")        .subcommand_required(true)
         .subcommands(LEAVES.iter().map(Leaf::command))
+        // Handled client-side by `worktree_clean.rs` before the request projection runs.
+        .subcommand(
+            Command::new("clean")
+                .about("Remove merged worktrees and close their workspaces (dry run without --yes)")
+                .disable_help_flag(true)
+                .arg(
+                    clap::Arg::new("args")
+                        .num_args(0..)
+                        .trailing_var_arg(true)
+                        .allow_hyphen_values(true),
+                ),
+        )
         .mut_subcommand("open", |open| {
             open.group(
                 clap::ArgGroup::new("open_target")
@@ -132,7 +143,8 @@ mod tests {
                 expected
             );
         }
-        for leaf in command().get_subcommands() {
+        // `clean` is handled client-side and has no JSON request projection.
+        for leaf in command().get_subcommands().filter(|leaf| leaf.get_name() != "clean") {
             assert!(leaf
                 .get_arguments()
                 .any(|arg| arg.get_long() == Some("json") && arg.is_hide_set()));
