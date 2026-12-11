@@ -9,6 +9,7 @@
 - Rename the agent in the focused pane from the TUI: `prefix+shift+a` (`rename_agent` in `[keys]`), the same overlay as rename pane.
 
 ### Changed
+- The klark skill: asked to create or spin up a new agent (claude, codex, devin, opencode, grok, agy or google, …) for a task, an agent now gives it its own `klark worktree` (`worktree create --agent <kind>`) when the work belongs to this repo or another repo on the machine, and a new workspace for a project that does not exist yet, then hands it the task with a report-back address. It used to default to a sibling pane in the caller's own checkout. Helpers on your own checkout (review this diff) still get a sibling pane. Agents never answer the new agent's trust prompt.
 - A workspace opened for a new linked worktree, with no `--label`, is named `<repo>-<branch>` (slashes and spaces become dashes) instead of the bare folder name.
 - `klark agent rename` and `klark agent start --name` accept spaces and capitals: the name is trimmed, lowercased and spaces become `-` ("Devin Finder" becomes `devin-finder`). Other invalid characters are still rejected.
 
