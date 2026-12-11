@@ -800,7 +800,7 @@ fn agent_start_and_rename_reject_invalid_names() {
         &[
             "agent",
             "start",
-            "reviewer one",
+            "reviewer.one",
             "--kind",
             "pi",
             "--pane",
@@ -828,7 +828,7 @@ fn agent_start_and_rename_reject_invalid_names() {
     )
     .status
     .success());
-    let renamed = run_cli(&socket_path, &["agent", "rename", &pane_id, "reviewer one"]);
+    let renamed = run_cli(&socket_path, &["agent", "rename", &pane_id, "reviewer.one"]);
     assert_eq!(renamed.status.code(), Some(1));
     let error: serde_json::Value = serde_json::from_slice(&renamed.stderr).unwrap();
     assert_eq!(error["error"]["code"], "invalid_agent_name");
