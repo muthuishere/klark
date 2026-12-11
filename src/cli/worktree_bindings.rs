@@ -68,6 +68,21 @@ pub(crate) fn command() -> Command {
                         .allow_hyphen_values(true),
                 ),
         )
+        .mut_subcommand("create", |create| {
+            create
+                .arg(
+                    clap::Arg::new("agent")
+                        .long("agent")
+                        .value_name("KIND")
+                        .help("Agent to start in the new worktree (default: the calling pane's agent kind)"),
+                )
+                .arg(
+                    clap::Arg::new("no_agent")
+                        .long("no-agent")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Do not start an agent in the new worktree"),
+                )
+        })
         .mut_subcommand("open", |open| {
             open.group(
                 clap::ArgGroup::new("open_target")

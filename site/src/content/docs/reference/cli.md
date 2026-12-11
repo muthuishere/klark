@@ -332,7 +332,7 @@ klark workspace commands:
 ```text
 klark worktree commands:
   klark worktree list [--workspace ID] [--cwd PATH] [--trust-repository]
-  klark worktree create [--workspace ID] [--cwd PATH] [--branch NAME] [--base REF] [--path PATH] [--label TEXT] [--focus] [--no-focus] [--trust-repository]
+  klark worktree create [--workspace ID] [--cwd PATH] [--branch NAME] [--base REF] [--path PATH] [--label TEXT] [--agent KIND | --no-agent] [--focus] [--no-focus] [--trust-repository]
   klark worktree remove --workspace ID [--force] [--trust-repository]
   klark worktree open (--path PATH | --branch NAME) [--workspace ID] [--cwd PATH] [--label TEXT] [--focus] [--no-focus] [--trust-repository]
 ```
