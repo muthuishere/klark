@@ -25,9 +25,10 @@ func TestIndexBase(t *testing.T) {
 
 func TestHandlerSPAAndCache(t *testing.T) {
 	fsys := fstest.MapFS{
-		"index.html":    {Data: []byte(`<head><base href="__HUB_BASE_HREF__"></head>app`)},
-		"assets/a-1.js": {Data: []byte("x")},
-		"favicon.svg":   {Data: []byte("<svg/>")},
+		"index.html":           {Data: []byte(`<head><base href="__HUB_BASE_HREF__"></head>app`)},
+		"assets/a-1.js":        {Data: []byte("x")},
+		"favicon.svg":          {Data: []byte("<svg/>")},
+		"manifest.webmanifest": {Data: []byte("{}")},
 	}
 	h := HandlerFS(fsys, "/k")
 	get := func(p string) *httptest.ResponseRecorder {
@@ -43,6 +44,9 @@ func TestHandlerSPAAndCache(t *testing.T) {
 	}
 	if w := get("/favicon.svg"); w.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatal("favicon must revalidate")
+	}
+	if w := get("/manifest.webmanifest"); w.Header().Get("Content-Type") != "application/manifest+json" || w.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("manifest: %v", w.Header())
 	}
 	if w := get("/assets/gone-2.js"); w.Code != 404 {
 		t.Fatalf("stale asset = %d", w.Code)

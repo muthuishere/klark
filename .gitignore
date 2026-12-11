@@ -22,3 +22,6 @@ __pycache__/
 
 # the removed C# Blazor hub: leftover build output and local data
 /hub/
+
+# hub-go local dev data (hub.db, session.key)
+/hub-go/data/

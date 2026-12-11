@@ -15,6 +15,11 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
+func init() {
+	// Go's built-in table lacks it; without it the manifest is sniffed as text/plain.
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
+
 // Placeholder is what the built index.html carries where the base href goes:
 // <base href="__HUB_BASE_HREF__">. A literal <base href="..."> is replaced too, and when
 // the page has neither, a base tag is inserted after <head>.

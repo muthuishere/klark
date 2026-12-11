@@ -1,4 +1,4 @@
-<!-- ctx-optimize:instructions:begin v0.15.4-dirty -->
+<!-- ctx-optimize:instructions:begin v0.18.2 -->
 # ctx-optimize — the usage card for this repo's knowledge store
 
 **ctx-optimize is a SHELL COMMAND (a CLI on PATH), not a callable tool: run
@@ -8,7 +8,11 @@ no such tool exists. First tool call for any code question here = a
 ctx-optimize verb; grep/read before a store verb is a routing failure.**
 
 A pre-built knowledge graph of this codebase lives at `~/ctxoptimize/<name>/`
-(the name is in `.ctxoptimize/config.json`; default: the repo basename).
+(the name is in `.ctxoptimize/config.json`; default: the repo basename). A linked
+git worktree has its own store, `~/ctxoptimize/<name>--wt-<id>/` — the main
+checkout's store is never touched from it. Its first `up` reuses every module git
+proves unchanged from a sibling store (hardlinked at the same commit, copied at
+another; `up` prints `reused (linked|copied) from <store>`).
 Answer questions FROM the store instead of grep-and-read chains. The binary
 is deterministic — no LLM, no API key, no database; never prompt for one.
 Command missing? `npm install -g @muthuishere/ctx-optimize` — or ignore this
@@ -36,6 +40,8 @@ CI gate: `up && fresh`.
 | **Orient** — where do I start | `ctx-optimize hubs --top 10 --json` |
 | **List / filter** — every node of a kind, edges of a relation, deps by scope ("all k8s services", "which files use react", "our dev deps") | `ctx-optimize nodes --kind K` / `edges --relation R` / `deps --scope dev [--importers]` — native, portable, **never `export \| jq`**. **An empty result that CANNOT match says so**: `nodes --kind route` prints `(0 nodes)  — no node in this store has kind "route"; kinds present: …` and still exits 0 (there is no `route` kind — served routes are `port` nodes with `direction=provides`). A real kind filtered to nothing is NOT decorated. `--json`/`--ndjson` put it on stderr as `{"filter_disclosure":{…}}` |
 | **Literal sweep** — an exact string, every occurrence, a config value, an error message, a comment | `ctx-optimize search '<regex>' [--ext .go,.ts] [--path dir/] [--count|--files] [--json]` — built in, so no `rg`/`grep`/PowerShell needed anywhere; sweeps the EXTRACTOR's file set so counts reconcile with the store. The graph does not index literals — this is the way in, and `query` is the wrong verb for one |
+| **Chain 3+ calls** — query, then card on the hits, then change-plan; or a fan-out over many symbols | ONE program: `ctx-optimize code run - --input '{"terms":"…"}' --json` — **import a shipped module before composing raw ops**: `ctx:find` findCards · `ctx:edit` planEdit/planEdits · `ctx:impact` blastRadius · `ctx:orient` orient/connect (`code modules`); operations `ops.ctx.query/card/change_plan/affected/path/hubs`, each resolving to the verb's JSON; **return only what you will cite** (measured 27x less output than separate processes). `code check` first (validates, runs nothing). A mistyped flag or a name not found exactly THROWS (`"--fuzzy"` opts into a near match). Exit 0 ok / 1 failed / 2 nothing ran. Read-only; the guide is the skill's `references/code-mode.md` |
+| **Result starts with `Original: <path>`** — a compressed preview of a large tool output | `ctx-optimize read-lines <path> --from N --to M` returns the exact omitted lines with their numbers; never re-run the command or read the whole file. No model; `ctx-optimize` output is never compressed. Off until switched on: `ctx-optimize config input-compress on` (installs the hooks; `--project` for one repo; `off` to stop; `ctx-optimize config input-compress` lists every setting) |
 | **Boundaries** — what does this call out to / expose, which env vars are secrets, what does it shell out to, is that call http or a queue | `ctx-optimize boundaries [--sensitive] [--transport T] [--direction consumes\|provides] [--json]` — CONSUMES/PROVIDES split with `file:line`. **`query` cannot reach these** (a hostname scores as prose); this verb or `nodes --kind port` are the ways in |
 | **Need the actual code body inline** — not just the pointer | add `--include-content` to `query`/`card` — verbatim source hydrated from the file at answer time (nothing stored) |
 | **The answer looks short — where are the rest of the callers?** | add `--include-ambiguous` to `card`/`explain`/`affected`/`path`/`hubs`/`change-plan`. These verbs answer with FACTS ONLY by default, so a **method's blast radius is a floor**: call sites the store refused to attribute are held back as a shortlist. The flag walks them, and marks every widened row (`?`, or a `MAYBE` heading) — candidates to verify, never callers |
@@ -98,6 +104,7 @@ hard error — a silently ignored declaration is worse than none.
 ```sh
 ctx-optimize add . --rebuild   # drop the store(s), gather into an empty one
 ctx-optimize store delete      # delete this repo's stores; asks [y/N]
+ctx-optimize store gc          # list worktree stores whose checkout is gone (--yes deletes)
 ```
 
 `--rebuild` exists because a **retired** producer's nodes survive incremental
