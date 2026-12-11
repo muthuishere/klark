@@ -36,14 +36,22 @@ fn split_agent_args(args: &[String]) -> Result<(AgentChoice, Vec<String>), Strin
             choice = AgentChoice::None;
         } else if arg == "--agent" {
             let kind = iter.next().ok_or("--agent requires a KIND")?;
-            choice = AgentChoice::Kind(kind.clone());
+            choice = AgentChoice::Kind(agent_kind_alias(kind));
         } else if let Some(kind) = arg.strip_prefix("--agent=") {
-            choice = AgentChoice::Kind(kind.to_owned());
+            choice = AgentChoice::Kind(agent_kind_alias(kind));
         } else {
             rest.push(arg.clone());
         }
     }
     Ok((choice, rest))
+}
+
+/// `google` and `antigravity` mean Antigravity's CLI, `agy`.
+fn agent_kind_alias(kind: &str) -> String {
+    match kind {
+        "google" | "antigravity" => "agy".into(),
+        other => other.into(),
+    }
 }
 
 /// Agent name from the workspace label: lowercase, runs of other characters to `-`,
@@ -150,6 +158,8 @@ mod machine_tests {
         assert_eq!(rest, args(&["create", "--branch", "x"]));
         let (choice, _) = split_agent_args(&args(&["create", "--agent=devin"])).unwrap();
         assert_eq!(choice, AgentChoice::Kind("devin".into()));
+        let (choice, _) = split_agent_args(&args(&["create", "--agent", "google"])).unwrap();
+        assert_eq!(choice, AgentChoice::Kind("agy".into()));
         let (choice, _) = split_agent_args(&args(&["create", "--no-agent"])).unwrap();
         assert_eq!(choice, AgentChoice::None);
         let (choice, _) = split_agent_args(&args(&["create"])).unwrap();

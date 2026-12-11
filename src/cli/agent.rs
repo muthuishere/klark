@@ -8,6 +8,12 @@ use crate::api::schema::{
 
 const AGENT_START_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const PANE_SHELL_READINESS_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `start_in_pane` waits for a new pane's shell to finish starting up.
+const NEW_PANE_SHELL_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Consecutive idle samples (AGENT_START_POLL_INTERVAL apart, so about a second) needed
+/// before the shell counts as settled: a new shell is briefly alone before its rc files
+/// start spawning helpers, so a short window passes too early.
+const NEW_PANE_SHELL_IDLE_SAMPLES: u32 = 10;
 
 pub(crate) mod bindings;
 #[cfg(test)]
@@ -262,17 +268,32 @@ fn matched_rule_region_preview<'a>(
 }
 
 /// Starts `kind` as agent `name` in `pane_id` (used by `worktree create`).
+///
+/// The pane is brand new, so its shell may still be running its rc files, which can put
+/// other process groups (a `bash` helper, `git`) in the foreground for a moment. Wait
+/// for the shell to be idle at its prompt first, or the start fails with `agent_pane_busy`.
 pub(super) fn start_in_pane(name: String, kind: String, pane_id: String) -> std::io::Result<i32> {
-    agent_start(AgentStartParams {
-        name,
-        kind,
-        pane_id,
-        args: Vec::new(),
-        timeout_ms: Some(60_000),
-    })
+    wait_for_idle_shell(&pane_id, NEW_PANE_SHELL_IDLE_TIMEOUT)?;
+    agent_start_with(
+        AgentStartParams {
+            name,
+            kind,
+            pane_id,
+            args: Vec::new(),
+            timeout_ms: Some(60_000),
+        },
+        true,
+    )
 }
 
 fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
+    agent_start_with(params, false)
+}
+
+/// `startup_prompt_ok`: an agent that started but stopped at a startup prompt (a new
+/// folder's trust question) is reported on stderr and counts as success. Klark never
+/// answers that prompt itself.
+fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::io::Result<i32> {
     let AgentStartParams {
         name,
         kind,
@@ -360,6 +381,15 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
         Ok(Ok(agent)) => {
             response["result"]["agent"] = agent;
             super::print_response(&response)
+        }
+        Ok(Err(error))
+            if startup_prompt_ok && error["error"]["code"].as_str() == Some("agent_not_ready") =>
+        {
+            eprintln!(
+                "agent {name} started in pane {pane_id} and is waiting on a startup prompt \
+                 (usually whether to trust the new folder); answer it there: klark agent focus {name}"
+            );
+            Ok(0)
         }
         Ok(Err(error)) => super::print_response(&error),
         Err(err) => {
@@ -790,6 +820,55 @@ fn pane_shell_is_initializing(pane_id: &str) -> std::io::Result<bool> {
     ))
 }
 
+/// Polls the pane until its shell is alone in the foreground for a few samples in a row,
+/// or `timeout` passes. Returns whether it settled; on timeout the caller tries anyway.
+fn wait_for_idle_shell(pane_id: &str, timeout: Duration) -> std::io::Result<bool> {
+    let deadline = Instant::now() + timeout;
+    let mut idle_samples = 0;
+    loop {
+        let response = super::send_request(&Request {
+            id: "cli:agent:start:idle_shell".into(),
+            method: Method::PaneProcessInfo(PaneProcessInfoParams {
+                pane_id: Some(pane_id.to_owned()),
+            }),
+        })?;
+        if process_info_shows_idle_shell(&response["result"]["process_info"]) {
+            idle_samples += 1;
+            if idle_samples >= NEW_PANE_SHELL_IDLE_SAMPLES {
+                return Ok(true);
+            }
+        } else {
+            idle_samples = 0;
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(AGENT_START_POLL_INTERVAL);
+    }
+}
+
+/// The shell owns the foreground process group and is the only process in it.
+#[cfg(unix)]
+fn process_info_shows_idle_shell(process_info: &serde_json::Value) -> bool {
+    let Some(shell_pid) = process_info["shell_pid"].as_u64() else {
+        return false;
+    };
+    process_info["foreground_process_group_id"].as_u64() == Some(shell_pid)
+        && process_info["foreground_processes"]
+            .as_array()
+            .is_some_and(|processes| {
+                !processes.is_empty()
+                    && processes
+                        .iter()
+                        .all(|process| process["pid"].as_u64() == Some(shell_pid))
+            })
+}
+
+#[cfg(not(unix))]
+fn process_info_shows_idle_shell(_process_info: &serde_json::Value) -> bool {
+    true
+}
+
 #[cfg(unix)]
 fn process_info_shows_shell_initialization(process_info: &serde_json::Value) -> bool {
     let Some(shell_pid) = process_info["shell_pid"].as_u64() else {
@@ -942,6 +1021,26 @@ fn agent_read(params: AgentReadParams) -> std::io::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::annotate_agent;
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_shell_means_the_shell_alone_owns_the_foreground() {
+        use super::process_info_shows_idle_shell;
+        let info = |fg: u64, pids: &[u64]| {
+            serde_json::json!({
+                "shell_pid": 10,
+                "foreground_process_group_id": fg,
+                "foreground_processes": pids.iter().map(|p| serde_json::json!({"pid": p, "name": "zsh"})).collect::<Vec<_>>(),
+            })
+        };
+        assert!(process_info_shows_idle_shell(&info(10, &[10])));
+        // rc files running a helper in its own process group (seen with zsh startup)
+        assert!(!process_info_shows_idle_shell(&info(20, &[20, 21])));
+        // rc subshells in the shell's own group
+        assert!(!process_info_shows_idle_shell(&info(10, &[30, 10])));
+        assert!(!process_info_shows_idle_shell(&info(10, &[])));
+        assert!(!process_info_shows_idle_shell(&serde_json::json!({})));
+    }
 
     #[test]
     fn agent_list_entries_gain_address_and_checkout_fields_only() {
