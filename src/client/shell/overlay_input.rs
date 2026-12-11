@@ -428,6 +428,25 @@ impl ClientShellState {
         }));
     }
 
+    pub(super) fn open_rename_agent_overlay(&mut self) {
+        let Some(snapshot) = self.snapshot.as_deref() else {
+            return;
+        };
+        let Some(pane_id) = snapshot.focused_pane_id.as_deref() else {
+            return;
+        };
+        let Some(agent) = snapshot.agents.iter().find(|agent| agent.pane_id == pane_id) else {
+            return;
+        };
+        self.overlay = Some(ClientShellOverlay::Rename(ClientRenameOverlay {
+            title: "rename agent",
+            input: TextEditor::new(agent.name.as_deref().unwrap_or_default(), false),
+            target: ClientRenameTarget::Agent {
+                pane_id: agent.pane_id.clone(),
+            },
+        }));
+    }
+
     pub(super) fn open_rename_pane_overlay(&mut self) {
         let Some(snapshot) = self.snapshot.as_deref() else {
             return;
@@ -997,6 +1016,13 @@ impl ClientShellState {
                     label: Some(trimmed.to_owned()),
                 },
             )),
+            // The server turns spaces into dashes and lowercases; an empty name is not a rename.
+            ClientRenameTarget::Agent { pane_id } => (!trimmed.is_empty()).then(|| {
+                crate::api::schema::Method::AgentRename(crate::api::schema::AgentRenameParams {
+                    target: pane_id,
+                    name: Some(trimmed.to_owned()),
+                })
+            }),
         };
         if let Some(method) = method {
             self.push_endpoint_method(method, outcome);

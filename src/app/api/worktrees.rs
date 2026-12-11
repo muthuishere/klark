@@ -124,7 +124,15 @@ impl App {
             canonical_path != crate::worktree::canonical_or_original(&source.source_repo_root),
             !created_workspace,
         );
-        if let Some(label) = params.label {
+        // A workspace newly opened for a linked checkout, with no label given, is named
+        // "<repo>-<branch>" (spaces and slashes as dashes) so it reads like the checkout it is.
+        let label = params.label.or_else(|| {
+            let linked = canonical_path != canonical_source;
+            let branch = entry.branch.as_deref()?;
+            (created_workspace && linked)
+                .then(|| default_worktree_label(&source.repo_name, branch))
+        });
+        if let Some(label) = label {
             let workspace_id = self.public_workspace_id(ws_idx);
             if let Some(ws) = self.state.workspaces.get_mut(ws_idx) {
                 ws.set_custom_name(label.clone());
@@ -528,6 +536,21 @@ impl App {
     }
 }
 
+/// "<repo>-<branch>" with anything but letters, digits, `.` and `_` collapsed to single dashes:
+/// repo "klark", branch "feat/agent names" -> "klark-feat-agent-names".
+pub(crate) fn default_worktree_label(repo: &str, branch: &str) -> String {
+    let joined = format!("{repo}-{branch}");
+    let mut out = String::new();
+    for ch in joined.chars() {
+        if ch.is_alphanumeric() || matches!(ch, '.' | '_') {
+            out.push(ch);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
 fn find_worktree_entry(
     entries: Vec<crate::worktree::ExistingWorktree>,
     path: Option<String>,
@@ -587,6 +610,13 @@ fn worktree_membership(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn default_worktree_label_is_repo_then_branch_with_dashes() {
+        assert_eq!(default_worktree_label("klark", "feat/agent names"), "klark-feat-agent-names");
+        assert_eq!(default_worktree_label("klark", "worktree/brave-river"), "klark-worktree-brave-river");
+        assert_eq!(default_worktree_label("my repo", "v1.2_x"), "my-repo-v1.2_x");
+    }
 
     use crate::api::schema::{
         ErrorResponse, Request, SuccessResponse, WorktreeCreateParams, WorktreeListParams,

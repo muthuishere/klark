@@ -1,9 +1,16 @@
 #[path = "worktree_bindings.rs"]
 pub(crate) mod bindings;
 
+#[path = "worktree_clean.rs"]
+mod clean;
+
 pub(crate) use bindings::command;
 
 pub(super) fn run_worktree_command(args: &[String]) -> std::io::Result<i32> {
+    // `clean` is client-side: it lists worktrees, checks which branches are merged, then removes them.
+    if args.first().map(String::as_str) == Some("clean") {
+        return clean::run(&args[1..]);
+    }
     super::run_json_request(bindings::request(args))
 }
 

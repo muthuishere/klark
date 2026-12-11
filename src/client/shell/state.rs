@@ -320,6 +320,9 @@ pub(super) enum ClientRenameTarget {
     Pane {
         pane_id: String,
     },
+    Agent {
+        pane_id: String,
+    },
 }
 
 #[derive(Debug)]
