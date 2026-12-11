@@ -53,7 +53,8 @@ const LEAVES: [Leaf; 4] = [
 
 pub(crate) fn command() -> Command {
     Command::new("worktree")
-        .about("Manage Git worktree-backed workspaces")        .subcommand_required(true)
+        .about("Manage Git worktree-backed workspaces")
+        .subcommand_required(true)
         .subcommands(LEAVES.iter().map(Leaf::command))
         // Handled client-side by `worktree_clean.rs` before the request projection runs.
         .subcommand(
