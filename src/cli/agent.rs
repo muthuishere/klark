@@ -261,6 +261,17 @@ fn matched_rule_region_preview<'a>(
         .filter(|preview| !preview.is_empty())
 }
 
+/// Starts `kind` as agent `name` in `pane_id` (used by `worktree create`).
+pub(super) fn start_in_pane(name: String, kind: String, pane_id: String) -> std::io::Result<i32> {
+    agent_start(AgentStartParams {
+        name,
+        kind,
+        pane_id,
+        args: Vec::new(),
+        timeout_ms: Some(60_000),
+    })
+}
+
 fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
     let AgentStartParams {
         name,
