@@ -48,13 +48,21 @@ Docs: **https://muthuishere.github.io/klark/**
 
 ## Quick start
 
+Prebuilt binary (Linux and macOS, x86_64 and arm64; no Rust or Zig needed):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh | sh
+```
+
+Or build from source:
+
 ```bash
 cargo build --release              # needs Zig 0.16 (for the vendored libghostty-vt)
 ln -s "$PWD/target/release/klark" ~/.local/bin/klark
 klark -c                           # a session for this folder; start an agent in it
 ```
 
-Prebuilt Linux binaries come with each tagged release.
+Prebuilt Linux and macOS binaries come with each tagged release.
 
 ## Hub in two steps
 
