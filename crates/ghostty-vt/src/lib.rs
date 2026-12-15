@@ -1482,7 +1482,7 @@ impl Terminal {
                 while from > plo && is_link_cell(&prev[from - 1]) {
                     from -= 1;
                 }
-                if from == phi || !link_run_must_wrap(&prev[phi - 1], &cur[lo..lo + lead], cols) {
+                if from == phi || !link_run_must_wrap(&prev[phi - 1], &cur[lo..], lead, cols) {
                     break;
                 }
                 let segment = link_segment(&prev[from..phi], row - 1);
@@ -1520,7 +1520,7 @@ impl Terminal {
                     break;
                 };
                 let run = link_leading_run(&next, lo);
-                if run == 0 || !link_run_must_wrap(&cur[hi - 1], &next[lo..lo + run], cols) {
+                if run == 0 || !link_run_must_wrap(&cur[hi - 1], &next[lo..], run, cols) {
                     break;
                 }
                 let segment = link_segment(&next[lo..lo + run], row + 1);
@@ -2624,7 +2624,13 @@ fn link_leading_run(cells: &[LinkRowCell], lo: usize) -> usize {
 
 /// True when a run of `run` cells could not have fit after `last_col` on a
 /// row of `cols` columns, so the row below is a wrap rather than new text.
-fn link_run_must_wrap(upper_last: &LinkRowCell, run: &[LinkRowCell], cols: u16) -> bool {
+fn link_run_must_wrap(
+    upper_last: &LinkRowCell,
+    row_tail: &[LinkRowCell],
+    run_len: usize,
+    cols: u16,
+) -> bool {
+    let (run, after) = row_tail.split_at(run_len);
     let room = i32::from(cols) - 1 - i32::from(upper_last.col);
     let run_text: String = run.iter().map(|c| c.text.as_str()).collect();
     // A run that starts a new URL is never a continuation.
@@ -2634,7 +2640,19 @@ fn link_run_must_wrap(upper_last: &LinkRowCell, run: &[LinkRowCell], cols: u16) 
     // It could not have fit, and the row above either reaches the right edge
     // (hard break at the width) or ends where word wrappers split a URL.
     let breaks_here = upper_last.text.chars().all(|c| "-/.?&=_#:~+,;".contains(c));
-    run.len() as i32 > room - LINK_JOIN_SLACK - 1 && (room <= LINK_JOIN_SLACK || breaks_here)
+    if (run.len() as i32) < room - LINK_JOIN_SLACK {
+        return false;
+    }
+    if breaks_here {
+        return true;
+    }
+    // Hard break at the edge: a plain prose word followed by more text on its
+    // row ("to" of "to check it.") is not a URL tail.
+    room <= LINK_JOIN_SLACK
+        && (run_text.chars().any(|c| "/.?=&%-_#~+:,".contains(c))
+            || after
+                .iter()
+                .all(|c| is_blank_cell(c) || c.text.chars().all(|c| ")]}.,;:!?\"'".contains(c))))
 }
 
 fn link_segment(cells: &[LinkRowCell], row: u32) -> LinkRowSegment {
@@ -4683,7 +4701,7 @@ mod tests {
 
     fn url_with_trimmed_tail(text: &str, _clicked: usize) -> Option<std::ops::Range<usize>> {
         let start = text.find("http")?;
-        let end = text.trim_end_matches([')', '.', ',']).len();
+        let end = text.trim_end_matches([')', '.', ',', '"']).len();
         (end > start).then_some(start..end)
     }
 
@@ -4792,6 +4810,57 @@ mod tests {
             "https://example.com/abc"
         );
         assert_eq!(link_rows(&terminal, 10, 0), vec![(0, 4, 26)]);
+    }
+
+    #[test]
+    fn link_does_not_join_prose_word_after_edge_wrapped_url() {
+        let seg = "segment-abcdefghij/";
+        let u2 = "abcdefghijklmnop/";
+        let rows = [
+            "  Check \"https://".to_string(),
+            format!("  example.com/devin-wrap-check/{}segment-", seg.repeat(4)),
+            format!(
+                "  abcdefghij/{}end?token=1234567890&mode=full",
+                seg.repeat(4)
+            ),
+            format!(
+                "  to check it.\" Line 2: \"https://docs.example.org/guides/chapter-{}{}",
+                u2,
+                u2.repeat(2)
+            ),
+            format!("  {}final\"", u2.repeat(5)),
+        ];
+        // Rows 1 to 3 end within the slack of the 119-column edge.
+        for r in &rows[1..4] {
+            assert!(r.chars().count() >= 115, "{r}");
+        }
+        let mut terminal = Terminal::new(119, 6, 1024).unwrap();
+        terminal.write(rows.join("\r\n").as_bytes());
+        let url1 = format!(
+            "https://example.com/devin-wrap-check/{}end?token=1234567890&mode=full",
+            seg.repeat(9)
+        );
+        for (x, y) in [(15, 0), (10, 1), (10, 2)] {
+            let (text, byte) = joined_link(&terminal, x, y).unwrap();
+            assert_eq!(
+                url_with_trimmed_tail(&text, byte).map(|r| &text[r]),
+                Some(url1.as_str()),
+                "({x},{y})"
+            );
+            assert!(!text.contains("fullto"), "({x},{y}): {text}");
+        }
+        let url2 = format!(
+            "https://docs.example.org/guides/chapter-{}final",
+            u2.repeat(8)
+        );
+        for (x, y) in [(60, 3), (10, 4)] {
+            let (text, byte) = joined_link(&terminal, x, y).unwrap();
+            assert_eq!(
+                url_with_trimmed_tail(&text, byte).map(|r| &text[r]),
+                Some(url2.as_str()),
+                "({x},{y})"
+            );
+        }
     }
 
     #[test]
