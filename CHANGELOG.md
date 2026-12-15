@@ -13,6 +13,9 @@
 - A workspace opened for a new linked worktree, with no `--label`, is named `<repo>-<branch>` (slashes and spaces become dashes) instead of the bare folder name.
 - `klark agent rename` and `klark agent start --name` accept spaces and capitals: the name is trimmed, lowercased and spaces become `-` ("Devin Finder" becomes `devin-finder`). Other invalid characters are still rejected.
 
+### Fixed
+- A URL that an agent TUI (Claude Code, Codex, Devin, agy, grok, opencode) breaks across rows with its own hard line break and indent is now clickable as a whole, from either row: hover underlines every row and a click opens the joined URL. Rows are joined only when the next row's first word could not have fit on the previous row, so a URL that ends a short line is left alone. Terminal soft-wrapped URLs and OSC 8 links are unchanged.
+
 ## 0.12.3
 
 ### Fixed
