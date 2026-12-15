@@ -28,6 +28,11 @@ type agentEntry struct {
 	PaneID  string `json:"pane_id"`
 	Status  string `json:"status"`
 	Address string `json:"address"`
+	// Repo, Worktree and Branch are names (never paths) that newer machines send: the main checkout's folder
+	// name, the linked worktree's name and the checked-out branch. Absent for older machines.
+	Repo     string `json:"repo,omitempty"`
+	Worktree string `json:"worktree,omitempty"`
+	Branch   string `json:"branch,omitempty"`
 }
 
 type agentCacheT struct {
@@ -71,12 +76,15 @@ func (a *App) agents(ctx context.Context) []agentEntry {
 				name, _ := e["name"].(string)
 				ag, _ := e["agent"].(string)
 				st, _ := e["status"].(string)
+				repo, _ := e["repo"].(string)
+				wt, _ := e["worktree"].(string)
+				br, _ := e["branch"].(string)
 				who := name
 				if who == "" {
 					who = pane
 				}
 				mu.Lock()
-				all = append(all, agentEntry{id, sess, ag, name, pane, st, id + "/" + sess + "/" + who})
+				all = append(all, agentEntry{id, sess, ag, name, pane, st, id + "/" + sess + "/" + who, repo, wt, br})
 				mu.Unlock()
 			}
 		}(m.ID)

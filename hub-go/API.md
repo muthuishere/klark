@@ -93,7 +93,7 @@ Errors from the machine link: offline `503`, no answer `504`, the machine's own 
 | `POST .../panes/{pane}/keys` `{keys:[..]}` | `204` (1-32 keys: `enter`, `esc`, `ctrl+c`...) |
 | `POST .../panes/{pane}/send` `{text}` | `204`, the chat composer: adds the hub note (agents name files by absolute path) and presses enter; a slash command to an agent whose log does not record commands is chatted locally with its output read off the screen |
 | `POST .../panes/{pane}/upload` (multipart `file`, optional field `caption`, `?prompt=1`) | `200 {name,path,sha256,size,mime}`: the image (png, jpeg, gif, webp, heic, avif, decided from its bytes; at most 10 MB) is stored by SHA-256 in the database, the machine is sent `fetch_asset {sha256,name,mime,size,pane_id,caption,prompt}` and `path` is where it wrote the file. By default the machine only stores it (the composer then sends `[image from hub] <path> <text>`); `prompt=1` makes the machine prompt the pane. `400` no file, `413` over 10 MB, `415` not an image, `503` offline, `409` protocol < 3, `504` not fetched within 60 s |
-| `GET /api/agents` | `[{machine,session,agent,name,pane_id,status,address}]` |
+| `GET /api/agents` | `[{machine,session,agent,name,pane_id,status,address,repo?,worktree?,branch?}]`; `repo` (the main checkout's folder name), `worktree` and `branch` are names, sent by klark versions that know them; folder paths are never passed on |
 | `GET /api/messages[?limit=]` | `[{ts,from,to,text,ok,error?,sender,id}]` newest first, `ts` RFC 3339 |
 | `POST /api/messages` `{to:"machine/session/agent",text,from?}` | `200 {id,ok}`; `400` bad address/empty, `404` machine not linked, `413` over 16 KB, `502/504` delivery failed. Every attempt is recorded |
 
