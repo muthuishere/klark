@@ -258,14 +258,23 @@ pub fn canon_loose(p: &str) -> PathBuf {
     path.to_path_buf()
 }
 
-fn canon_of(e: &Entry) -> Option<PathBuf> {
-    e.path.as_deref().map(canon_loose)
+/// What an entry's folder is, comparable across entries: the machine it is
+/// on plus its path. Only this machine's paths are resolved against the disk;
+/// another machine's path is just text.
+fn canon_of(e: &Entry, my_machine: &str) -> Option<(String, PathBuf)> {
+    let path = e.path.as_deref()?;
+    let path = if e.machine == my_machine {
+        canon_loose(path)
+    } else {
+        PathBuf::from(path)
+    };
+    Some((e.machine.clone(), path))
 }
 
 /// Drop what another entry already says: live agents by address; a closed
 /// agent that a live one replaced (same folder, same name or conversation);
 /// older duplicates of a closed agent; a worktree an agent already covers.
-pub fn dedupe(entries: Vec<Entry>) -> Vec<Entry> {
+pub fn dedupe(my_machine: &str, entries: Vec<Entry>) -> Vec<Entry> {
     let mut live: Vec<Entry> = Vec::new();
     let mut seen = HashSet::new();
     for e in entries.iter().filter(|e| e.kind == Kind::Agent) {
@@ -276,11 +285,12 @@ pub fn dedupe(entries: Vec<Entry>) -> Vec<Entry> {
         }
         live.push(e.clone());
     }
-    let live_keys: Vec<(Option<PathBuf>, &Entry)> = live.iter().map(|l| (canon_of(l), l)).collect();
+    let live_keys: Vec<(Option<(String, PathBuf)>, &Entry)> =
+        live.iter().map(|l| (canon_of(l, my_machine), l)).collect();
 
     let mut closed: Vec<Entry> = Vec::new();
     for e in entries.iter().filter(|e| e.kind == Kind::ClosedAgent) {
-        let path = canon_of(e);
+        let path = canon_of(e, my_machine);
         let replaced = live_keys.iter().any(|(lp, l)| {
             *lp == path
                 && path.is_some()
@@ -292,7 +302,7 @@ pub fn dedupe(entries: Vec<Entry>) -> Vec<Entry> {
         }
         match closed
             .iter_mut()
-            .find(|c| c.name == e.name && canon_of(c) == path)
+            .find(|c| c.name == e.name && canon_of(c, my_machine) == path)
         {
             Some(existing) if e.closed_at > existing.closed_at => *existing = e.clone(),
             Some(_) => {}
@@ -300,15 +310,17 @@ pub fn dedupe(entries: Vec<Entry>) -> Vec<Entry> {
         }
     }
 
-    let covered: HashSet<PathBuf> = live
+    let covered: HashSet<(String, PathBuf)> = live
         .iter()
         .chain(closed.iter())
-        .filter_map(canon_of)
+        .filter_map(|e| canon_of(e, my_machine))
         .collect();
     let mut worktrees: Vec<Entry> = Vec::new();
     let mut wt_seen = HashSet::new();
     for e in entries.iter().filter(|e| e.kind == Kind::Worktree) {
-        let Some(path) = canon_of(e) else { continue };
+        let Some(path) = canon_of(e, my_machine) else {
+            continue;
+        };
         if covered.contains(&path) || !wt_seen.insert(path) {
             continue;
         }
@@ -396,7 +408,7 @@ pub fn find(
 ) -> FindResult {
     let nq = normalize(query);
     let toks = tokens(query);
-    let mut scored: Vec<(Match, bool)> = dedupe(entries)
+    let mut scored: Vec<(Match, bool)> = dedupe(my_machine, entries)
         .iter()
         .filter_map(|e| score(e, query, &nq, &toks).map(|s| (to_match(e, s, my_machine), true)))
         .collect();
@@ -581,6 +593,34 @@ fn live_entry(a: &LocalAgent, machine: &str, local: bool) -> Entry {
     e
 }
 
+/// A live agent of another machine, from a hub row of `msg ls`. Fields are
+/// read one by one, so a peer on an older klark (no `repo`, no `pane_id`)
+/// still shows, as it does in `msg ls`. A row without an address cannot be
+/// reached and is skipped.
+pub fn entry_from_row(row: &Value) -> Option<Entry> {
+    let s = |k: &str| {
+        row.get(k)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let address = s("address")?;
+    let parts: Vec<&str> = address.split('/').collect();
+    let from_address = |i: usize| (parts.len() == 3).then(|| parts[i].to_string());
+    let mut e = Entry::blank(Kind::Agent, &s("machine").or_else(|| from_address(0))?);
+    e.session = s("session").or_else(|| from_address(1));
+    e.name = s("name");
+    e.address = Some(address);
+    e.status = Some(s("status").unwrap_or_else(|| "unknown".into()));
+    e.agent = s("agent");
+    e.repo = s("repo");
+    e.worktree = s("worktree");
+    e.branch = s("branch");
+    e.title = s("title");
+    e.path = s("cwd");
+    Some(e)
+}
+
 fn closed_entry(r: &crate::agent_lifecycle::ClosedRecord, machine: &str) -> Entry {
     let mut e = Entry::blank(Kind::ClosedAgent, machine);
     e.session = Some(r.session.clone());
@@ -617,10 +657,7 @@ pub fn gather(local_only: bool, cwd: Option<&Path>) -> (String, Vec<Entry>, Opti
         if row.get("local") == Some(&json!(true)) {
             continue;
         }
-        if let Ok(a) = serde_json::from_value::<LocalAgent>(row.clone()) {
-            let m = row.get("machine").and_then(Value::as_str).unwrap_or("");
-            entries.push(live_entry(&a, m, false));
-        }
+        entries.extend(entry_from_row(&row));
     }
     crate::agent_lifecycle::load_keep_closed_from_config();
     let now = crate::agent_lifecycle::now_secs();
@@ -1053,16 +1090,19 @@ mod tests {
         dead.conversation_id = Some("c1".into());
         let mut dead_dup = closed("s", "old", "ctx-optimize", &spelled, 9);
         dead_dup.conversation_id = Some("c2".into());
-        let kept = dedupe(vec![
-            live("s", "live", "ctx-optimize", &canonical),
-            live("s", "live", "ctx-optimize", &canonical), // same address twice
-            closed("s", "live", "ctx-optimize", &spelled, 3), // a live agent replaced it
-            dead,
-            dead_dup, // newest of the same (name, folder) wins
-            worktree("ctx-optimize", Some("wt"), &spelled), // covered by an agent
-            worktree("ctx-optimize", Some("free"), "/nowhere/free"),
-            worktree("ctx-optimize", Some("free"), "/nowhere/free"), // twice
-        ]);
+        let kept = dedupe(
+            "m1",
+            vec![
+                live("s", "live", "ctx-optimize", &canonical),
+                live("s", "live", "ctx-optimize", &canonical), // same address twice
+                closed("s", "live", "ctx-optimize", &spelled, 3), // a live agent replaced it
+                dead,
+                dead_dup, // newest of the same (name, folder) wins
+                worktree("ctx-optimize", Some("wt"), &spelled), // covered by an agent
+                worktree("ctx-optimize", Some("free"), "/nowhere/free"),
+                worktree("ctx-optimize", Some("free"), "/nowhere/free"), // twice
+            ],
+        );
         let shown: Vec<_> = kept
             .iter()
             .map(|e| (e.kind, e.name.clone(), e.closed_at))
@@ -1077,11 +1117,14 @@ mod tests {
         );
         // Same name in another folder is a different closed agent; a different
         // name in a live agent's folder is kept too.
-        let kept = dedupe(vec![
-            live("s", "live", "r", "/w/a"),
-            closed("s", "other", "r", "/w/a", 1),
-            closed("s", "live", "r", "/w/elsewhere", 1),
-        ]);
+        let kept = dedupe(
+            "m1",
+            vec![
+                live("s", "live", "r", "/w/a"),
+                closed("s", "other", "r", "/w/a", 1),
+                closed("s", "live", "r", "/w/elsewhere", 1),
+            ],
+        );
         assert_eq!(kept.len(), 3);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1092,7 +1135,7 @@ mod tests {
         l.conversation_id = Some("c9".into());
         let mut c = closed("s", "before", "r", "/w/a", 1);
         c.conversation_id = Some("c9".into());
-        assert_eq!(dedupe(vec![l, c]).len(), 1);
+        assert_eq!(dedupe("m1", vec![l, c]).len(), 1);
     }
 
     #[test]
@@ -1205,5 +1248,131 @@ mod tests {
     fn quoting_keeps_odd_paths_runnable() {
         assert_eq!(sh_quote("/a/b-c_d.e"), "/a/b-c_d.e");
         assert_eq!(sh_quote("/a b/it's"), r"'/a b/it'\''s'");
+    }
+
+    #[test]
+    fn another_machines_paths_are_not_compared_with_ours() {
+        let mut remote = live("s", "far", "ctx-optimize", "/w/shared");
+        remote.machine = "m2".into();
+        remote.address = Some("m2/s/far".into());
+        let kept = dedupe(
+            "m1",
+            vec![
+                remote.clone(),
+                worktree("ctx-optimize", Some("shared"), "/w/shared"),
+            ],
+        );
+        let kinds: Vec<Kind> = kept.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [Kind::Agent, Kind::Worktree]);
+        let kept = dedupe(
+            "m1",
+            vec![remote, closed("s", "far", "ctx-optimize", "/w/shared", 1)],
+        );
+        let kinds: Vec<Kind> = kept.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [Kind::Agent, Kind::ClosedAgent]);
+        // The same machine still dedupes the same folder.
+        let kept = dedupe(
+            "m1",
+            vec![
+                live("s", "far", "r", "/w/shared"),
+                closed("s", "far", "r", "/w/shared", 1),
+                worktree("r", Some("shared"), "/w/shared"),
+            ],
+        );
+        assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn hub_rows_become_entries_even_when_they_are_not_full_agents() {
+        let full = json!({
+            "machine": "m2", "local": false, "session": "work", "name": "audit",
+            "agent": "claude", "pane_id": "p1", "status": "working",
+            "address": "m2/work/audit", "worktree": "audit", "cwd": "/their/ctx-optimize/audit",
+            "branch": "audit", "repo": "ctx-optimize", "title": "reviewing"
+        });
+        let e = entry_from_row(&full).unwrap();
+        assert_eq!(e.kind, Kind::Agent);
+        assert_eq!(
+            (e.machine.as_str(), e.session.as_deref(), e.name.as_deref()),
+            ("m2", Some("work"), Some("audit"))
+        );
+        assert_eq!(e.repo.as_deref(), Some("ctx-optimize"));
+        assert_eq!(e.status.as_deref(), Some("working"));
+        assert_eq!(e.path.as_deref(), Some("/their/ctx-optimize/audit"));
+
+        // An older peer: no pane_id, no repo, no status, no session or machine keys.
+        let old = json!({"address": "m3/other/builder", "agent": "codex", "name": "builder"});
+        let e = entry_from_row(&old).unwrap();
+        assert_eq!(
+            (e.machine.as_str(), e.session.as_deref()),
+            ("m3", Some("other"))
+        );
+        assert_eq!(e.status.as_deref(), Some("unknown"));
+        assert_eq!(e.repo, None);
+        // Found by name, with a send-only next command (not focusable from here).
+        let r = find("builder", "m1", vec![e], None);
+        assert_eq!(r.outcome, "agent");
+        assert_eq!(
+            r.matches[0].next,
+            ["klark msg send m3/other/builder \"<text>\""]
+        );
+
+        assert!(
+            entry_from_row(&json!({"name": "x", "machine": "m2"})).is_none(),
+            "no address"
+        );
+        assert!(
+            entry_from_row(&json!({"address": "plain"})).is_none(),
+            "no machine to place it"
+        );
+        // It matches the repository through the peer's own repo name.
+        let r = find(
+            "CTX Optimize",
+            "m1",
+            vec![entry_from_row(&full).unwrap()],
+            None,
+        );
+        assert_eq!(r.matches[0].score, 90);
+    }
+
+    #[test]
+    fn the_terminal_view_shows_a_table_and_the_next_command() {
+        let entries = vec![
+            live("work", "audit", "ctx-optimize", "/w/audit"),
+            closed("work", "apply", "ctx-optimize", "/w/code-apply", 3),
+            worktree("ctx-optimize", Some("code-docs"), "/w/code-docs"),
+        ];
+        let r = find("ctx-optimize", "m1", entries.clone(), None);
+        let out = human(&r);
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(
+            lines[0].starts_with("KIND")
+                && lines[0].contains("NAME/ADDRESS")
+                && lines[0].contains("PATH")
+        );
+        assert!(lines[1].starts_with("agent") && lines[1].contains("m1/work/audit"));
+        assert!(lines[2].starts_with("closed") && lines[2].contains("work/apply"));
+        assert!(lines[3].starts_with("worktree") && lines[3].contains("code-docs"));
+        assert!(out.contains("recommended: m1/work/audit"));
+        assert!(out.contains("  klark msg send m1/work/audit \"<text>\""));
+        assert!(out.contains("  klark agent focus m1/work/audit"));
+
+        // Two live agents: the ambiguity is spelled out, nothing recommended.
+        let two = find(
+            "ctx-optimize",
+            "m1",
+            vec![
+                live("s", "a", "ctx-optimize", "/w/a"),
+                live("s", "b", "ctx-optimize", "/w/b"),
+            ],
+            None,
+        );
+        let out = human(&two);
+        assert!(out.contains("ambiguous:") && !out.contains("recommended:"));
+
+        // Nothing: no table, just the note with the create hint.
+        let none = find("zzz", "m1", entries, None);
+        let out = human(&none);
+        assert!(!out.contains("KIND") && out.contains("nothing was created or opened"));
     }
 }
