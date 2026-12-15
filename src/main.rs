@@ -11,6 +11,7 @@ const NESTED_KLARK_MESSAGES: [&str; 6] = [
     "recursion detected. base case not found. aborting.",
 ];
 
+mod agent_find;
 mod agent_index;
 mod agent_lifecycle;
 mod agent_resume;

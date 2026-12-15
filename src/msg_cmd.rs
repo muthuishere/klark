@@ -579,6 +579,37 @@ fn cmd_whoami(args: &[String]) -> R<()> {
     Ok(())
 }
 
+/// The rows `msg ls` shows: this machine's agents (`local: true`) and, with
+/// `include_hub` and a hub configured, the agents of the other machines the
+/// hub knows (`local: false`). The hub's own entry for this machine is
+/// skipped: the sockets are the truth for it.
+pub(crate) fn merged_rows(local: &[LocalAgent], machine: &str, include_hub: bool) -> Vec<Value> {
+    let mut rows: Vec<Value> = local
+        .iter()
+        .map(|l| {
+            let mut v = serde_json::to_value(l).unwrap_or_default();
+            v["machine"] = json!(machine);
+            v["local"] = json!(true);
+            v
+        })
+        .collect();
+    if include_hub && hub_base().is_some() {
+        match fetch_hub_agents() {
+            Ok(remote) => {
+                for mut r in remote {
+                    if r.get("machine").and_then(Value::as_str) == Some(machine) {
+                        continue; // ourselves, already listed from the sockets
+                    }
+                    r["local"] = json!(false);
+                    rows.push(r);
+                }
+            }
+            Err(e) => eprintln!("klark msg: hub: {e}"),
+        }
+    }
+    rows
+}
+
 fn cmd_ls(args: &[String]) -> R<()> {
     let a = Args::parse(args, &[], &["--json", "--local"])?;
     let machine = my_machine();
@@ -598,29 +629,7 @@ fn cmd_ls(args: &[String]) -> R<()> {
         return Ok(());
     }
 
-    let mut rows: Vec<Value> = local
-        .iter()
-        .map(|l| {
-            let mut v = serde_json::to_value(l).unwrap_or_default();
-            v["machine"] = json!(machine);
-            v["local"] = json!(true);
-            v
-        })
-        .collect();
-    if hub_base().is_some() {
-        match fetch_hub_agents() {
-            Ok(remote) => {
-                for mut r in remote {
-                    if r.get("machine").and_then(Value::as_str) == Some(machine.as_str()) {
-                        continue; // ourselves, already listed from the sockets
-                    }
-                    r["local"] = json!(false);
-                    rows.push(r);
-                }
-            }
-            Err(e) => eprintln!("klark msg: hub: {e}"),
-        }
-    }
+    let rows = merged_rows(&local, &machine, true);
     if a.has("--json") {
         println!("{}", Value::Array(rows));
     } else {
@@ -2652,6 +2661,7 @@ mod tests {
             title: None,
             parent: None,
             parents: Vec::new(),
+            repo: None,
             root: None,
             main_root: None,
         };

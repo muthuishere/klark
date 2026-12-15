@@ -252,6 +252,7 @@ klark session commands:
 ```text
 klark agent commands:
   klark agent list [--all-sessions] [--status STATE] [--idle-for DURATION] [--closed] [--json]
+  klark agent find <QUERY>... [--json] [--local]
   klark agent get <TARGET>
   klark agent focus <TARGET>
   klark agent read <TARGET> [--source SOURCE] [--lines N] [--format FORMAT] [--ansi]

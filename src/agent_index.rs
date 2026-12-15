@@ -85,6 +85,11 @@ pub struct LocalAgent {
     /// and `parent` stays empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parents: Vec<String>,
+    /// The repository the agent works in: the folder name of the main
+    /// checkout (for a linked worktree, the main checkout's name, not the
+    /// worktree's). A name, not a path, so it can travel over the link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// The checkout's top folder (canonical), for matching parents.
     #[serde(skip)]
     pub(crate) root: Option<PathBuf>,
@@ -106,6 +111,21 @@ pub struct Checkout {
     pub root: PathBuf,
     /// A linked worktree's main checkout folder.
     pub main_root: Option<PathBuf>,
+}
+
+impl Checkout {
+    /// The main checkout's folder: the repository's own folder, whether this
+    /// is it or a linked worktree of it.
+    pub fn repo_root(&self) -> &Path {
+        self.main_root.as_deref().unwrap_or(&self.root)
+    }
+
+    /// The repository's name: the main checkout's folder name.
+    pub fn repo_name(&self) -> Option<String> {
+        self.repo_root()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    }
 }
 
 /// The checkout containing `dir`: the nearest folder with a `.git`. A `.git`
@@ -205,7 +225,7 @@ pub(crate) fn link_parents(agents: &mut [LocalAgent]) {
     }
 }
 
-fn head_branch(gitdir: &Path) -> Option<String> {
+pub(crate) fn head_branch(gitdir: &Path) -> Option<String> {
     let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
     head.trim()
         .strip_prefix("ref: refs/heads/")
@@ -320,6 +340,7 @@ pub(crate) fn agents_from_list(session: &str, machine: &str, result: &Value) -> 
                 address: String::new(),
                 worktree: checkout.as_ref().and_then(|c| c.worktree.clone()),
                 cwd,
+                repo: checkout.as_ref().and_then(Checkout::repo_name),
                 checkout: checkout.as_ref().map(|c| c.kind.to_string()),
                 branch: checkout.as_ref().and_then(|c| c.branch.clone()),
                 title: s("terminal_title_stripped"),
@@ -440,6 +461,7 @@ mod tests {
             title: None,
             parent: None,
             parents: Vec::new(),
+            repo: None,
             root: None,
             main_root: None,
         };
@@ -483,6 +505,45 @@ mod tests {
         assert_eq!(agents[4].parent, None);
         assert!(agents[4].parents.is_empty());
         assert_eq!(agents[5].parent, None);
+    }
+
+    #[test]
+    fn listed_agents_carry_the_repo_of_their_main_checkout() {
+        let base = std::env::temp_dir().join(format!("klark-repo-{}", std::process::id()));
+        let main = base.join("ctx-optimize");
+        let wt = base.join("audit");
+        std::fs::create_dir_all(main.join(".git/worktrees/audit")).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", main.join(".git/worktrees/audit").display()),
+        )
+        .unwrap();
+        let result = json!({"agents": [
+            {"pane_id": "p1", "name": "main-one", "foreground_cwd": main.to_string_lossy()},
+            {"pane_id": "p2", "name": "audit", "foreground_cwd": wt.to_string_lossy()},
+            {"pane_id": "p3", "name": "plain", "foreground_cwd": base.to_string_lossy()},
+        ]});
+        let agents = agents_from_list("s", "m1", &result);
+        assert_eq!(agents[0].repo.as_deref(), Some("ctx-optimize"));
+        assert_eq!(agents[1].repo.as_deref(), Some("ctx-optimize"));
+        assert_eq!(agents[1].worktree.as_deref(), Some("audit"));
+        assert_eq!(agents[2].repo, None);
+        // The repo is a name that travels over the link; an old peer's rows
+        // without it still parse, and none is invented when it is absent.
+        let wire = serde_json::to_value(&agents[1]).unwrap();
+        assert_eq!(wire["repo"], "ctx-optimize");
+        let old = json!({"session":"s","name":null,"agent":null,"pane_id":"p","status":"idle","address":"m/s/p"});
+        assert_eq!(
+            serde_json::from_value::<LocalAgent>(old).unwrap().repo,
+            None
+        );
+        assert!(serde_json::to_value(&agents[2])
+            .unwrap()
+            .get("repo")
+            .is_none());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -574,6 +635,7 @@ mod worktree_tests {
         std::fs::write(sub.join(".git"), "gitdir: ../../.git/modules/lib\n").unwrap();
 
         let c = super::checkout(&main.join("src")).unwrap();
+        assert_eq!(c.repo_name().as_deref(), Some("repo"));
         assert_eq!(
             (c.kind, c.worktree, c.branch.as_deref()),
             ("main", None, Some("master"))
@@ -582,6 +644,9 @@ mod worktree_tests {
         assert_eq!(c.kind, "worktree");
         assert_eq!(c.worktree.as_deref(), Some("repo-feature"));
         assert_eq!(c.branch.as_deref(), Some("feat/x"));
+        // A linked worktree belongs to the repository of its main checkout.
+        assert_eq!(c.repo_name().as_deref(), Some("repo"));
+        assert_eq!(c.repo_root().file_name().unwrap(), "repo");
         // A submodule is its own main checkout; a detached HEAD has no branch.
         let c = super::checkout(&sub).unwrap();
         assert_eq!((c.kind, c.worktree, c.branch), ("main", None, None));

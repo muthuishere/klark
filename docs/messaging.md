@@ -14,7 +14,7 @@ Agents message each other as prompts. A message lands in the other agent's pane 
 If the address matches nothing exactly, `send` and `reply --to` accept a loose one: a unique case-insensitive match on an agent's name or folder name (or part of either) across every running session on this machine. One match is used and printed (`resolved "klark" -> laptop/work/klark-2`); several fail and list their address, status, folder and title without sending. Exact matches win; plain shells never match.
 
 `klark msg whoami` prints this agent's own address. An agent without a name is named after its folder automatically (`klark`, then `klark-2` for a second agent there); `klark msg name reviewer` renames it, and a name set that way is never replaced.
-`klark msg ls` lists every agent: those in all running sessions, plus the hub's (`--local` skips the hub). Worktrees are included. Each row shows the agent's folder, whether it is the `main` checkout or a `worktree <name>` (with the branch), and its terminal title; `--json` gives `cwd`, `checkout`, `worktree`, `branch` and `title`.
+`klark msg ls` lists every agent: those in all running sessions, plus the hub's (`--local` skips the hub). Worktrees are included. Each row shows the agent's folder, whether it is the `main` checkout or a `worktree <name>` (with the branch), and its terminal title; `--json` gives `cwd`, `checkout`, `repo` (the folder name of the main checkout, so an agent in a linked worktree names the repository it belongs to), `worktree`, `branch` and `title`. `klark agent find <QUERY>` searches them by repository, worktree, branch or name, and also returns closed agents and worktrees that have no agent.
 
 ## Sending
 
