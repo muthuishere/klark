@@ -71,6 +71,8 @@ pub struct Entry {
     pub title: Option<String>,
     pub conversation_id: Option<String>,
     pub closed_at: u64,
+    /// A closed agent whose folder is gone: `klark agent resume` refuses it.
+    pub folder_missing: bool,
 }
 
 impl Entry {
@@ -91,6 +93,7 @@ impl Entry {
             title: None,
             conversation_id: None,
             closed_at: 0,
+            folder_missing: false,
         }
     }
 
@@ -148,7 +151,15 @@ pub struct FindResult {
     pub outcome: String,
     pub recommended: Option<Match>,
     pub matches: Vec<Match>,
+    /// What matched but is left out of `matches`.
+    pub skipped: Skipped,
     pub note: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Skipped {
+    /// Closed agents that match but cannot be resumed: their folder is gone.
+    pub closed_missing_folder: usize,
 }
 
 impl FindResult {
@@ -216,14 +227,15 @@ fn score(
         }
     }
     if !toks.is_empty() {
-        let all = [
-            &name, &address, &repo, &worktree, &folder, &branch, &session,
-        ]
-        .map(String::as_str)
-        .concat();
+        let all = [&name, &address, &repo, &worktree, &folder, &branch]
+            .map(String::as_str)
+            .concat();
         if toks.iter().all(|t| all.contains(t.as_str())) {
             hit(40, "fields", "tokens");
         }
+    }
+    if !session.is_empty() && session == nq {
+        hit(30, "session", "exact");
     }
     if !title.is_empty() && title.contains(nq) {
         hit(20, "title", "substring");
@@ -398,6 +410,13 @@ fn to_match(e: &Entry, s: (u32, &'static str, &'static str), my_machine: &str) -
     }
 }
 
+fn skipped_note(s: &Skipped) -> String {
+    match s.closed_missing_folder {
+        0 => String::new(),
+        n => format!(" ({n} closed agent(s) matched but their folder no longer exists, so they cannot be resumed)"),
+    }
+}
+
 /// Rank `entries` against `query`. `create_in` is the repository the caller is
 /// in, used only to word the hint when nothing matches.
 pub fn find(
@@ -408,9 +427,17 @@ pub fn find(
 ) -> FindResult {
     let nq = normalize(query);
     let toks = tokens(query);
+    let mut skipped = Skipped::default();
     let mut scored: Vec<(Match, bool)> = dedupe(my_machine, entries)
         .iter()
-        .filter_map(|e| score(e, query, &nq, &toks).map(|s| (to_match(e, s, my_machine), true)))
+        .filter_map(|e| {
+            let s = score(e, query, &nq, &toks)?;
+            if e.kind == Kind::ClosedAgent && e.folder_missing {
+                skipped.closed_missing_folder += 1;
+                return None;
+            }
+            Some((to_match(e, s, my_machine), true))
+        })
         .collect();
     scored.sort_by(|(a, _), (b, _)| {
         b.score
@@ -445,7 +472,10 @@ pub fn find(
         (
             "not_found",
             None,
-            format!("nothing matches {query:?}; nothing was created or opened; {hint}"),
+            format!(
+                "nothing matches {query:?}{}; nothing was created or opened; {hint}",
+                skipped_note(&skipped)
+            ),
         )
     } else if matches.iter().any(|m| m.kind == Kind::Agent) {
         let tier = top_tier(Some(Kind::Agent));
@@ -482,7 +512,10 @@ pub fn find(
         (
             "reusable",
             rec,
-            "no live agent matches; a closed agent or a worktree can be reused (see next); nothing was created or opened".to_string(),
+            format!(
+                "no live agent matches; a closed agent or a worktree can be reused (see next); nothing was created or opened{}",
+                skipped_note(&skipped)
+            ),
         )
     };
 
@@ -492,6 +525,7 @@ pub fn find(
         outcome: outcome.to_string(),
         recommended,
         matches,
+        skipped,
         note,
     }
 }
@@ -547,14 +581,59 @@ pub fn worktree_entries(mains: &[PathBuf], machine: &str) -> Vec<Entry> {
     out
 }
 
+/// The repositories of the open workspaces in a `workspace.list` answer:
+/// each workspace in git names its repository's main checkout.
+pub fn workspace_repo_roots(result: &Value) -> Vec<PathBuf> {
+    result
+        .get("workspaces")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w.pointer("/worktree/repo_root")?.as_str())
+        .filter(|r| !r.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// The repositories behind klark's managed worktree root: exactly two levels,
+/// `<root>/<repo>/<name>`. Every `<name>` holding a `.git` file is a linked
+/// worktree; its main checkout is the repository. Nothing deeper is read.
+pub fn managed_repo_roots(root: &Path) -> Vec<PathBuf> {
+    let subdirs = |dir: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d.ok())
+            .map(|d| d.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        v.sort();
+        v
+    };
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for repo_dir in subdirs(root) {
+        for wt in subdirs(&repo_dir) {
+            if !wt.join(".git").is_file() {
+                continue;
+            }
+            if let Some(main) = agent_index::checkout(&wt).and_then(|c| c.main_root) {
+                if !roots.contains(&main) {
+                    roots.push(main);
+                }
+            }
+        }
+    }
+    roots
+}
+
 /// The distinct main checkouts the entries already know, plus `extra`.
-fn known_mains(entries: &[Entry], extra: Option<&Path>) -> Vec<PathBuf> {
+fn known_mains(entries: &[Entry], extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut mains = Vec::new();
     let roots = entries
         .iter()
         .filter_map(|e| e.repo_root.as_deref().map(PathBuf::from))
-        .chain(extra.map(Path::to_path_buf));
+        .chain(extra.iter().cloned());
     for root in roots {
         if seen.insert(canon_loose(&root.to_string_lossy())) {
             mains.push(root);
@@ -630,6 +709,8 @@ fn closed_entry(r: &crate::agent_lifecycle::ClosedRecord, machine: &str) -> Entr
     e.conversation_id = r.conversation_id.clone();
     e.closed_at = r.closed_at;
     e.path = r.folder.clone();
+    // Same test `klark agent resume` applies before it opens a pane there.
+    e.folder_missing = r.folder.as_deref().is_some_and(|f| !Path::new(f).is_dir());
     // Many closed agents point at deleted folders: no repo is invented for those.
     if let Some(folder) = r.folder.as_deref().filter(|f| Path::new(f).exists()) {
         if let Some(c) = agent_index::checkout(Path::new(folder)) {
@@ -667,7 +748,23 @@ pub fn gather(local_only: bool, cwd: Option<&Path>) -> (String, Vec<Entry>, Opti
     let here = cwd
         .and_then(agent_index::checkout)
         .map(|c| c.repo_root().to_path_buf());
-    let mains = known_mains(&entries, here.as_deref());
+    let mut extra: Vec<PathBuf> = here.iter().cloned().collect();
+    // Open workspaces of every running session (read-only `workspace.list`).
+    for session in agent_index::running_sessions() {
+        if let Ok(result) = agent_index::call(
+            &agent_index::session_socket(&session),
+            "workspace.list",
+            json!({}),
+        ) {
+            extra.extend(workspace_repo_roots(&result));
+        }
+    }
+    // Klark's own managed worktree root (`[worktrees] directory`).
+    let configured = crate::config::Config::load().config.worktrees.directory;
+    extra.extend(managed_repo_roots(
+        &crate::worktree::expand_tilde_absolute_path(&configured),
+    ));
+    let mains = known_mains(&entries, &extra);
     entries.extend(worktree_entries(&mains, &machine));
     (machine, entries, here)
 }
@@ -948,7 +1045,7 @@ mod tests {
         ];
         entries[0].repo_root = Some(main.to_string_lossy().into());
         entries[1].repo_root = Some(main.to_string_lossy().into());
-        let mains = known_mains(&entries, None);
+        let mains = known_mains(&entries, &[]);
         assert_eq!(mains.len(), 1);
         entries.extend(worktree_entries(&mains, "m1"));
         let r = find("ctx optimize", "m1", entries, None);
@@ -1157,7 +1254,7 @@ mod tests {
         let mut apply = closed("work", "apply", "ctx-optimize", &p("code-apply"), 7);
         apply.repo_root = Some(main.to_string_lossy().into());
         let mut entries = vec![audit, apply];
-        let mains = known_mains(&entries, None);
+        let mains = known_mains(&entries, &[]);
         entries.extend(worktree_entries(&mains, "m1"));
         for q in ["CTX Optimize", "ctx-optimize", "ctx_optimize"] {
             let r = find(q, "m1", entries.clone(), None);
@@ -1374,5 +1471,146 @@ mod tests {
         let none = find("zzz", "m1", entries, None);
         let out = human(&none);
         assert!(!out.contains("KIND") && out.contains("nothing was created or opened"));
+    }
+
+    #[test]
+    fn a_session_name_matches_only_exactly_and_never_pulls_its_agents_in() {
+        let mut stale = closed(
+            "ctx-optimize0test",
+            "haiku-code-edit-1",
+            "other",
+            "/tmp/x/haiku",
+            1,
+        );
+        stale.repo = None;
+        let r = find("ctx optimize", "m1", vec![stale.clone()], None);
+        assert_eq!(
+            r.outcome, "not_found",
+            "tokens no longer look at the session"
+        );
+        let r = find("ctx-optimize0test", "m1", vec![stale], None);
+        assert_eq!(r.matches.len(), 1);
+        assert_eq!(r.matches[0].score, 30);
+        assert_eq!(
+            r.matches[0].matched,
+            Matched {
+                field: "session".into(),
+                how: "exact".into()
+            }
+        );
+    }
+
+    #[test]
+    fn closed_agents_without_a_folder_are_skipped_and_counted() {
+        let mut gone = closed("work", "apply", "ctx-optimize", "/w/code-apply", 5);
+        gone.folder_missing = true;
+        let kept = closed("work", "docs", "ctx-optimize", "/w/code-docs", 4);
+        let r = find("ctx-optimize", "m1", vec![gone.clone(), kept], None);
+        assert_eq!(r.matches.len(), 1);
+        assert_eq!(r.matches[0].name.as_deref(), Some("docs"));
+        assert_eq!(
+            r.skipped,
+            Skipped {
+                closed_missing_folder: 1
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&r).unwrap()["skipped"]["closed_missing_folder"],
+            1
+        );
+
+        let only = find("ctx-optimize", "m1", vec![gone.clone()], None);
+        assert_eq!(only.outcome, "not_found");
+        assert!(only
+            .note
+            .contains("1 closed agent(s) matched but their folder no longer exists"));
+        // Skipped ones are counted only when they match.
+        let nomatch = find("zzz", "m1", vec![gone], None);
+        assert_eq!(nomatch.skipped.closed_missing_folder, 0);
+        assert_eq!(find("x", "m1", vec![], None).skipped, Skipped::default());
+    }
+
+    #[test]
+    fn a_closed_record_knows_whether_its_folder_still_exists() {
+        let base = tmp("missing");
+        let record = |folder: Option<String>| crate::agent_lifecycle::ClosedRecord {
+            name: Some("a".into()),
+            session: "s".into(),
+            workspace: None,
+            folder,
+            agent: "claude".into(),
+            conversation_id: None,
+            conversation_kind: None,
+            source: None,
+            closed_at: 1,
+            reason: "user".into(),
+        };
+        let here = closed_entry(&record(Some(base.to_string_lossy().into())), "m1");
+        assert!(!here.folder_missing);
+        let gone = closed_entry(
+            &record(Some(base.join("deleted").to_string_lossy().into())),
+            "m1",
+        );
+        assert!(gone.folder_missing);
+        assert!(!closed_entry(&record(None), "m1").folder_missing);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn managed_worktree_root_is_read_two_levels_deep() {
+        let base = tmp("managed");
+        let main = make_repo(&base, "ctx-optimize", &[("audit", "audit", true)]);
+        // <root>/<repo>/<name> with a .git file: a worktree of ctx-optimize.
+        let root = base.join("managed");
+        let wt = root.join("ctx-optimize/code-docs");
+        let admin = main.join(".git/worktrees/code-docs");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(admin.join("HEAD"), "ref: refs/heads/docs\n").unwrap();
+        std::fs::write(
+            admin.join("gitdir"),
+            format!("{}\n", wt.join(".git").display()),
+        )
+        .unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        // Too deep, a .git directory, and a plain folder: all ignored.
+        let deep = root.join("a/b/c");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        std::fs::create_dir_all(root.join("x/y/.git")).unwrap();
+        std::fs::create_dir_all(root.join("plain")).unwrap();
+        std::fs::write(root.join("file.txt"), "x").unwrap();
+
+        let roots = managed_repo_roots(&root);
+        assert_eq!(roots, [std::fs::canonicalize(&main).unwrap()]);
+        assert!(managed_repo_roots(&base.join("no-such-root")).is_empty());
+
+        // With no agent anywhere, the repo's worktrees are still found.
+        let entries = worktree_entries(&known_mains(&[], &roots), "m1");
+        let r = find("CTX Optimize", "m1", entries, None);
+        assert_eq!(r.outcome, "reusable");
+        let names: Vec<_> = r.matches.iter().map(|m| m.worktree.clone()).collect();
+        assert!(names.contains(&Some("code-docs".to_string())));
+        assert!(names.contains(&Some("audit".to_string())));
+        assert!(names.contains(&None), "the main checkout itself");
+        assert!(r.matches.iter().all(|m| m.kind == Kind::Worktree));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn open_workspaces_name_their_repositories() {
+        let answer = json!({"workspaces": [
+            {"workspace_id": "1", "label": "a", "worktree": {"repo_root": "/r/ctx-optimize", "repo_name": "ctx-optimize",
+              "repo_key": "k", "checkout_path": "/w/audit", "is_linked_worktree": true}},
+            {"workspace_id": "2", "label": "no git"},
+            {"workspace_id": "3", "worktree": {"repo_root": ""}}
+        ]});
+        assert_eq!(
+            workspace_repo_roots(&answer),
+            [PathBuf::from("/r/ctx-optimize")]
+        );
+        assert!(workspace_repo_roots(&json!({})).is_empty());
+        let mains = known_mains(&[], &workspace_repo_roots(&answer));
+        assert_eq!(mains, [PathBuf::from("/r/ctx-optimize")]);
     }
 }
