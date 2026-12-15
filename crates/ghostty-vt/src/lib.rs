@@ -1482,7 +1482,7 @@ impl Terminal {
                 while from > plo && is_link_cell(&prev[from - 1]) {
                     from -= 1;
                 }
-                if from == phi || !link_run_must_wrap(prev[phi - 1].col, lead, cols) {
+                if from == phi || !link_run_must_wrap(&prev[phi - 1], &cur[lo..lo + lead], cols) {
                     break;
                 }
                 let segment = link_segment(&prev[from..phi], row - 1);
@@ -1520,7 +1520,7 @@ impl Terminal {
                     break;
                 };
                 let run = link_leading_run(&next, lo);
-                if run == 0 || !link_run_must_wrap(cur[hi - 1].col, run, cols) {
+                if run == 0 || !link_run_must_wrap(&cur[hi - 1], &next[lo..lo + run], cols) {
                     break;
                 }
                 let segment = link_segment(&next[lo..lo + run], row + 1);
@@ -2624,8 +2624,17 @@ fn link_leading_run(cells: &[LinkRowCell], lo: usize) -> usize {
 
 /// True when a run of `run` cells could not have fit after `last_col` on a
 /// row of `cols` columns, so the row below is a wrap rather than new text.
-fn link_run_must_wrap(last_col: u16, run: usize, cols: u16) -> bool {
-    i32::from(last_col) + 1 + run as i32 > i32::from(cols) - 1 - LINK_JOIN_SLACK
+fn link_run_must_wrap(upper_last: &LinkRowCell, run: &[LinkRowCell], cols: u16) -> bool {
+    let room = i32::from(cols) - 1 - i32::from(upper_last.col);
+    let run_text: String = run.iter().map(|c| c.text.as_str()).collect();
+    // A run that starts a new URL is never a continuation.
+    if run_text.contains("://") {
+        return false;
+    }
+    // It could not have fit, and the row above either reaches the right edge
+    // (hard break at the width) or ends where word wrappers split a URL.
+    let breaks_here = upper_last.text.chars().all(|c| "-/.?&=_#:~+,;".contains(c));
+    run.len() as i32 > room - LINK_JOIN_SLACK - 1 && (room <= LINK_JOIN_SLACK || breaks_here)
 }
 
 fn link_segment(cells: &[LinkRowCell], row: u32) -> LinkRowSegment {
@@ -4748,6 +4757,41 @@ mod tests {
         let mut terminal = Terminal::new(40, 4, 1024).unwrap();
         terminal.write(b"see https://example.com/xxxxxxxxxxxxxxxx\r\n");
         assert_eq!(joined_link(&terminal, 10, 0).unwrap().0, url);
+    }
+
+    #[test]
+    fn link_does_not_join_consecutive_urls_or_long_unrelated_rows() {
+        // (i) two URLs on consecutive rows
+        let mut terminal = Terminal::new(60, 4, 1024).unwrap();
+        terminal.write(b"  https://example.com/a/b\r\n  https://other.example.org/c/d/eeeeeeeeeeeeeeeeeeeeeeeee");
+        assert_eq!(
+            joined_link(&terminal, 5, 0).unwrap().0,
+            "https://example.com/a/b"
+        );
+        assert_eq!(
+            joined_link(&terminal, 5, 1).unwrap().0,
+            "https://other.example.org/c/d/eeeeeeeeeeeeeeeeeeeeeeeee"
+        );
+        // (ii) the live case: URL ends at col 75 of 119, next run is 45 chars
+        let mut terminal = Terminal::new(119, 4, 1024).unwrap();
+        let url = format!(
+            "  https://example.com/{}?q=1&x=2",
+            "p".repeat(75 - 2 - 22 - 7 + 2)
+        );
+        assert_eq!(url.len(), 76);
+        let long = format!("  {}Klark agents are behind", "x".repeat(40));
+        terminal.write(format!("{url}\r\n{long}").as_bytes());
+        assert_eq!(joined_link(&terminal, 10, 0).unwrap().0, url.trim());
+        assert_eq!(joined_link(&terminal, 5, 1).unwrap().0.len(), 45);
+        assert_eq!(link_rows(&terminal, 10, 0).len(), 1);
+        // (iii) URL ends mid-row with a letter, then a long path
+        let mut terminal = Terminal::new(40, 4, 1024).unwrap();
+        terminal.write(b"see https://example.com/abc\r\n  /Users/someone/long/path/file.rs");
+        assert_eq!(
+            joined_link(&terminal, 10, 0).unwrap().0,
+            "https://example.com/abc"
+        );
+        assert_eq!(link_rows(&terminal, 10, 0), vec![(0, 4, 26)]);
     }
 
     #[test]
