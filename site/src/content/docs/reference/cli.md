@@ -71,7 +71,7 @@ Options:
   --remote <target>   Attach through SSH to a remote Klark server
   --remote-keybindings <local|server>
                       Keybindings for --remote app attach (default: local)
-  --handoff           Opt into live handoff for update or remote attach
+  --handoff           Opt into live handoff for remote attach (klark update hands off by default)
   --default-config    Print default configuration and exit
   --skill [name]      Print the agent skill (or one reference: operations,
                       messaging, feed, hub) and exit
