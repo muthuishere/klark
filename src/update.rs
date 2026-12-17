@@ -3814,16 +3814,31 @@ mod tests {
     #[test]
     fn socket_override_update_targets_socket_not_env_session() {
         let _guard = env_lock().lock().unwrap();
+        let pane = std::env::var_os("KLARK_PANE_ID");
+        std::env::remove_var("KLARK_PANE_ID");
         std::env::set_var(crate::api::SOCKET_PATH_ENV_VAR, "/tmp/custom-klark.sock");
         std::env::set_var(crate::session::SESSION_ENV_VAR, "work");
         crate::session::clear_explicit_session_for_test();
 
         let targets = running_update_targets().unwrap();
 
+        // Inside a klark pane the same socket variable is set by the pane, so
+        // the override is ignored and every session is a target instead.
+        std::env::set_var("KLARK_PANE_ID", "w1:p1");
+        let in_pane = running_update_targets().unwrap_or_default();
+
         std::env::remove_var(crate::api::SOCKET_PATH_ENV_VAR);
         std::env::remove_var(crate::session::SESSION_ENV_VAR);
+        match pane {
+            Some(p) => std::env::set_var("KLARK_PANE_ID", p),
+            None => std::env::remove_var("KLARK_PANE_ID"),
+        }
         crate::session::clear_explicit_session_for_test();
 
+        assert!(
+            in_pane.iter().all(|t| t.socket_path != PathBuf::from("/tmp/custom-klark.sock")),
+            "inside a pane the socket override must not narrow the update to one server"
+        );
         assert_eq!(targets.len(), 1);
         assert_eq!(targets[0].name, None);
         assert_eq!(
