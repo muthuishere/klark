@@ -25,7 +25,7 @@ klark agent wait work/coder --timeout 900000
 klark agent read work/coder --lines 30
 ```
 
-Who to message: only agents `klark msg ls` lists (panes running a coding agent), never a plain shell, server or editor. Pick by NAME in the address, FOLDER, WHERE (`main` checkout or `worktree <name>`, with the branch) and TITLE (what it is working on); `--json` gives the full `cwd`, `checkout`, `worktree`, `branch`, `title` and `parent`. If two agents still fit, ask the person.
+Who to message: only agents `klark msg ls` lists (panes running a coding agent), never a plain shell, server or editor. Pick by NAME in the address, FOLDER, WHERE (`main` checkout or `worktree <name>`, with the branch) and TITLE (what it is working on); `--json` gives the full `cwd`, `checkout`, `repo` (the main checkout's folder name, also for a worktree agent), `worktree`, `branch`, `title` and `parent`. To look an agent, closed agent or worktree up by repository or name, use `klark agent find`. If two agents still fit, ask the person.
 
 Parent agent: when the person says "tell / message / report to the parent (klark) agent" and you work in a git worktree, send `klark msg send parent "<text>"`. klark finds the repository's main checkout and the live agent working there (PARENT in `klark msg ls`; `parent` in `--json`). If it reports none or several, don't guess: show the person the error (it lists the candidates) and ask which one.
 

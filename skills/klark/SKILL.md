@@ -30,6 +30,8 @@ Klark marks what it types into your pane; anything else came from the person (or
 | `[image from <user>] <path>` | the person, through the hub | read the file at that path |
 | anything else | the person, or another tool | normal work; use klark if the request names it, fits a route below, or needs another agent |
 
+Before creating an agent (or a worktree for one), find out whether it already exists: `klark agent find "<what>"` (an agent name, a repository, a worktree or a branch; `CTX Optimize`, `ctx-optimize` and `ctx_optimize` are the same query). It is read-only and answers JSON: `outcome` is `agent` (one live agent: use `recommended.next`, `klark msg send <address> "<text>"`), `ambiguous` (several live agents tie: show the addresses and ask, never pick), `reusable` (no live agent, but a closed agent to `klark agent resume <session>/<name>` or a worktree to `klark worktree open --cwd <repo_root> --path <path>`) or `not_found` (exit 1: only now create one). `skipped.closed_missing_folder` counts closed agents that match but whose folder is gone (not resumable). A failed name lookup (`msg send`, `msg ls | grep`) never means "create": run `agent find` first. `klark agent list --json` and `klark msg ls --json` carry `repo` (the main checkout's folder name) so a worktree agent is tied to its repository.
+
 When the person says inform / tell / notify / ping X: `klark msg ls`, resolve X yourself (name, folder, title), `klark msg send [--fyi] <address> "<text>"`; a loose name that matches one agent also works. Busy or blocked agents are queued, not skipped; ask the person only when `send` lists several candidates. `reply` queues too. A message to a working or blocked agent is queued and delivered when it is idle (`klark msg queue`); use `--fyi` for no-reply notices and `--all --status idle` to reach only free agents (`references/messaging.md`).
 
 `klark msg reply` goes to the last agent that messaged you: use it to answer that agent, or when the person tells you to reply to it, never to answer the person.
@@ -51,6 +53,7 @@ Most used, without reading further:
 | I want to … | command |
 |---|---|
 | see panes / agents here; in all sessions | `klark pane list`, `klark agent list`; `klark msg ls` |
+| is there already an agent / worktree for repo or task X (before creating one) | `klark agent find "<X>" [--json] [--local]`: live, closed and agentless worktrees, exit 1 when none |
 | create a <kind> agent for a task in this repo (or another repo: its root as `--cwd`) | `klark worktree create --cwd <repo root> --branch <kind>/<slug> --label "<kind> <slug>" --agent <kind> --no-focus`, then `klark agent prompt` it the task; a project that does not exist yet gets a new workspace instead (`references/operations.md`) |
 | prompt an agent and wait | `klark agent prompt <target> "<text>" --wait --timeout 120000` |
 | which agents are idle / how long; close idle agents; resume X; keep one open | `klark agent list [-a] [--status idle] [--idle-for 3h]` (FOR column; `--json` has `status_seconds`); `klark agent close <target>` or `close --idle-for 3h [-a] [--dry-run]` (never working, blocked, pinned or self); `klark agent list --closed`; `klark agent resume <name>`; `klark agent pin <name>` / `unpin` |

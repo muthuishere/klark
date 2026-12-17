@@ -235,8 +235,16 @@ pub(crate) struct ListOpts {
     pub(crate) idle_for: Option<String>,
 }
 
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FindOpts {
+    pub(crate) query: Vec<String>,
+    pub(crate) json: bool,
+    pub(crate) local: bool,
+}
+
 pub(crate) enum Operation {
     List(ListOpts),
+    Find(FindOpts),
     Get(AgentTarget),
     Focus(AgentTarget),
     Read(AgentReadParams),
@@ -288,6 +296,16 @@ pub(crate) fn command() -> Command {
                     .help("Print JSON even on a terminal (piped output is always JSON)"),
             ], "List agents (this session; -a for every session)")
             .after_help("On a terminal the output is a table (NAME SESSION AGENT STATE FOR FOLDER); piped or with --json it is JSON. Each agent carries `status_since` (unix seconds) and `status_seconds` (time in its state). With -a, closed agents are listed too (STATE closed). Each agent carries `session` and `address` (machine/session/name-or-pane). Any command that takes a TARGET accepts that address, or session/agent."))
+        .subcommand(Command::new("find")
+            .about("Find agents by repository, worktree, branch or name (read-only; creates nothing)")
+            .arg(clap::Arg::new("query").value_name("QUERY").num_args(1..).required(true)
+                .help("What to look for: an agent name, a repository, a worktree or a branch; case, spaces, - and _ are ignored"))
+            .arg(clap::Arg::new("local").long("local").action(clap::ArgAction::SetTrue)
+                .help("Only this machine (skip the hub's other machines)"))
+            .arg(clap::Arg::new("json").long("json").action(clap::ArgAction::SetTrue)
+                .help("Print JSON even on a terminal (piped output is always JSON)"))
+            .override_usage("klark agent find <QUERY>... [--json] [--local]")
+            .after_help("Finds live agents (every session on this machine, and other machines via the hub), closed agents that `klark agent resume` can bring back, and worktrees of the same repositories that have no agent. `CTX Optimize`, `ctx-optimize` and `ctx_optimize` are the same query. On a terminal the output is a table (KIND STATE NAME/ADDRESS REPO WORKTREE BRANCH PATH) and the recommended match; piped or with --json it is JSON: query, normalized, outcome (agent, ambiguous, reusable, not_found), recommended, matches (each with score, matched and the exact `next` commands) and note. Exit 0 when anything matches, 1 for not_found. It never creates, opens, resumes or messages anything: when nothing matches, the note says how to create one."))
         .subcommand(leaf("get", TargetProjection::arguments(), "Show an agent"))
         .subcommand(leaf("focus", TargetProjection::arguments(), "Focus an agent"))
         .subcommand(leaf("read", AgentReadProjection::arguments(), "Read agent terminal output")
@@ -358,6 +376,14 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
             closed: matches.get_flag("closed"),
             status: matches.get_one::<String>("status").cloned(),
             idle_for: matches.get_one::<String>("idle-for").cloned(),
+        }),
+        "find" => Operation::Find(FindOpts {
+            query: matches
+                .get_many::<String>("query")
+                .map(|v| v.cloned().collect())
+                .unwrap_or_default(),
+            json: matches.get_flag("json"),
+            local: matches.get_flag("local"),
         }),
         "get" => Operation::Get(TargetProjection::from_matches(matches)?),
         "focus" => Operation::Focus(TargetProjection::from_matches(matches)?),

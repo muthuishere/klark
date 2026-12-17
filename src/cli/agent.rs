@@ -61,6 +61,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
     };
     match operation {
         Operation::List(opts) => agent_list(opts),
+        Operation::Find(opts) => crate::agent_find::run(&opts.query, opts.json, opts.local),
         Operation::Get(params) => agent_get(params),
         Operation::Focus(params) => agent_focus(params),
         Operation::Read(params) => agent_read(params),
@@ -452,7 +453,13 @@ fn print_agent_list(response: &serde_json::Value, opts: &bindings::ListOpts) -> 
             crate::agent_lifecycle::read_closed(&crate::agent_lifecycle::closed_log_path(), now)
                 .iter()
                 .filter(|r| opts.all_sessions || session.as_deref() == Some(r.session.as_str()))
-                .map(|r| crate::agent_lifecycle::closed_row(r, now)),
+                .map(|r| {
+                    let mut row = crate::agent_lifecycle::closed_row(r, now);
+                    if let (Some(folder), Some(object)) = (&r.folder, row.as_object_mut()) {
+                        annotate_checkout(object, folder);
+                    }
+                    row
+                }),
         );
         response["result"]["agents"] = agents.into();
     }
@@ -549,20 +556,45 @@ pub(super) fn annotate_agent(agent: &mut serde_json::Value, machine: &str, sessi
             .and_then(serde_json::Value::as_str)
             .filter(|cwd| !cwd.is_empty())
     });
-    if let Some(checkout) = folder.and_then(|cwd| crate::agent_index::checkout(cwd.as_ref())) {
-        object.insert("checkout".into(), checkout.kind.into());
-        if let Some(worktree) = checkout.worktree {
-            object.insert("worktree".into(), worktree.into());
-        }
-        if let Some(branch) = checkout.branch {
-            object.insert("branch".into(), branch.into());
-        }
+    if let Some(folder) = folder.map(str::to_owned) {
+        annotate_checkout(object, &folder);
     }
     if let Some(handle) = handle {
         object.insert(
             "address".into(),
             format!("{machine}/{session}/{handle}").into(),
         );
+    }
+}
+
+/// Adds where `folder` sits in git to a list entry: `checkout`, `worktree`,
+/// `branch`, `repo` (the main checkout's folder name) and `repo_root` (its
+/// path), each only when known. A folder that is gone (a closed agent's
+/// deleted worktree) adds nothing.
+pub(super) fn annotate_checkout(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    folder: &str,
+) {
+    let path = std::path::Path::new(folder);
+    if !path.exists() {
+        return;
+    }
+    let Some(checkout) = crate::agent_index::checkout(path) else {
+        return;
+    };
+    object.insert("checkout".into(), checkout.kind.into());
+    if let Some(repo) = checkout.repo_name() {
+        object.insert("repo".into(), repo.into());
+        object.insert(
+            "repo_root".into(),
+            checkout.repo_root().to_string_lossy().into_owned().into(),
+        );
+    }
+    if let Some(worktree) = checkout.worktree {
+        object.insert("worktree".into(), worktree.into());
+    }
+    if let Some(branch) = checkout.branch {
+        object.insert("branch".into(), branch.into());
     }
 }
 
@@ -1061,6 +1093,13 @@ mod tests {
         assert_eq!(agent["session"], "work");
         assert_eq!(agent["checkout"], "main");
         assert_eq!(agent["branch"], "main");
+        assert_eq!(agent["repo"], "repo");
+        assert_eq!(
+            std::path::Path::new(agent["repo_root"].as_str().unwrap())
+                .file_name()
+                .unwrap(),
+            "repo"
+        );
         assert!(agent.get("worktree").is_none());
         for (key, value) in before {
             assert_eq!(agent[&key], value, "{key} is kept as it was");
@@ -1073,6 +1112,45 @@ mod tests {
             "pane ids still address"
         );
         assert!(unnamed.get("checkout").is_none());
+        assert!(unnamed.get("repo").is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn closed_rows_gain_repo_for_a_worktree_and_tolerate_a_deleted_folder() {
+        let base = std::env::temp_dir().join(format!("klark-closed-{}", std::process::id()));
+        let main = base.join("ctx-optimize");
+        let wt = base.join("code-apply");
+        std::fs::create_dir_all(main.join(".git/worktrees/code-apply")).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(
+            main.join(".git/worktrees/code-apply/HEAD"),
+            "ref: refs/heads/feat/apply\n",
+        )
+        .unwrap();
+        std::fs::write(
+            wt.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                main.join(".git/worktrees/code-apply").display()
+            ),
+        )
+        .unwrap();
+
+        let mut row = serde_json::json!({"name": "apply", "agent_status": "closed"});
+        super::annotate_checkout(row.as_object_mut().unwrap(), &wt.display().to_string());
+        assert_eq!(row["repo"], "ctx-optimize");
+        assert_eq!(row["worktree"], "code-apply");
+        assert_eq!(row["branch"], "feat/apply");
+        assert_eq!(row["checkout"], "worktree");
+
+        // A folder that no longer exists adds nothing (and does not borrow a parent's repo).
+        let mut gone = serde_json::json!({"name": "secfix"});
+        super::annotate_checkout(
+            gone.as_object_mut().unwrap(),
+            &base.join("deleted").display().to_string(),
+        );
+        assert_eq!(gone, serde_json::json!({"name": "secfix"}));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

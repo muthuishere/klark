@@ -555,7 +555,8 @@ func machineBehaviour(treeRev string) func(*fakeMachine, map[string]any) {
 				"items": []map[string]any{{"id": "a", "role": "user", "kind": "text", "text": "hello"},
 					{"id": "b", "role": "assistant", "kind": "text", "text": "see src/x.rs:3"}}}})
 		case "list_agents":
-			m.push(map[string]any{"type": "result", "id": id, "result": []map[string]any{{"session": "work", "agent": "claude", "name": "reviewer", "pane_id": "p1", "status": "idle"}}})
+			m.push(map[string]any{"type": "result", "id": id, "result": []map[string]any{{"session": "work", "agent": "claude", "name": "reviewer", "pane_id": "p1", "status": "idle",
+				"repo": "ctx-optimize", "worktree": "audit", "branch": "audit", "cwd": "/home/me/secret/path"}}})
 		case "deliver":
 			m.push(map[string]any{"type": "result", "id": id, "result": map[string]any{"delivered": true}})
 		case "get_file":
@@ -650,8 +651,9 @@ func TestMachineDataAPI(t *testing.T) {
 	}
 
 	// messages and agents
-	if _, b := c.do("GET", "/api/agents", nil); !strings.Contains(string(b), `"address":"mac/work/reviewer"`) {
-		t.Fatalf("agents %s", b)
+	if _, b := c.do("GET", "/api/agents", nil); !strings.Contains(string(b), `"address":"mac/work/reviewer","repo":"ctx-optimize","worktree":"audit","branch":"audit"`) ||
+		strings.Contains(string(b), "secret/path") {
+		t.Fatalf("agents (repo, worktree and branch pass through; paths do not) %s", b)
 	}
 	if r, b := c.do("POST", "/api/messages", map[string]any{"to": "mac/work/reviewer", "text": "hi there"}); r.StatusCode != 200 {
 		t.Fatalf("message %d %s", r.StatusCode, b)
