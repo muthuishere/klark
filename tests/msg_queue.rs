@@ -193,8 +193,70 @@ fn agent_status(sock: &Path, pane: &str) -> String {
 }
 
 #[test]
+fn working_claude_gets_messages_typed_at_once_but_when_idle_still_waits() {
+    let mut env = Env::new();
+    env.start_server(None);
+    let sock = env.socket("default");
+    let state = env.base.join("state");
+    fs::write(&state, "idle").unwrap();
+    let bin_dir = env.base.join("bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let fake = bin_dir.join("claude");
+    fs::write(&fake, FAKE).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let created = call(&sock, "workspace.create", json!({"cwd": env.base, "focus": true}));
+    let pane = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("workspace.create: {created}"))
+        .to_string();
+    call(
+        &sock,
+        "pane.send_text",
+        json!({"pane_id": pane, "text": format!("{} {}", fake.display(), state.display())}),
+    );
+    call(&sock, "pane.send_keys", json!({"pane_id": pane, "keys": ["Enter"]}));
+    wait_for("the stand-in agent to be listed idle", Duration::from_secs(45), || {
+        (agent_status(&sock, &pane) == "idle").then_some(())
+    });
+    let set = |s: &str| fs::write(&state, s).unwrap();
+    set("working");
+    wait_for("working", Duration::from_secs(20), || {
+        (agent_status(&sock, &pane) == "working").then_some(())
+    });
+    // A working Claude takes typed input mid-turn: delivered, not queued.
+    let one = env.msg(None, None, &["send", "--json", &pane, "mid-turn-one"]);
+    assert!(one.status.success(), "{}", text(&one));
+    let one: Value = serde_json::from_slice(&one.stdout).unwrap();
+    assert_ne!(one["queued"], true, "{one}");
+    wait_for("mid-turn text", Duration::from_secs(20), || {
+        pane_text(&sock, &pane).contains("mid-turn-one").then_some(())
+    });
+    // --when-idle asks for idle explicitly: queued until the agent is idle.
+    let all = env.msg(None, Some("w9:p9"), &["send", "--all", "--when-idle", "--json", "idle-only-two"]);
+    assert!(all.status.success(), "{}", text(&all));
+    thread::sleep(Duration::from_secs(5));
+    assert!(!pane_text(&sock, &pane).contains("idle-only-two"), "--when-idle typed into a working agent");
+    set("idle");
+    wait_for("the --when-idle message", Duration::from_secs(30), || {
+        pane_text(&sock, &pane).contains("idle-only-two").then_some(())
+    });
+}
+
+#[test]
 fn busy_agents_get_messages_queued_and_delivered_when_idle() {
     let mut env = Env::new();
+    // The stand-in is detected as Claude; make it a kind that does not take
+    // input mid-turn, which is what the queue is for.
+    for app in ["klark", "klark-dev"] {
+        fs::write(
+            env.config.join(app).join("config.toml"),
+            "onboarding = false\n[msg]\ndeliver_while_working = []\n",
+        )
+        .unwrap();
+    }
     env.start_server(None);
     let sock = env.socket("default");
     let state = env.base.join("state");

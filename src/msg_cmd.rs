@@ -1289,20 +1289,20 @@ fn send_or_queue(
     frame: Frame,
     may_queue: bool,
 ) -> (String, Option<crate::msg_queue::Item>, Result<(), String>) {
+    let msg_cfg = crate::config::Config::load().config.msg;
     if may_queue {
         if let Some(t) = local_agent_for(to) {
-            if crate::msg_queue::must_wait(&t.status) {
-                return match queue_for(&t, from, text, frame) {
+            if crate::msg_queue::must_wait(&t.status, t.agent.as_deref(), &msg_cfg) {
+                return match queue_for(&t, from, text, frame, false) {
                     Ok(item) => (t.address.clone(), Some(item), Ok(())),
                     Err(e) => (t.address.clone(), None, Err(e)),
                 };
             }
         }
     }
-    let typing_wait = if may_queue
-        && crate::config::Config::load().config.msg.on_user_typing
-            == crate::config::MsgTypingMode::Queue
-    {
+    // When the message may be queued, a busy prompt or a typing person falls
+    // straight through to the queue below instead of holding the sender.
+    let typing_wait = if may_queue {
         Duration::ZERO
     } else {
         Duration::from_secs(60)
@@ -1328,6 +1328,7 @@ fn send_or_queue(
                 from,
                 text,
                 frame_name(frame),
+                false,
             ) {
                 Ok(item) => {
                     log_queued(&item);
@@ -1348,7 +1349,7 @@ fn print_queued(item: &crate::msg_queue::Item, to_addr: &str, from: &str, json: 
         );
     } else {
         println!(
-            "queued {} for {to_addr}: it is busy, the message is typed when it is idle (klark msg queue)",
+            "queued {} for {to_addr}: it cannot take a message yet (blocked, busy, or just messaged), so it is typed as soon as it can (klark msg queue)",
             item.id
         );
     }
@@ -1469,8 +1470,9 @@ fn queue_for(
     from: &str,
     text: &str,
     frame: Frame,
+    idle_only: bool,
 ) -> Result<crate::msg_queue::Item, String> {
-    let item = queue_in(&crate::msg_queue::queue_dir(), t, from, text, frame)?;
+    let item = queue_in(&crate::msg_queue::queue_dir(), t, from, text, frame, idle_only)?;
     log_queued(&item);
     Ok(item)
 }
@@ -1481,6 +1483,7 @@ fn queue_in(
     from: &str,
     text: &str,
     frame: Frame,
+    idle_only: bool,
 ) -> Result<crate::msg_queue::Item, String> {
     crate::msg_queue::enqueue(
         dir,
@@ -1491,6 +1494,7 @@ fn queue_in(
         from,
         text,
         frame_name(frame),
+        idle_only,
     )
 }
 
@@ -1598,8 +1602,10 @@ fn broadcast(a: &Args, every_session: bool) -> R<()> {
             }
         }
         let mut queued: Option<crate::msg_queue::Item> = None;
-        let (to, outcome) = if when_idle && crate::msg_queue::must_wait(&t.status) {
-            match queue_for(t, &from, &text, frame) {
+        // `--when-idle` asks for idle explicitly: a working agent waits even
+        // when its kind takes input mid-turn.
+        let (to, outcome) = if when_idle && matches!(t.status.as_str(), "working" | "blocked") {
+            match queue_for(t, &from, &text, frame, true) {
                 Ok(item) => {
                     queued = Some(item);
                     (t.address.clone(), Ok(()))
@@ -2725,9 +2731,11 @@ mod tests {
         for (status, waits) in [("working", true), ("blocked", true), ("idle", false)] {
             let mut t = agent("s", Some("peer"), "p1");
             t.status = status.into();
-            assert_eq!(crate::msg_queue::must_wait(&t.status), waits, "{status}");
+            t.agent = Some("devin".into());
+            let cfg = crate::config::MsgConfig::default();
+            assert_eq!(crate::msg_queue::must_wait(&t.status, t.agent.as_deref(), &cfg), waits, "{status}");
             if waits {
-                let item = queue_in(&dir, &t, "m1/s/me", "ok, done", Frame::Msg).unwrap();
+                let item = queue_in(&dir, &t, "m1/s/me", "ok, done", Frame::Msg, false).unwrap();
                 assert_eq!(item.to, "m1/s/peer");
             }
         }
