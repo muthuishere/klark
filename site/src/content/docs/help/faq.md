@@ -82,6 +82,8 @@ reflows text for any width.
 
 ## Does klark phone home?
 
-No. There is no self-update, no hosted announcements and no remote catalog. The
+Not in the usual sense. klark only asks klark's own GitHub releases whether a newer
+version exists (turn it off with `[update] version_check = false`) and sends no
+telemetry. There are no hosted announcements and no remote catalog. The
 hub bundles its own scripts (xterm, highlight.js) and works on a LAN without
 internet access.

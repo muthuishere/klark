@@ -44,9 +44,19 @@ Docs: **https://muthuishere.github.io/klark/**
 - **Light on load.** Panes stream only while someone is watching. An idle
   machine costs ~1 B/s and no CPU; a 512 MB hub serves 100 machines (measured,
   see docs/experiments).
-- **No phoning home.** No self-update, no telemetry, no remote catalogs.
+- **Almost no phoning home.** No telemetry. The only network check is for new klark
+  releases on this repo's GitHub releases; `klark update` installs one and keeps your
+  running sessions alive (live handoff). Set `[update] version_check = false` to turn the check off.
 
 ## Quick start
+
+Prebuilt binary (Linux and macOS, x86_64 and arm64; no Rust or Zig needed):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh | sh
+```
+
+Or build from source:
 
 ```bash
 cargo build --release              # needs Zig 0.16 (for the vendored libghostty-vt)
@@ -54,7 +64,20 @@ ln -s "$PWD/target/release/klark" ~/.local/bin/klark
 klark -c                           # a session for this folder; start an agent in it
 ```
 
-Prebuilt Linux binaries come with each tagged release.
+Prebuilt Linux and macOS binaries come with each tagged release.
+
+### Updating
+
+```bash
+klark update            # check, show, install; running sessions are handed to the new binary live
+klark update --check    # only report (exit 0 up to date, 10 update available)
+klark update --yes      # no prompts
+```
+
+Live handoff keeps every pane and agent running; reconnect clients with `klark` afterwards. A
+server too old to hand off is never stopped for you: `klark update` lists it with the command to
+restart it yourself. By default a background check also installs a new release and hands the
+sessions off by itself (`[update] auto_install`).
 
 ## Hub in two steps
 
@@ -112,8 +135,8 @@ terminal multiplexer for coding agents. klark keeps herdr's core and builds on i
 - LDAP / directory sign-in, browser approval for machines, saved hubs;
 - `klark -c` folder sessions and the single `klark` skill.
 
-**Changed from herdr:** self-update, hosted announcements and remote catalogs are
-removed. The config folder is `~/.config/klark`; klark never reads or moves
+**Changed from herdr:** hosted announcements and remote catalogs are removed. Self-update
+stays, but only from klark's own GitHub releases (`klark update`, see below). The config folder is `~/.config/klark`; klark never reads or moves
 `~/.config/herdr`, so herdr and klark run side by side. Environment variables are
 `KLARK_*`, for example `KLARK_SOCKET_PATH`. klark has its own version line (0.10.0 and up);
 the herdr commit it is based on is recorded in `vendor/upstream.json`.

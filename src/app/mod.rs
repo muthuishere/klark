@@ -186,9 +186,10 @@ pub struct App {
 pub(crate) const APP_EVENT_CHANNEL_CAPACITY: usize = 256;
 pub(crate) const APP_EVENT_DRAIN_LIMIT: usize = 64;
 
-/// klark ships without a hosted update channel: background version checks are off.
-fn background_update_check_enabled(_background_updates: bool, _check_enabled: bool) -> bool {
-    false
+/// Background version checks run when policy allows background updates and the matching
+/// `[update]` check is enabled.
+fn background_update_check_enabled(background_updates: bool, check_enabled: bool) -> bool {
+    background_updates && check_enabled
 }
 
 fn load_plugin_registry(

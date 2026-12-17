@@ -593,6 +593,13 @@ fn now_nanos() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_catalog_url_stays_on_the_klark_repo() {
+        assert!(
+            DEFAULT_CATALOG_URL.starts_with("https://raw.githubusercontent.com/muthuishere/klark/")
+        );
+    }
     fn remote_manifest(version: &str, contains: &str) -> String {
         remote_manifest_for("codex", version, contains)
     }

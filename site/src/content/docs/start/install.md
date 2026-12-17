@@ -77,6 +77,38 @@ On Windows, download `klark-windows-x86_64.exe` from the release page and rename
 On macOS the binary is not signed. If macOS refuses to open it, clear the download flag:
 `xattr -d com.apple.quarantine ~/.local/bin/klark`.
 
+## Update
+
+```sh
+klark update            # check, show what is new, install
+klark update --check    # only report: exit 0 when up to date, 10 when an update is available
+klark update --yes      # never prompt (scripts, cron)
+```
+
+`klark update` reads the manifest of the [latest klark release](https://github.com/muthuishere/klark/releases/latest)
+and checks its sha256 before replacing the binary. Every running session is then **handed off
+live**: the server passes its panes and agents to the new binary, so nothing running stops.
+Reattach with `klark` afterwards. You can run it inside klark too.
+
+If the installed binary is already current but a session still runs an older server (an update
+you installed earlier), `klark update` hands that session off too. A server too old to hand off
+is left running and listed with the command to restart it; klark never stops one for you.
+`klark update --stop-servers` is the explicit, confirmed alternative that stops them (their panes
+end, and it refuses to run inside klark).
+
+The background check shows an update notice and, with `[update] auto_install = true` (the
+default), also installs the release and hands the sessions off in a detached `klark update --yes`.
+It does so only for a direct install (not Homebrew, Nix or mise) when every running server can
+hand off; otherwise you just get the notice. Set `auto_install = false` to be notified only, or
+`version_check = false` to stop checking.
+
+```toml
+[update]
+channel = "stable"
+version_check = true
+auto_install = true
+```
+
 ## Build from source
 
 Requirements:

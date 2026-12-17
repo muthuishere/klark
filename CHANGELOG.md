@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Self-update is back, from klark's own GitHub releases only. The release workflow now builds macOS (arm64, x86_64) and Linux binaries and publishes `latest.json` (version, notes, protocol, endpoint generation, per-platform url and sha256), which `klark update` and the background check read.
+- `klark update` checks the running servers every time, not just the binary. If the installed binary is current but servers are older (for example after an earlier install), it hands them to it; "already up to date" now means all N sessions run the installed version. Output: `klark X; latest Y`, `update available: Y (you have X)`, `installing Y...`, and per session `handing off work (v0.12.1 -> v0.13.0)... done, panes kept`.
+- Live handoff is the default (`--handoff` is still accepted) and works inside klark, since panes survive. A server that cannot hand off is never stopped: it is listed with the command to restart it. `klark update --stop-servers` keeps the old confirmed stop path (refused inside klark).
+- `klark update --yes` never prompts; without it a terminal gets one confirmation. `klark update --check` changes nothing and exits 0 when up to date or 10 when an update (binary or outdated servers) is available.
+- `[update] auto_install` (default true): when the background check finds a newer release, klark shows the notice, then runs `klark update --yes` in a detached session of its own and hands every session off. Skipped for Homebrew, Nix and mise installs and when any running server cannot hand off; a lock file in the state dir keeps several session servers from installing at once and does not retry a failed version for a day.
+- Background update checks follow `[update] version_check` and the background-updates policy again (they were forced off).
+- Prebuilt macOS binaries and `install.sh` (#93, thanks @Shaamam).
+
+### Removed
+- The Homebrew formula lookup (formulae.brew.sh). klark is not on Homebrew; every update URL now points at github.com/muthuishere/klark (a test pins it). A Homebrew-managed install still gets the notice and the `brew upgrade klark` hint.
+
 ## 0.13.0
 
 ### Added
