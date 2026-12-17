@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.1
 
 ### Added
 - Self-update is back, from klark's own GitHub releases only. The release workflow now builds macOS (arm64, x86_64) and Linux binaries and publishes `latest.json` (version, notes, protocol, endpoint generation, per-platform url and sha256), which `klark update` and the background check read.
