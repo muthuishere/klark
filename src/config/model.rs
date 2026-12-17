@@ -398,6 +398,11 @@ pub struct MsgConfig {
     /// Minimum seconds between two delivered messages to the same pane
     /// (default 10, minimum 10).
     pub min_gap_secs: u64,
+    /// Agent kinds (lowercase, as `LocalAgent.agent`) that get a message typed at
+    /// once while they work, because their TUI holds typed input until the next
+    /// step (default `["claude", "codex"]`). Every other kind, and a blocked agent,
+    /// queues. An empty list queues for everyone.
+    pub deliver_while_working: Vec<String>,
 }
 
 pub const DEFAULT_TYPING_IDLE_SECS: u64 = 5;
@@ -408,6 +413,15 @@ pub const MIN_MSG_GAP_SECS: u64 = 10;
 pub const MSG_MIN_GAP_ENV: &str = "KLARK_MSG_MIN_GAP_SECS";
 
 impl MsgConfig {
+    /// Whether an agent of this kind gets messages typed while it works.
+    #[must_use]
+    pub fn delivers_while_working(&self, agent: Option<&str>) -> bool {
+        agent.is_some_and(|a| {
+            let a = a.trim().to_ascii_lowercase();
+            self.deliver_while_working.contains(&a)
+        })
+    }
+
     /// This config with `KLARK_MSG_MIN_GAP_SECS` applied, when it is set to a whole number.
     /// A no-op in the bin's own unit tests, which exercise the real gap.
     #[must_use]
@@ -431,6 +445,7 @@ impl Default for MsgConfig {
             on_user_typing: MsgTypingMode::Stash,
             typing_idle_secs: DEFAULT_TYPING_IDLE_SECS,
             min_gap_secs: MIN_MSG_GAP_SECS,
+            deliver_while_working: vec!["claude".into(), "codex".into()],
         }
     }
 }
@@ -464,6 +479,14 @@ impl<'de> Deserialize<'de> for MsgConfig {
             .and_then(|n| u64::try_from(n).ok())
         {
             c.min_gap_secs = v.max(MIN_MSG_GAP_SECS);
+        }
+        if let Some(list) = t.get("deliver_while_working").and_then(toml::Value::as_array) {
+            c.deliver_while_working = list
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .map(|k| k.trim().to_ascii_lowercase())
+                .filter(|k| !k.is_empty())
+                .collect();
         }
         Ok(c)
     }
@@ -1735,6 +1758,7 @@ mod tests {
         assert_eq!(c.on_user_typing, MsgTypingMode::Stash);
         assert_eq!(c.typing_idle_secs, DEFAULT_TYPING_IDLE_SECS);
         assert_eq!(c.min_gap_secs, MIN_MSG_GAP_SECS);
+        assert_eq!(c.deliver_while_working, ["claude", "codex"]);
 
         let c = toml::from_str::<Config>(
             "[msg]\non_user_typing = \"queue\"\ntyping_idle_secs = 8\nmin_gap_secs = 20\n",
@@ -1758,10 +1782,33 @@ mod tests {
         for bad in [
             "[msg]\non_user_typing = \"invalid\"\ntyping_idle_secs = -2\nmin_gap_secs = -5\n",
             "msg = 42\n",
+            "[msg]\ndeliver_while_working = \"claude\"\n",
         ] {
             let c = toml::from_str::<Config>(bad).expect("config loads").msg;
             assert_eq!(c, MsgConfig::default(), "{bad}");
         }
+    }
+
+    #[test]
+    fn msg_deliver_while_working_list() {
+        let c = MsgConfig::default();
+        assert!(c.delivers_while_working(Some("claude")));
+        assert!(c.delivers_while_working(Some("codex")));
+        assert!(!c.delivers_while_working(Some("devin")));
+        assert!(!c.delivers_while_working(None));
+
+        let c = toml::from_str::<Config>(
+            "[msg]\ndeliver_while_working = [\" Devin \", \"CLAUDE\", 7, \"\"]\n",
+        )
+        .unwrap()
+        .msg;
+        assert_eq!(c.deliver_while_working, ["devin", "claude"]);
+        assert!(c.delivers_while_working(Some("Devin")));
+        assert!(!c.delivers_while_working(Some("codex")));
+
+        let c = toml::from_str::<Config>("[msg]\ndeliver_while_working = []\n").unwrap().msg;
+        assert!(c.deliver_while_working.is_empty());
+        assert!(!c.delivers_while_working(Some("claude")));
     }
 
     #[test]

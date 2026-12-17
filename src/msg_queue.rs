@@ -1,9 +1,12 @@
-//! The message queue (klark#34): `klark msg send` to a working or blocked agent
-//! queues the message instead of typing it into a turn or onto a dialog. The
+//! The message queue (klark#34): `klark msg send` to a blocked agent, or to a
+//! working one whose kind does not take typed input mid-turn (anything but the
+//! `[msg] deliver_while_working` kinds, Claude Code and Codex by default), queues
+//! the message instead of typing it onto a dialog or into a turn. The
 //! queue is durable (one JSON file per message under
 //! `<state dir>/msg-queue/<session>/<pane>/`, named so that a plain sort is the
 //! delivery order) and the session's server delivers each target's messages,
-//! oldest first and one at a time, when that agent is idle. A message older
+//! oldest first and one at a time, when that agent is idle (or working, for
+//! the kinds that take input mid-turn). A message older
 //! than 24 hours expires, with a note in the sender's message log.
 
 use std::collections::HashMap;
@@ -11,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+use crate::config::MsgConfig;
 
 /// A queued message that was not delivered after this long is dropped.
 pub(crate) const EXPIRY_SECS: u64 = 24 * 3600;
@@ -174,9 +179,15 @@ pub(crate) fn status_matches(filter: &str, status: &str) -> bool {
     }
 }
 
-/// Whether a message to an agent in this state must wait.
-pub(crate) fn must_wait(status: &str) -> bool {
-    matches!(status, "working" | "blocked")
+/// Whether a message to an agent in this state must wait. A blocked agent
+/// always waits (Enter would answer its dialog); a working one waits unless its
+/// kind takes typed input mid-turn (`[msg] deliver_while_working`).
+pub(crate) fn must_wait(status: &str, agent: Option<&str>, cfg: &MsgConfig) -> bool {
+    match status {
+        "blocked" => true,
+        "working" => !cfg.delivers_while_working(agent),
+        _ => false,
+    }
 }
 
 /// What one drain pass did, for the caller to log.
@@ -187,7 +198,10 @@ pub(crate) enum Event {
     Dropped(Item, String),
 }
 
-/// Delivers a session's queue. `status_of` gives a pane's agent status (None:
+/// A pane's agent status and kind, as `status_of` reports them.
+pub(crate) type PaneState = (String, Option<String>);
+
+/// Delivers a session's queue. `status_of` gives a pane's agent status and kind (None:
 /// no such agent); `deliver` types one message and returns the server's error
 /// text on failure.
 #[derive(Default)]
@@ -202,10 +216,10 @@ impl Drainer {
         root: &Path,
         session: &str,
         now_ms: u64,
-        status_of: &dyn Fn(&str) -> Option<String>,
+        status_of: &dyn Fn(&str) -> Option<PaneState>,
         deliver: &mut dyn FnMut(&Item) -> Result<(), String>,
     ) -> Vec<Event> {
-        self.pass_with_settle(root, session, now_ms, SETTLE_MS, status_of, deliver)
+        self.pass_with_settle(root, session, now_ms, SETTLE_MS, &MsgConfig::default(), status_of, deliver)
     }
 
     pub(crate) fn pass_with_settle(
@@ -214,7 +228,8 @@ impl Drainer {
         session: &str,
         now_ms: u64,
         settle_ms: u64,
-        status_of: &dyn Fn(&str) -> Option<String>,
+        cfg: &MsgConfig,
+        status_of: &dyn Fn(&str) -> Option<PaneState>,
         deliver: &mut dyn FnMut(&Item) -> Result<(), String>,
     ) -> Vec<Event> {
         let mut events = Vec::new();
@@ -229,8 +244,8 @@ impl Drainer {
             if blocked_panes.contains(&item.pane) {
                 continue;
             }
-            let status = status_of(&item.pane);
-            let Some(status) = status else {
+            let state = status_of(&item.pane);
+            let Some((status, agent)) = state else {
                 let _ = std::fs::remove_file(&path);
                 events.push(Event::Dropped(item, "the agent is gone".into()));
                 continue;
@@ -239,7 +254,11 @@ impl Drainer {
                 .last_delivery_ms
                 .get(&item.pane)
                 .is_none_or(|t| now_ms.saturating_sub(*t) >= settle_ms);
-            if !(status_matches("idle", &status) && settled) {
+            // Idle agents take the next message; so do working ones whose kind
+            // accepts typed input mid-turn. Blocked ones never do.
+            let ready = status_matches("idle", &status)
+                || (status == "working" && !must_wait(&status, agent.as_deref(), cfg));
+            if !(ready && settled) {
                 blocked_panes.push(item.pane.clone());
                 continue;
             }
@@ -304,7 +323,7 @@ pub(crate) fn run_drainer(session: String) -> ! {
             agents
                 .iter()
                 .find(|a| a.pane_id == pane)
-                .map(|a| a.status.clone())
+                .map(|a| (a.status.clone(), a.agent.clone()))
         };
         let settle_ms = msg_cfg.min_gap_secs.saturating_mul(1000).max(SETTLE_MS);
         let events = drainer.pass_with_settle(
@@ -312,6 +331,7 @@ pub(crate) fn run_drainer(session: String) -> ! {
             &session,
             now_ms(),
             settle_ms,
+            &msg_cfg,
             &status_of,
             &mut |item| crate::msg_cmd::deliver_queued(item),
         );
@@ -334,6 +354,10 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    fn st(status: &str, agent: Option<&str>) -> Option<PaneState> {
+        Some((status.to_string(), agent.map(str::to_string)))
     }
 
     fn put(root: &Path, ms: u64, pane: &str, text: &str) -> Item {
@@ -383,7 +407,7 @@ mod tests {
         put(&root, 1_002, "p2", "busy-one");
         let mut d = Drainer::default();
         let sent: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let status = |pane: &str| Some(if pane == "p1" { "idle" } else { "working" }.to_string());
+        let status = |pane: &str| st(if pane == "p1" { "idle" } else { "working" }, None);
         let mut deliver = |i: &Item| {
             sent.borrow_mut().push(i.text.clone());
             Ok(())
@@ -407,7 +431,7 @@ mod tests {
         put(&root, 1_000, "p1", "one");
         put(&root, 1_001, "p1", "two");
         let mut d = Drainer::default();
-        let status = |_: &str| Some("idle".to_string());
+        let status = |_: &str| st("idle", None);
         let mut fail = |_: &Item| Err("agent_blocked dialog".to_string());
         assert!(d.pass(&root, "s", 5_000, &status, &mut fail).is_empty());
         assert_eq!(list(&root).len(), 2);
@@ -428,7 +452,7 @@ mod tests {
         let fresh = EXPIRY_SECS * 1000 + 1_000;
         put(&root, fresh, "p1", "new");
         let mut d = Drainer::default();
-        let status = |_: &str| Some("working".to_string());
+        let status = |_: &str| st("working", None);
         let mut never = |_: &Item| -> Result<(), String> { panic!("working agent") };
         let ev = d.pass(&root, "s", fresh + 1, &status, &mut never);
         assert_eq!(ev.len(), 1);
@@ -440,6 +464,52 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(list(&root).len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn working_agents_get_messages_only_for_kinds_that_take_input() {
+        let cfg = MsgConfig::default();
+        let run = |status: &'static str, agent: Option<&'static str>| {
+            let root = scratch("working");
+            put(&root, 1_000, "p1", "hi");
+            let mut d = Drainer::default();
+            let sent = RefCell::new(0);
+            let mut deliver = |_: &Item| {
+                *sent.borrow_mut() += 1;
+                Ok(())
+            };
+            let status_of = move |_: &str| st(status, agent);
+            d.pass_with_settle(&root, "s", 50_000, 10_000, &cfg, &status_of, &mut deliver);
+            let _ = std::fs::remove_dir_all(&root);
+            sent.into_inner()
+        };
+        assert_eq!(run("working", Some("claude")), 1);
+        assert_eq!(run("working", Some("codex")), 1);
+        assert_eq!(run("working", Some("devin")), 0);
+        assert_eq!(run("working", None), 0);
+        assert_eq!(run("blocked", Some("claude")), 0);
+        assert_eq!(run("idle", Some("devin")), 1);
+    }
+
+    #[test]
+    fn working_delivery_still_respects_the_settle_window() {
+        let root = scratch("working-settle");
+        put(&root, 1_000, "p1", "one");
+        put(&root, 1_001, "p1", "two");
+        let cfg = MsgConfig::default();
+        let mut d = Drainer::default();
+        let sent: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let mut deliver = |i: &Item| {
+            sent.borrow_mut().push(i.text.clone());
+            Ok(())
+        };
+        let status_of = |_: &str| st("working", Some("claude"));
+        d.pass_with_settle(&root, "s", 10_000, 10_000, &cfg, &status_of, &mut deliver);
+        d.pass_with_settle(&root, "s", 12_000, 10_000, &cfg, &status_of, &mut deliver);
+        assert_eq!(*sent.borrow(), ["one"], "one message per settle window");
+        d.pass_with_settle(&root, "s", 21_000, 10_000, &cfg, &status_of, &mut deliver);
+        assert_eq!(*sent.borrow(), ["one", "two"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -463,6 +533,14 @@ mod tests {
         assert!(status_matches("blocked", "blocked"));
         assert!(!status_matches("blocked", "idle"));
         assert!(status_matches("any", "unknown"));
-        assert!(must_wait("working") && must_wait("blocked") && !must_wait("idle"));
+        let cfg = MsgConfig::default();
+        assert!(must_wait("working", Some("devin"), &cfg));
+        assert!(must_wait("working", None, &cfg));
+        assert!(!must_wait("working", Some("claude"), &cfg));
+        assert!(!must_wait("working", Some("Codex"), &cfg));
+        assert!(must_wait("blocked", Some("claude"), &cfg));
+        assert!(!must_wait("idle", Some("devin"), &cfg));
+        let none = MsgConfig { deliver_while_working: vec![], ..MsgConfig::default() };
+        assert!(must_wait("working", Some("claude"), &none));
     }
 }

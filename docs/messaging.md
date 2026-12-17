@@ -35,7 +35,7 @@ klark msg reply "done, 3 comments"                                     # answer 
 - Options go before the address. Everything after it is the message, word for word.
 - `--wait <secs>` sends only once the agent is idle: not working, and not showing a dialog. If it is still busy after `<secs>` seconds, the send fails.
 - `klark msg reply` queues the same way (a busy or blocked target gets `queued <id>`, not an error); `reply --now` types it immediately.
-- A message to a working or blocked agent is queued, not typed into a turn or onto a dialog: `send` prints `queued <id>` and the session's server types it when the agent is idle, in order, one at a time. The queue is durable and a message not delivered within 24 hours expires, with a note in `klark msg log`. `--now` types immediately.
+- A message to a working Claude Code or Codex agent is typed at once: their TUI holds it and takes it at the next step. Which kinds do this is `[msg] deliver_while_working = ["claude", "codex"]` in `config.toml` (an empty list queues for everyone). A message to a blocked agent, or to a working agent of any other kind, is queued, not typed into a turn or onto a dialog: `send` prints `queued <id>` and the session's server types it when the agent is idle, in order, one at a time. A busy prompt or a person typing also queues it instead of holding the sender. The queue is durable and a message not delivered within 24 hours expires, with a note in `klark msg log`. `--now` types immediately.
 - **Your typing is safe.** If the person has a half-typed prompt in the target pane, klark lifts that draft and sends the message on its own. It then puts the draft back, unsent.
 - Long messages get a longer pause before Enter. A prompt that didn't submit is entered again.
 
