@@ -34,6 +34,9 @@ pub struct UpdateConfig {
     pub channel: UpdateChannelConfig,
     pub version_check: bool,
     pub manifest_check: bool,
+    /// When a background check finds a newer release, install it and live-hand-off running
+    /// servers automatically.
+    pub auto_install: bool,
 }
 
 impl Default for UpdateConfig {
@@ -42,6 +45,7 @@ impl Default for UpdateConfig {
             channel: default_update_channel(),
             version_check: true,
             manifest_check: true,
+            auto_install: true,
         }
     }
 }
@@ -1834,14 +1838,17 @@ mod tests {
         assert_eq!(default_config.update.channel, default_update_channel());
         assert!(default_config.update.version_check);
         assert!(default_config.update.manifest_check);
+        assert!(default_config.update.auto_install);
 
         let toml = r#"
 [update]
 channel = "preview"
 version_check = false
 manifest_check = false
+auto_install = false
 "#;
         let config: Config = toml::from_str(toml).unwrap();
+        assert!(!config.update.auto_install);
         assert_eq!(config.update.channel, UpdateChannelConfig::Preview);
         assert_eq!(config.update.channel.as_str(), "preview");
         assert!(!config.update.version_check);
