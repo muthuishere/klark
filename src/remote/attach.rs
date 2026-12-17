@@ -3679,6 +3679,16 @@ fn sanitize_path_component(input: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn update_manifest_urls_stay_on_the_klark_repo() {
+        for url in [STABLE_UPDATE_MANIFEST_URL, PREVIEW_UPDATE_MANIFEST_URL] {
+            assert!(
+                url.starts_with("https://github.com/muthuishere/klark/"),
+                "{url}"
+            );
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     #[ignore = "requires a private loopback OpenSSH fixture"]

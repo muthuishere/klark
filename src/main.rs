@@ -151,6 +151,12 @@ const DEFAULT_CONFIG: &str = r##"# klark configuration
 # Check the klark GitHub repository for remote agent-detection manifest updates in the background.
 # manifest_check = true
 
+# When a background check finds a newer klark release, download it, install it, and
+# live-hand-off every running session to the new binary (panes and agents keep running).
+# Skipped for Homebrew/Nix/mise installs and when any running server cannot hand off;
+# the update notice is still shown. Set to false to only be notified.
+# auto_install = true
+
 [keys]
 # Prefix key to enter prefix mode (default: "ctrl+b")
 # Examples: "ctrl+b", "f12", "esc", "-"
@@ -833,10 +839,20 @@ fn main() -> io::Result<()> {
             }
             Err(err) => {
                 eprintln!("{err}");
-                eprintln!("usage: klark update [--handoff]");
+                eprintln!("{}", update::UPDATE_USAGE);
                 std::process::exit(2);
             }
         };
+        if options.check {
+            match update::check_for_update() {
+                Ok(false) => std::process::exit(0),
+                Ok(true) => std::process::exit(update::UPDATE_AVAILABLE_EXIT_CODE),
+                Err(e) => {
+                    eprintln!("update check failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         match update::self_update(options) {
             Ok(_) => return Ok(()),
             Err(e) => {

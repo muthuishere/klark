@@ -26,7 +26,6 @@ const STABLE_UPDATE_MANIFEST_URL: &str =
     "https://github.com/muthuishere/klark/releases/latest/download/latest.json";
 const PREVIEW_UPDATE_MANIFEST_URL: &str =
     "https://github.com/muthuishere/klark/releases/latest/download/preview.json";
-const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/klark.json";
 const KLARK_UPDATE_COMMAND: &str = "klark update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade klark";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade klark";
@@ -255,16 +254,6 @@ struct PreviewBuildMetadata {
     protocol: u32,
     endpoint_generation: Option<u32>,
     assets: BTreeMap<String, AssetRef>,
-}
-
-#[derive(Deserialize)]
-struct HomebrewFormula {
-    versions: HomebrewFormulaVersions,
-}
-
-#[derive(Deserialize)]
-struct HomebrewFormulaVersions {
-    stable: String,
 }
 
 impl UpdateManifest {
@@ -602,53 +591,6 @@ fn check_latest() -> Result<Option<ReleaseInfo>, String> {
     Ok(release)
 }
 
-fn parse_homebrew_formula_stable_version(input: &[u8]) -> Result<Version, String> {
-    let formula: HomebrewFormula = serde_json::from_slice(input)
-        .map_err(|e| format!("failed to parse Homebrew formula JSON: {e}"))?;
-    Version::parse(&formula.versions.stable).ok_or_else(|| {
-        format!(
-            "invalid stable version in Homebrew formula JSON: {}",
-            formula.versions.stable
-        )
-    })
-}
-
-fn homebrew_update_from_formula_json(
-    input: &[u8],
-    current: &Version,
-) -> Result<Option<Version>, String> {
-    let latest = parse_homebrew_formula_stable_version(input)?;
-    if &latest <= current {
-        return Ok(None);
-    }
-
-    Ok(Some(latest))
-}
-
-fn check_homebrew_latest() -> Result<Option<Version>, String> {
-    let current = Version::current();
-
-    let output = crate::noninteractive_process::curl_command()
-        .args([
-            "-sfL",
-            "--retry",
-            "2",
-            "--connect-timeout",
-            "5",
-            "--max-time",
-            "10",
-            HOMEBREW_FORMULA_API_URL,
-        ])
-        .output()
-        .map_err(|e| format!("curl failed: {e}"))?;
-
-    if !output.status.success() {
-        return Err("failed to fetch Homebrew formula JSON".into());
-    }
-
-    homebrew_update_from_formula_json(&output.stdout, &current)
-}
-
 // ---------------------------------------------------------------------------
 // Download + install
 // ---------------------------------------------------------------------------
@@ -931,6 +873,11 @@ impl RunningServerUpdatePlan {
         &self.target.socket_path
     }
 
+    /// The server runs a different version than `release` (the installed binary after update).
+    fn is_outdated(&self, release: &ReleaseInfo) -> bool {
+        self.server.version.as_deref() != Some(release.label())
+    }
+
     fn stop_command(&self) -> String {
         self.target.stop_command.clone()
     }
@@ -1152,9 +1099,30 @@ fn target_client_protocol_server_is_running() -> Result<bool, String> {
     }))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) const UPDATE_USAGE: &str = "usage: klark update [--check] [--yes] [--stop-servers]\n\n  --check         report whether an update is available; change nothing\n                  (exit 0 when up to date, 10 when an update is available)\n  --yes, -y       no prompts; install and live-hand-off every running session\n  --stop-servers  stop (not hand off) running servers; kills their panes, asks first\n  --handoff       accepted for compatibility; live handoff is the default";
+
+/// Exit code of `klark update --check` when a binary or running-server update is available.
+pub(crate) const UPDATE_AVAILABLE_EXIT_CODE: i32 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SelfUpdateOptions {
+    /// Hand running servers to the new binary (default). When false, outdated servers are
+    /// stopped after an explicit confirmation (`--stop-servers`).
     pub(crate) live_handoff: bool,
+    /// Never prompt.
+    pub(crate) yes: bool,
+    /// Only report; change nothing.
+    pub(crate) check: bool,
+}
+
+impl Default for SelfUpdateOptions {
+    fn default() -> Self {
+        Self {
+            live_handoff: true,
+            yes: false,
+            check: false,
+        }
+    }
 }
 
 pub(crate) fn parse_self_update_args(args: &[String]) -> Result<SelfUpdateOptions, String> {
@@ -1162,62 +1130,22 @@ pub(crate) fn parse_self_update_args(args: &[String]) -> Result<SelfUpdateOption
     for arg in args {
         match arg.as_str() {
             "--handoff" => options.live_handoff = true,
+            "--stop-servers" => options.live_handoff = false,
+            "--yes" | "-y" => options.yes = true,
+            "--check" => options.check = true,
             "--help" | "-h" => {
-                return Err("usage: klark update [--handoff]".to_string());
+                return Err(UPDATE_USAGE.to_string());
             }
             _ => return Err(format!("unknown update option: {arg}")),
         }
     }
-    Ok(options)
-}
-
-#[cfg(not(windows))]
-fn prompt_to_stop_old_servers_before_update(
-    plans: &[RunningServerUpdatePlan],
-    release: &ReleaseInfo,
-) -> Result<bool, String> {
-    if !io::stdin().is_terminal() {
+    if options.yes && !options.live_handoff {
         return Err(
-            "one or more Klark sessions must stop for this update. Stop running Klark sessions when ready, then run `klark update` again from an interactive terminal."
+            "--stop-servers needs an interactive confirmation and cannot be combined with --yes"
                 .to_string(),
         );
     }
-
-    eprintln!(
-        "Running sessions that must stop to use {}:",
-        release.label()
-    );
-    for plan in plans {
-        eprintln!(
-            "  {}: server v{}",
-            plan.label(),
-            version_label(plan.server.version.as_deref())
-        );
-    }
-    eprintln!();
-    eprintln!("If you choose no, these sessions keep using the old server until you stop them.");
-    eprintln!("Stop the old server after installing? Stopping exits pane processes.");
-
-    loop {
-        eprint!("stop after installing? [y/N] ");
-        io::stderr()
-            .flush()
-            .map_err(|e| format!("failed to flush prompt: {e}"))?;
-
-        let mut input = String::new();
-        let read = io::stdin()
-            .read_line(&mut input)
-            .map_err(|e| format!("failed to read prompt response: {e}"))?;
-        if read == 0 {
-            return Ok(false);
-        }
-
-        match input.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => return Ok(true),
-            "" | "n" | "no" => return Ok(false),
-            _ => eprintln!("please answer y or n"),
-        }
-    }
+    Ok(options)
 }
 
 #[cfg(not(windows))]
@@ -1242,30 +1170,12 @@ fn confirm_running_server_update_action(
             .collect());
     }
 
-    let handoff_unsupported_requiring_update: Vec<&RunningServerUpdatePlan> = plans
-        .iter()
-        .filter(|plan| !server_supports_live_handoff(&plan.server) && plan.requires_server_restart)
-        .collect();
-
-    let stop_unsupported = if handoff_unsupported_requiring_update.is_empty() {
-        false
-    } else {
-        let owned: Vec<RunningServerUpdatePlan> = handoff_unsupported_requiring_update
-            .iter()
-            .map(|plan| (*plan).clone())
-            .collect();
-        prompt_to_stop_old_servers_before_update(&owned, release)?
-    };
-
+    // Live handoff mode never stops a server: one that cannot hand off is left running and
+    // reported with the command to restart it by hand.
     let mut decisions = Vec::new();
     for plan in plans {
-        let action = if server_supports_live_handoff(&plan.server) {
+        let action = if server_supports_live_handoff(&plan.server) && plan.is_outdated(release) {
             RunningServerUpdateAction::LiveHandoff
-        } else if !server_supports_live_handoff(&plan.server)
-            && plan.requires_server_restart
-            && stop_unsupported
-        {
-            RunningServerUpdateAction::StopOldServer
         } else {
             RunningServerUpdateAction::None
         };
@@ -1401,19 +1311,27 @@ fn live_handoff_running_server_for_update(
     release: &ReleaseInfo,
     updated_exe: &Path,
 ) -> Result<(), String> {
-    eprintln!(
-        "asking {} {} to hand off live panes to the updated server...",
-        plan.target_noun(),
-        plan.label()
+    eprint!(
+        "handing off {} (v{} -> v{})... ",
+        plan.label(),
+        version_label(plan.server.version.as_deref()),
+        release.label()
     );
-    live_handoff_server_via_api_for_update_at(plan.socket_path(), updated_exe, release)?;
-    wait_for_server_handoff_at(plan.socket_path(), SERVER_HANDOFF_CONFIRM_TIMEOUT, release)?;
-    eprintln!(
-        "live handoff complete for {} {}; pane processes should still be running.",
-        plan.target_noun(),
-        plan.label()
-    );
-    Ok(())
+    let _ = io::stderr().flush();
+    let result =
+        live_handoff_server_via_api_for_update_at(plan.socket_path(), updated_exe, release)
+            .and_then(|()| {
+                wait_for_server_handoff_at(
+                    plan.socket_path(),
+                    SERVER_HANDOFF_CONFIRM_TIMEOUT,
+                    release,
+                )
+            });
+    match &result {
+        Ok(()) => eprintln!("done, panes kept"),
+        Err(_) => eprintln!("failed"),
+    }
+    result
 }
 
 #[cfg(not(windows))]
@@ -1459,7 +1377,7 @@ fn prompt_to_stop_old_server_after_failed_handoff(
     );
     eprintln!("stopping the old server will exit its pane processes.");
 
-    if !io::stdin().is_terminal() {
+    if !io::stdin().is_terminal() || ASSUME_YES.load(std::sync::atomic::Ordering::SeqCst) {
         eprintln!(
             "not stopping the old server from a non-interactive update; run `{}` when you are ready.",
             plan.stop_command()
@@ -1788,7 +1706,9 @@ fn apply_running_session_update_decisions(
 
     for decision in decisions {
         let outcome = match decision.action {
-            RunningServerUpdateAction::None if decision.plan.requires_server_restart => {
+            RunningServerUpdateAction::None
+                if decision.plan.requires_server_restart || decision.plan.is_outdated(release) =>
+            {
                 RunningServerUpdateOutcome::RestartDeferred
             }
             RunningServerUpdateAction::None => RunningServerUpdateOutcome::CompatibleServerKept,
@@ -2183,10 +2103,6 @@ fn preserve_preview_channel_for_install(
 
 /// Manual self-update command (`klark update`).
 pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
-    if !cfg!(test) {
-        let _ = options;
-        return Err("self-update is disabled in klark; rebuild or reinstall from source".into());
-    }
     let channel = UpdateChannel::configured();
 
     if is_homebrew_managed_install() {
@@ -2222,6 +2138,21 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
         );
     }
 
+    #[cfg(not(windows))]
+    {
+        self_update_unix(options, channel)
+    }
+    #[cfg(windows)]
+    {
+        self_update_windows(options, channel)
+    }
+}
+
+#[cfg(windows)]
+fn self_update_windows(
+    options: SelfUpdateOptions,
+    channel: UpdateChannel,
+) -> Result<Version, String> {
     if running_inside_klark() {
         return Err("run `klark update` outside klark after detaching from the session".into());
     }
@@ -2275,42 +2206,388 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
         print_saved_machine_update_notice();
     }
 
-    #[cfg(not(windows))]
-    {
-        let running_server_plans = plan_running_server_updates(&release)?;
-        let server_update_decisions =
-            confirm_running_server_update_action(running_server_plans, &release, options)?;
+    Ok(release.version)
+}
 
-        eprintln!("downloading {}...", release.label());
+/// Set for `klark update --yes`: nothing may prompt, and a failed handoff never stops a server.
+#[cfg(not(windows))]
+static ASSUME_YES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The installed binary described as a release, so running servers can be compared with it
+/// and handed to it when no newer release exists.
+#[cfg(not(windows))]
+fn installed_release() -> ReleaseInfo {
+    ReleaseInfo {
+        version: Version::current(),
+        identity: crate::build_info::version(),
+        channel: if crate::build_info::is_preview() {
+            UpdateChannel::Preview
+        } else {
+            UpdateChannel::Stable
+        },
+        build_id: crate::build_info::build_id().map(str::to_string),
+        commit: None,
+        target_protocol: Some(crate::protocol::PROTOCOL_VERSION),
+        target_endpoint_generation: Some(crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION),
+        download_url: String::new(),
+        sha256: None,
+        notes_body: String::new(),
+    }
+}
+
+#[cfg(not(windows))]
+fn count_noun(count: usize) -> String {
+    if count == 1 {
+        "1 session".to_string()
+    } else {
+        format!("{count} sessions")
+    }
+}
+
+/// One yes/no confirmation, default yes. Non-interactive stdin proceeds (live handoff is safe).
+#[cfg(not(windows))]
+fn confirm_default_yes(question: &str) -> Result<bool, String> {
+    if !io::stdin().is_terminal() {
+        return Ok(true);
+    }
+    loop {
+        eprint!("{question} [Y/n] ");
+        io::stderr()
+            .flush()
+            .map_err(|e| format!("failed to flush prompt: {e}"))?;
+        let mut input = String::new();
+        let read = io::stdin()
+            .read_line(&mut input)
+            .map_err(|e| format!("failed to read prompt response: {e}"))?;
+        if read == 0 {
+            return Ok(false);
+        }
+        match input.trim().to_ascii_lowercase().as_str() {
+            "" | "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => eprintln!("please answer y or n"),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn self_update_unix(options: SelfUpdateOptions, channel: UpdateChannel) -> Result<Version, String> {
+    ASSUME_YES.store(options.yes, std::sync::atomic::Ordering::SeqCst);
+    let current = Version::current();
+    let installed = crate::build_info::version();
+
+    eprintln!("checking {} channel for updates...", channel.as_str());
+    let newer = check_latest()?;
+    let binary_update = newer.is_some();
+    let release = match newer {
+        Some(release) => {
+            eprintln!("klark {installed}; latest {}", release.label());
+            eprintln!(
+                "update available: {} (you have {installed})",
+                release.label()
+            );
+            release
+        }
+        None => {
+            eprintln!("klark {installed}; latest {installed}");
+            installed_release()
+        }
+    };
+
+    if !options.live_handoff && running_inside_klark() {
+        return Err(
+            "stopping servers from inside klark would end this pane; run `klark update --stop-servers` outside klark, or drop --stop-servers to hand sessions off live".into(),
+        );
+    }
+
+    let plans = plan_running_server_updates(&release)?;
+    let total = plans.len();
+    let outdated = plans
+        .iter()
+        .filter(|plan| plan.is_outdated(&release))
+        .count();
+
+    if !binary_update && outdated == 0 {
+        if total == 0 {
+            eprintln!("already up to date ({installed})");
+        } else {
+            eprintln!(
+                "already up to date, all {} on {installed}",
+                count_noun(total)
+            );
+        }
+        return Ok(current);
+    }
+    if !binary_update {
+        eprintln!(
+            "klark {installed} is installed, but {outdated} of {} still run an older server",
+            count_noun(total)
+        );
+    }
+
+    if binary_update {
+        if let Some(commit) = &release.commit {
+            tracing::info!(commit = %commit, build_id = ?release.build_id, "selected preview update build");
+        }
+        if let Err(e) = crate::release_notes::save_pending(release.label(), &release.notes_body) {
+            tracing::warn!("failed to save pending release notes: {e}");
+        }
+    }
+
+    let decisions = confirm_running_server_update_action(plans, &release, options)?;
+    let handoffs = decisions
+        .iter()
+        .filter(|decision| decision.action == RunningServerUpdateAction::LiveHandoff)
+        .count();
+
+    if options.live_handoff && !options.yes {
+        let question = match (binary_update, handoffs) {
+            (true, 0) => format!("install {}?", release.label()),
+            (true, n) => format!(
+                "install {} and hand off {}?",
+                release.label(),
+                count_noun(n)
+            ),
+            (false, n) => format!("hand off {} to {}?", count_noun(n), release.label()),
+        };
+        if !confirm_default_yes(&question)? {
+            eprintln!("klark was not updated.");
+            return Ok(current);
+        }
+    }
+
+    let updated_exe = if binary_update {
+        eprintln!("installing {}...", release.label());
         let downloaded_update = download_update(&release)?;
         let updated_exe = downloaded_update.current_exe.clone();
-        eprintln!("downloaded {}", release.label());
-        if !options.live_handoff
-            && !prompt_to_complete_plain_update(&server_update_decisions, &release)?
-        {
+        if !options.live_handoff && !prompt_to_complete_plain_update(&decisions, &release)? {
             eprintln!("Klark was not updated.");
             eprintln!("Stop running Klark sessions when ready, then run `klark update` again.");
             return Ok(current);
         }
         install_downloaded_update(downloaded_update)?;
         eprintln!("installed {}", release.label());
-        let server_update_decisions = if options.live_handoff {
-            server_update_decisions
-        } else {
-            mark_plain_update_stop_decisions(server_update_decisions)
-        };
-        let server_update_outcomes = apply_running_session_update_decisions(
-            &release,
-            &updated_exe,
-            server_update_decisions,
-        )?;
-        print_outdated_integration_notice_with_updated_binary(&updated_exe);
+        updated_exe
+    } else {
+        if !options.live_handoff && !prompt_to_complete_plain_update(&decisions, &release)? {
+            eprintln!("Klark was not updated.");
+            eprintln!("Stop running Klark sessions when ready, then run `klark update` again.");
+            return Ok(current);
+        }
+        env::current_exe().map_err(|e| format!("can't find current binary: {e}"))?
+    };
 
-        print_running_session_update_outcomes(&server_update_outcomes, &release);
-        print_saved_machine_update_notice();
+    let decisions = if options.live_handoff {
+        decisions
+    } else {
+        mark_plain_update_stop_decisions(decisions)
+    };
+    let outcomes = apply_running_session_update_decisions(&release, &updated_exe, decisions)?;
+    if binary_update {
+        print_outdated_integration_notice_with_updated_binary(&updated_exe);
+    }
+    print_running_session_update_outcomes(&outcomes, &release);
+    print_saved_machine_update_notice();
+    Ok(release.version)
+}
+
+/// `klark update --check`: report whether a binary or running-server update is available and
+/// change nothing. Returns true when one is.
+pub fn check_for_update() -> Result<bool, String> {
+    let installed = crate::build_info::version();
+    let newer = check_latest()?;
+    let mut available = newer.is_some();
+    match &newer {
+        Some(release) => {
+            println!("klark {installed}; latest {}", release.label());
+            println!(
+                "update available: {} (you have {installed})",
+                release.label()
+            );
+        }
+        None => println!("klark {installed}; latest {installed}"),
     }
 
-    Ok(release.version)
+    #[cfg(not(windows))]
+    {
+        let release = newer.unwrap_or_else(installed_release);
+        match plan_running_server_updates(&release) {
+            Ok(plans) => {
+                let total = plans.len();
+                let mut outdated = 0;
+                for plan in plans.iter().filter(|plan| plan.is_outdated(&release)) {
+                    outdated += 1;
+                    let how = if server_supports_live_handoff(&plan.server) {
+                        "live handoff available".to_string()
+                    } else {
+                        format!("cannot hand off; restart it with `{}`", plan.stop_command())
+                    };
+                    println!(
+                        "{} {} runs v{} ({how})",
+                        plan.target_noun(),
+                        plan.label(),
+                        version_label(plan.server.version.as_deref())
+                    );
+                }
+                if outdated > 0 {
+                    available = true;
+                    println!(
+                        "{outdated} of {} running an older server than {}",
+                        count_noun(total),
+                        release.label()
+                    );
+                } else if !available && total > 0 {
+                    println!("all {} on {installed}", count_noun(total));
+                }
+            }
+            Err(err) => eprintln!("could not inspect running sessions: {err}"),
+        }
+    }
+
+    if available {
+        println!("run `klark update` to install it");
+    } else {
+        println!("already up to date");
+    }
+    Ok(available)
+}
+
+/// True when every running server answers its status API and supports live handoff, so an
+/// automatic update cannot strand a session. No running servers counts as true.
+#[cfg(not(windows))]
+fn all_running_servers_support_live_handoff() -> bool {
+    let Ok(sessions) = crate::session::list_sessions() else {
+        return false;
+    };
+    sessions
+        .into_iter()
+        .filter(|session| session.running)
+        .all(|session| {
+            matches!(
+                crate::api::read_runtime_status_at(
+                    Path::new(&session.socket_path),
+                    SERVER_STOP_RESPONSE_TIMEOUT,
+                ),
+                Ok(Some(status)) if server_supports_live_handoff(&status)
+            )
+        })
+}
+
+const AUTO_INSTALL_LOCK_FILE: &str = "auto-update.lock";
+const AUTO_INSTALL_LOCK_BUSY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const AUTO_INSTALL_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Claim the machine-wide auto-install lock for `version`. Several session servers run the
+/// background check; only one may start an install. A claim blocks others while it is fresh,
+/// and the same version is not retried for a day after an attempt.
+fn claim_auto_install_lock(state_dir: &Path, version: &str) -> bool {
+    use std::io::Write as _;
+    let path = state_dir.join(AUTO_INSTALL_LOCK_FILE);
+    if fs::create_dir_all(state_dir).is_err() {
+        return false;
+    }
+    if let Ok(meta) = fs::metadata(&path) {
+        let age = meta
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .unwrap_or_default();
+        let same_version = fs::read_to_string(&path)
+            .map(|content| content.trim() == version)
+            .unwrap_or(false);
+        if age < AUTO_INSTALL_LOCK_BUSY || (same_version && age < AUTO_INSTALL_RETRY_AFTER) {
+            return false;
+        }
+        let _ = fs::remove_file(&path);
+    }
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut file) => file.write_all(version.as_bytes()).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// Start `klark update --yes` in a detached session of its own, so it outlives this server
+/// being replaced by the live handoff it performs.
+#[cfg(unix)]
+fn spawn_detached_update() -> Result<(), String> {
+    use std::os::unix::process::CommandExt as _;
+    use std::process::Stdio;
+
+    let mut exe = env::current_exe().map_err(|e| format!("can't find current binary: {e}"))?;
+    if let Some(stripped) = exe.to_string_lossy().strip_suffix(" (deleted)") {
+        exe = PathBuf::from(stripped.to_string());
+    }
+    let mut command = Command::new(exe);
+    command
+        .args(["update", "--yes"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for (key, _) in env::vars_os() {
+        if key.to_string_lossy().starts_with("KLARK_") {
+            command.env_remove(key);
+        }
+    }
+    // SAFETY: setsid is async-signal-safe and runs in the forked child before exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("failed to start klark update: {e}"))?;
+    std::thread::spawn(move || match child.wait() {
+        Ok(status) => tracing::info!(%status, "automatic klark update finished"),
+        Err(err) => tracing::warn!(%err, "automatic klark update could not be awaited"),
+    });
+    Ok(())
+}
+
+/// Install a release the background check just found, when that is safe: auto_install is on,
+/// the install is not owned by a package manager, and every running server can live-hand-off.
+fn maybe_auto_install(version: &str) {
+    if !crate::config::Config::load().config.update.auto_install {
+        tracing::info!(version, "auto-update: auto_install is off, notice only");
+        return;
+    }
+    if is_homebrew_managed_install() || is_nix_managed_install() || is_mise_managed_install() {
+        tracing::info!(version, "auto-update: package-manager install, notice only");
+        return;
+    }
+    #[cfg(unix)]
+    {
+        if !all_running_servers_support_live_handoff() {
+            tracing::info!(
+                version,
+                "auto-update: a running server cannot hand off live, notice only"
+            );
+            return;
+        }
+        if !claim_auto_install_lock(&crate::config::state_dir(), version) {
+            tracing::info!(
+                version,
+                "auto-update: another install is running or was tried, skipping"
+            );
+            return;
+        }
+        match spawn_detached_update() {
+            Ok(()) => tracing::info!(version, "auto-update: started klark update --yes"),
+            Err(err) => tracing::warn!(version, %err, "auto-update: could not start install"),
+        }
+    }
+    #[cfg(not(unix))]
+    tracing::info!(
+        version,
+        "auto-update: automatic install is not available on this platform"
+    );
 }
 
 fn print_saved_machine_update_notice() {
@@ -2454,14 +2731,10 @@ pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
     }
 
     let configured_channel = UpdateChannel::configured();
-    if is_homebrew_managed_install() {
-        if configured_channel == UpdateChannel::Preview {
-            crate::logging::update_check_failed(
-                "preview channel is not available for Homebrew installs",
-            );
-            return;
-        }
-        auto_update_homebrew(events);
+    if is_homebrew_managed_install() && configured_channel == UpdateChannel::Preview {
+        crate::logging::update_check_failed(
+            "preview channel is not available for Homebrew installs",
+        );
         return;
     }
 
@@ -2506,53 +2779,8 @@ pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
         version: release.label().to_string(),
         install_command: update_install_command().to_string(),
     });
-}
 
-fn auto_update_homebrew(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
-    let version = match check_homebrew_latest() {
-        Ok(Some(version)) => version,
-        Ok(None) => return,
-        Err(err) => {
-            crate::logging::update_check_failed(&err);
-            return;
-        }
-    };
-
-    crate::logging::update_available(&version.to_string());
-    let notes_body = homebrew_release_notes_body(&version);
-    if let Err(e) = crate::release_notes::save_pending(&version.to_string(), &notes_body) {
-        tracing::warn!("failed to save pending release notes: {e}");
-    }
-
-    tracing::info!(
-        "auto-update check: v{} available through Homebrew, waiting for explicit install",
-        version
-    );
-
-    let _ = events.blocking_send(crate::events::AppEvent::UpdateReady {
-        version: version.to_string(),
-        install_command: HOMEBREW_UPDATE_COMMAND.to_string(),
-    });
-}
-
-fn homebrew_release_notes_body(version: &Version) -> String {
-    let manifest = fetch_update_manifest().ok();
-    homebrew_release_notes_body_from_manifest(version, manifest.as_ref())
-}
-
-fn homebrew_release_notes_body_from_manifest(
-    version: &Version,
-    manifest: Option<&UpdateManifest>,
-) -> String {
-    if let Some(metadata) = manifest.and_then(|manifest| manifest.metadata_for_version(version)) {
-        let notes_body = metadata.notes_body();
-        if !notes_body.is_empty() {
-            handle_manifest_announcement(&version.to_string(), metadata.announcement.as_ref());
-            return notes_body;
-        }
-    }
-
-    format!("### Changed\n- v{version} is available through Homebrew.")
+    maybe_auto_install(release.label());
 }
 
 // ---------------------------------------------------------------------------
@@ -3187,69 +3415,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_homebrew_formula_stable_version_reads_versions_stable() {
-        let version = parse_homebrew_formula_stable_version(
-            br#"{"versions":{"stable":"0.5.10","head":"HEAD","bottle":true}}"#,
-        )
-        .unwrap();
-
-        assert_eq!(version, Version::parse("0.5.10").unwrap());
-    }
-
-    #[test]
-    fn homebrew_formula_update_uses_formula_stable_not_manifest_latest() {
-        let current = Version::parse("0.6.1").unwrap();
-        let update = homebrew_update_from_formula_json(
-            br#"{"versions":{"stable":"0.6.2","head":"HEAD","bottle":true}}"#,
-            &current,
-        )
-        .unwrap();
-
-        assert_eq!(update, Some(Version::parse("0.6.2").unwrap()));
-    }
-
-    #[test]
-    fn homebrew_formula_update_ignores_versions_that_are_not_newer() {
-        let current = Version::parse("0.6.2").unwrap();
-        let update = homebrew_update_from_formula_json(
-            br#"{"versions":{"stable":"0.6.2","head":"HEAD","bottle":true}}"#,
-            &current,
-        )
-        .unwrap();
-
-        assert_eq!(update, None);
-    }
-
-    #[test]
-    fn homebrew_release_notes_use_package_manager_guidance() {
-        let body =
-            homebrew_release_notes_body_from_manifest(&Version::parse("0.6.3").unwrap(), None);
-
-        assert_eq!(body, "### Changed\n- v0.6.3 is available through Homebrew.");
-    }
-
-    #[test]
-    fn homebrew_release_notes_can_use_manifest_metadata() {
-        let manifest: UpdateManifest = serde_json::from_str(
-            r####"{
-                "version": "0.6.3",
-                "protocol": 10,
-                "notes": "### Fixed\n- Brew notes",
-                "assets": {
-                    "linux-x86_64": "https://example.com/klark-linux-x86_64"
-                }
-            }"####,
-        )
-        .unwrap();
-        let body = homebrew_release_notes_body_from_manifest(
-            &Version::parse("0.6.3").unwrap(),
-            Some(&manifest),
-        );
-
-        assert_eq!(body, "### Fixed\n- Brew notes");
-    }
-
-    #[test]
     fn update_install_instruction_distinguishes_install_from_restart() {
         assert_eq!(
             update_install_instruction(KLARK_UPDATE_COMMAND),
@@ -3295,22 +3460,149 @@ mod tests {
         assert!(!running_inside_klark_env(Some("0")));
     }
 
+    fn test_plan(version: &str, live_handoff: bool) -> RunningServerUpdatePlan {
+        RunningServerUpdatePlan {
+            target: RunningUpdateTarget {
+                name: Some("work".to_string()),
+                label: "work".to_string(),
+                stop_command: "klark session stop work".to_string(),
+                attach_command: Some("klark session attach work".to_string()),
+                socket_path: crate::session::api_socket_path_for(Some("work")),
+                client_socket_path: crate::session::client_socket_path_for(Some("work")),
+                must_be_running: true,
+            },
+            requires_server_restart: true,
+            server: crate::api::RuntimeStatus {
+                version: Some(version.to_string()),
+                protocol: Some(22),
+                capabilities: Some(crate::api::schema::ServerCapabilities {
+                    live_handoff,
+                    detached_server_daemon: true,
+                    endpoint_protocol_generation: Some(
+                        crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION,
+                    ),
+                    surface_interest: true,
+                    health_check: true,
+                    ssh_agent_registration: false,
+                }),
+            },
+        }
+    }
+
     #[test]
-    fn self_update_args_gate_live_handoff() {
+    fn self_update_args_default_to_live_handoff() {
         assert_eq!(
             parse_self_update_args(&[]).unwrap(),
             SelfUpdateOptions {
-                live_handoff: false
+                live_handoff: true,
+                yes: false,
+                check: false
             }
         );
         assert_eq!(
             parse_self_update_args(&["--handoff".to_string()]).unwrap(),
-            SelfUpdateOptions { live_handoff: true }
+            SelfUpdateOptions::default()
         );
+        let parsed = parse_self_update_args(&["--yes".to_string(), "--check".to_string()]).unwrap();
+        assert!(parsed.yes && parsed.check && parsed.live_handoff);
+        assert!(
+            !parse_self_update_args(&["--stop-servers".to_string()])
+                .unwrap()
+                .live_handoff
+        );
+        assert!(parse_self_update_args(&["--stop-servers".to_string(), "-y".to_string()]).is_err());
         assert_eq!(
             parse_self_update_args(&["--unknown".to_string()]).unwrap_err(),
             "unknown update option: --unknown"
         );
+    }
+
+    #[test]
+    fn live_handoff_hands_off_only_outdated_capable_servers_and_never_stops() {
+        let release = fake_release("0.13.0", Some(22));
+        let decisions = confirm_running_server_update_action(
+            vec![
+                test_plan("0.12.1", true),
+                test_plan("0.13.0", true),
+                test_plan("0.9.0", false),
+            ],
+            &release,
+            SelfUpdateOptions::default(),
+        )
+        .unwrap();
+        let actions: Vec<_> = decisions.iter().map(|decision| decision.action).collect();
+        assert_eq!(
+            actions,
+            vec![
+                RunningServerUpdateAction::LiveHandoff,
+                RunningServerUpdateAction::None,
+                RunningServerUpdateAction::None,
+            ]
+        );
+        assert!(decisions[0].plan.is_outdated(&release));
+        assert!(!decisions[1].plan.is_outdated(&release));
+    }
+
+    #[test]
+    fn every_update_url_stays_on_the_klark_repo() {
+        for url in [STABLE_UPDATE_MANIFEST_URL, PREVIEW_UPDATE_MANIFEST_URL] {
+            assert!(
+                url.starts_with("https://github.com/muthuishere/klark/"),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn release_workflow_manifest_shape_resolves_a_release() {
+        let sha = |c: char| c.to_string().repeat(64);
+        let base = "https://github.com/muthuishere/klark/releases/download/v99.0.0";
+        let json = format!(
+            r#"{{"version":"99.0.0","notes":"klark 99.0.0","protocol":22,"endpoint_generation":1,
+            "assets":{{
+              "linux-x86_64":{{"url":"{base}/klark-linux-x86_64","sha256":"{a}"}},
+              "linux-aarch64":{{"url":"{base}/klark-linux-aarch64","sha256":"{b}"}},
+              "macos-aarch64":{{"url":"{base}/klark-macos-aarch64","sha256":"{c}"}},
+              "macos-x86_64":{{"url":"{base}/klark-macos-x86_64","sha256":"{d}"}}}}}}"#,
+            a = sha('a'),
+            b = sha('b'),
+            c = sha('c'),
+            d = sha('d'),
+        );
+        let manifest: UpdateManifest = serde_json::from_str(&json).unwrap();
+        for key in [
+            "linux-x86_64",
+            "linux-aarch64",
+            "macos-aarch64",
+            "macos-x86_64",
+        ] {
+            assert!(manifest.assets.contains_key(key), "{key}");
+        }
+        let mac = &manifest.assets["macos-aarch64"];
+        assert_eq!(mac.url, format!("{base}/klark-macos-aarch64"));
+        assert_eq!(mac.sha256.as_deref(), Some(sha('c').as_str()));
+
+        // The asset for the platform this test runs on resolves to a release.
+        let release = release_info_from_manifest(&manifest, &Version::current(), false)
+            .unwrap()
+            .unwrap();
+        let (os, arch) = platform_target();
+        assert_eq!(release.download_url, format!("{base}/klark-{os}-{arch}"));
+        assert!(release.sha256.is_some());
+        assert_eq!(release.label(), "99.0.0");
+    }
+
+    #[test]
+    fn auto_install_lock_admits_one_claimant_per_version() {
+        let dir = std::env::temp_dir().join(format!("klark-auto-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(claim_auto_install_lock(&dir, "0.14.0"));
+        assert!(!claim_auto_install_lock(&dir, "0.14.0"));
+        assert!(
+            !claim_auto_install_lock(&dir, "0.15.0"),
+            "fresh lock blocks others"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3436,6 +3728,7 @@ mod tests {
             &release,
             SelfUpdateOptions {
                 live_handoff: false,
+                ..SelfUpdateOptions::default()
             },
         )
         .unwrap();
@@ -3646,6 +3939,7 @@ mod tests {
             &release,
             SelfUpdateOptions {
                 live_handoff: false,
+                ..SelfUpdateOptions::default()
             },
         )
         .unwrap();
@@ -3694,6 +3988,7 @@ mod tests {
             &release,
             SelfUpdateOptions {
                 live_handoff: false,
+                ..SelfUpdateOptions::default()
             },
         )
         .unwrap();
