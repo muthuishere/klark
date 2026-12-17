@@ -2593,6 +2593,28 @@ mod tests {
     }
 
     #[test]
+    fn link_activation_joins_agent_hard_broken_url_from_either_row() {
+        let mut terminal = crate::ghostty::Terminal::new(40, 3, 1024).unwrap();
+        terminal.write(b"some words here https://x--all.\r\n  deemwar.com/mcp).");
+        for (col, row) in [(20, 0), (4, 1)] {
+            let target = terminal.viewport_link_target(col, row).unwrap().unwrap();
+            assert_eq!(
+                url_from_link_target(target).as_deref(),
+                Some("https://x--all.deemwar.com/mcp")
+            );
+            assert_eq!(
+                terminal
+                    .viewport_link_regions(col, row, url_byte_range)
+                    .unwrap()
+                    .iter()
+                    .map(|r| (r.row, r.start_col, r.end_col))
+                    .collect::<Vec<_>>(),
+                vec![(0, 16, 30), (1, 2, 16)]
+            );
+        }
+    }
+
+    #[test]
     fn link_activation_resolves_full_url_with_either_end_offscreen() {
         let url = "https://example.com/abcdefghijklmnopqrstuv";
         let mut terminal = crate::ghostty::Terminal::new(20, 2, 1024 * 1024).unwrap();

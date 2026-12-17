@@ -1367,9 +1367,179 @@ impl Terminal {
     }
 
     pub fn viewport_link_target(&self, x: u16, y: u32) -> Result<Option<LinkTarget>, Error> {
-        Ok(self
-            .viewport_link_selection(x, y)?
-            .map(|(target, _)| target))
+        Ok(match self.viewport_link_selection(x, y)? {
+            Some((LinkTarget::Text { text, clicked_byte }, Some(selection))) => {
+                let joined = self.join_hard_broken_link(&selection, text, clicked_byte)?;
+                Some(LinkTarget::Text {
+                    text: joined.text,
+                    clicked_byte: joined.clicked_byte,
+                })
+            }
+            other => other.map(|(target, _)| target),
+        })
+    }
+
+    /// Viewport position of a grid ref, or None when it is outside the viewport.
+    fn viewport_point_of(
+        &self,
+        grid_ref: &ffi::GhosttyGridRef,
+        rows: u16,
+    ) -> Result<Option<(u16, u32)>, Error> {
+        let mut out = ffi::GhosttyPointCoordinate::default();
+        let result = unsafe {
+            ffi::ghostty_terminal_point_from_grid_ref(
+                self.raw,
+                grid_ref,
+                ffi::GhosttyPointTag_GHOSTTY_POINT_TAG_VIEWPORT,
+                &mut out,
+            )
+        };
+        if result == ffi::GhosttyResult_GHOSTTY_NO_VALUE {
+            return Ok(None);
+        }
+        result.into_result()?;
+        // C viewport coordinates can extend below the visible viewport when
+        // scrolled up.
+        Ok((out.y < u32::from(rows)).then_some((out.x, out.y)))
+    }
+
+    fn link_row_soft_wrapped(&self, row: u32) -> Result<bool, Error> {
+        let grid_ref = self.grid_ref(ghostty_viewport_point(0, row))?;
+        Ok(grid_ref_wrap_state(&grid_ref)?.0)
+    }
+
+    fn link_row_cells(&self, row: u32, cols: u16) -> Result<Vec<LinkRowCell>, Error> {
+        let mut cell = self.grid_ref(ghostty_viewport_point(0, row))?;
+        let mut out = Vec::new();
+        for col in 0..cols {
+            cell.x = col;
+            if matches!(
+                grid_ref_wide(&cell)?,
+                CellWide::SpacerHead | CellWide::SpacerTail
+            ) {
+                continue;
+            }
+            let text = grid_ref_graphemes(&cell)?
+                .into_iter()
+                .filter_map(char::from_u32)
+                .collect();
+            out.push(LinkRowCell { col, text });
+        }
+        Ok(out)
+    }
+
+    /// Agent TUIs wrap their own text and emit hard line breaks, which Ghostty's
+    /// word selection does not join. Extend an http(s) token across adjacent
+    /// rows when the next row's leading run could not have fit on the row above.
+    fn join_hard_broken_link(
+        &self,
+        selection: &ffi::GhosttySelection,
+        text: String,
+        clicked_byte: usize,
+    ) -> Result<JoinedLink, Error> {
+        let mut joined = JoinedLink {
+            base_len: text.len(),
+            text,
+            clicked_byte,
+            before_len: 0,
+            before: Vec::new(),
+            after: Vec::new(),
+        };
+        let cols = self.cols()?;
+        let rows = self.rows()?;
+        if cols == 0 || rows == 0 {
+            return Ok(joined);
+        }
+        let start = self.viewport_point_of(&selection.start, rows)?;
+        let end = self.viewport_point_of(&selection.end, rows)?;
+        let mut head = joined.text.clone();
+        let mut before: Vec<LinkRowSegment> = Vec::new();
+        if !has_web_scheme(&head) {
+            let Some((mut col, mut row)) = start else {
+                return Ok(joined);
+            };
+            let mut found = false;
+            for _ in 0..LINK_JOIN_MAX_ROWS {
+                if row == 0 {
+                    break;
+                }
+                let cur = self.link_row_cells(row, cols)?;
+                let Some((lo, _)) = link_content_span(&cur) else {
+                    break;
+                };
+                let lead = link_leading_run(&cur, lo);
+                if cur[lo].col != col || lead == 0 {
+                    break;
+                }
+                if self.link_row_soft_wrapped(row - 1)? {
+                    break;
+                }
+                let prev = self.link_row_cells(row - 1, cols)?;
+                let Some((plo, phi)) = link_content_span(&prev) else {
+                    break;
+                };
+                let mut from = phi;
+                while from > plo && is_link_cell(&prev[from - 1]) {
+                    from -= 1;
+                }
+                if from == phi || !link_run_must_wrap(&prev[phi - 1], &cur[lo..], lead, cols) {
+                    break;
+                }
+                let segment = link_segment(&prev[from..phi], row - 1);
+                col = segment.start_col;
+                row -= 1;
+                head.insert_str(0, &segment.text);
+                before.push(segment);
+                if has_web_scheme(&head) {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Ok(joined);
+            }
+        }
+        let mut after: Vec<LinkRowSegment> = Vec::new();
+        if let Some((mut col, mut row)) = end {
+            for _ in 0..LINK_JOIN_MAX_ROWS {
+                if row + 1 >= u32::from(rows) {
+                    break;
+                }
+                if self.link_row_soft_wrapped(row)? {
+                    break;
+                }
+                let cur = self.link_row_cells(row, cols)?;
+                let Some((_, hi)) = link_content_span(&cur) else {
+                    break;
+                };
+                if col < cur[hi - 1].col {
+                    break;
+                }
+                let next = self.link_row_cells(row + 1, cols)?;
+                let Some((lo, _)) = link_content_span(&next) else {
+                    break;
+                };
+                let run = link_leading_run(&next, lo);
+                if run == 0 || !link_run_must_wrap(&cur[hi - 1], &next[lo..], run, cols) {
+                    break;
+                }
+                let segment = link_segment(&next[lo..lo + run], row + 1);
+                col = segment.end_col;
+                row += 1;
+                after.push(segment);
+            }
+        }
+        before.reverse();
+        joined.before_len = before.iter().map(|s| s.text.len()).sum();
+        let mut full = String::new();
+        before.iter().for_each(|s| full.push_str(&s.text));
+        full.push_str(&joined.text);
+        after.iter().for_each(|s| full.push_str(&s.text));
+        joined.clicked_byte += joined.before_len;
+        joined.text = full;
+        joined.before = before;
+        joined.after = after;
+        Ok(joined)
     }
 
     fn viewport_link_selection(
@@ -1455,30 +1625,14 @@ impl Terminal {
         else {
             return Ok(Vec::new());
         };
-        let Some(range) = resolve(&text, clicked_byte) else {
+        let joined = self.join_hard_broken_link(&selection, text, clicked_byte)?;
+        let Some(range) = resolve(&joined.text, joined.clicked_byte) else {
             return Ok(Vec::new());
         };
+        // Clip NO_VALUE and below-viewport endpoints.
         let point =
             |grid_ref: &ffi::GhosttyGridRef, clipped: (u16, u32)| -> Result<(u16, u32), Error> {
-                let mut out = ffi::GhosttyPointCoordinate::default();
-                let result = unsafe {
-                    ffi::ghostty_terminal_point_from_grid_ref(
-                        self.raw,
-                        grid_ref,
-                        ffi::GhosttyPointTag_GHOSTTY_POINT_TAG_VIEWPORT,
-                        &mut out,
-                    )
-                };
-                if result == ffi::GhosttyResult_GHOSTTY_NO_VALUE {
-                    return Ok(clipped);
-                }
-                result.into_result()?;
-                // C viewport coordinates can extend below the visible viewport
-                // when scrolled up. Clip those as well as NO_VALUE endpoints.
-                if out.y >= u32::from(rows) {
-                    return Ok(clipped);
-                }
-                Ok((out.x, out.y))
+                Ok(self.viewport_point_of(grid_ref, rows)?.unwrap_or(clipped))
             };
         // The selected token contains the visible hovered cell, so an invisible
         // start/end necessarily lies above/below the viewport respectively.
@@ -1509,40 +1663,57 @@ impl Terminal {
             true,
             false,
         )?;
-        let mut byte = prefix.len().saturating_sub(cell_len(&first)?);
         let mut regions: Vec<LinkRegion> = Vec::new();
+        let mut visit =
+            |row: u32, left: u16, right: u16, mut byte: usize| -> Result<usize, Error> {
+                let mut cell = self.grid_ref(ghostty_viewport_point(0, row))?;
+                for col in left..=right {
+                    cell.x = col;
+                    let wide = grid_ref_wide(&cell)?;
+                    if matches!(wide, CellWide::SpacerHead | CellWide::SpacerTail) {
+                        continue;
+                    }
+                    let len = cell_len(&cell)?;
+                    if byte < range.end && byte + len > range.start {
+                        let end = if wide == CellWide::Wide {
+                            (col + 1).min(cols - 1)
+                        } else {
+                            col
+                        };
+                        if let Some(last) = regions
+                            .last_mut()
+                            .filter(|last| u32::from(last.row) == row && last.end_col + 1 == col)
+                        {
+                            last.end_col = end;
+                        } else {
+                            regions.push(LinkRegion {
+                                row: row as u16,
+                                start_col: col,
+                                end_col: end,
+                            });
+                        }
+                    }
+                    byte += len;
+                }
+                Ok(byte)
+            };
+        // Rows joined across a hard break come first, then the Ghostty token,
+        // then the continuation rows, each walked with its byte offset.
+        let mut offset = 0;
+        for segment in &joined.before {
+            visit(segment.row, segment.start_col, segment.end_col, offset)?;
+            offset += segment.text.len();
+        }
+        let mut byte = joined.before_len + prefix.len().saturating_sub(cell_len(&first)?);
         for row in start_row..=end_row {
-            let mut cell = self.grid_ref(ghostty_viewport_point(0, row))?;
             let left = if row == start_row { start_col } else { 0 };
             let right = if row == end_row { end_col } else { cols - 1 };
-            for col in left..=right {
-                cell.x = col;
-                let wide = grid_ref_wide(&cell)?;
-                if matches!(wide, CellWide::SpacerHead | CellWide::SpacerTail) {
-                    continue;
-                }
-                let len = cell_len(&cell)?;
-                if byte < range.end && byte + len > range.start {
-                    let end = if wide == CellWide::Wide {
-                        (col + 1).min(cols - 1)
-                    } else {
-                        col
-                    };
-                    if let Some(last) = regions
-                        .last_mut()
-                        .filter(|last| u32::from(last.row) == row && last.end_col + 1 == col)
-                    {
-                        last.end_col = end;
-                    } else {
-                        regions.push(LinkRegion {
-                            row: row as u16,
-                            start_col: col,
-                            end_col: end,
-                        });
-                    }
-                }
-                byte += len;
-            }
+            byte = visit(row, left, right, byte)?;
+        }
+        offset = joined.before_len + joined.base_len;
+        for segment in &joined.after {
+            visit(segment.row, segment.start_col, segment.end_col, offset)?;
+            offset += segment.text.len();
         }
         Ok(regions)
     }
@@ -2373,6 +2544,124 @@ fn grid_ref_graphemes_into(
     }
     buffer.truncate(required);
     Ok(())
+}
+
+/// A hard-broken URL continues on at most this many adjacent rows each way.
+const LINK_JOIN_MAX_ROWS: usize = 8;
+/// Columns an agent TUI may leave unused at the right edge when it wraps.
+const LINK_JOIN_SLACK: i32 = 3;
+
+struct LinkRowCell {
+    col: u16,
+    /// Empty for a blank cell.
+    text: String,
+}
+
+struct LinkRowSegment {
+    row: u32,
+    start_col: u16,
+    end_col: u16,
+    text: String,
+}
+
+struct JoinedLink {
+    text: String,
+    clicked_byte: usize,
+    base_len: usize,
+    before_len: usize,
+    before: Vec<LinkRowSegment>,
+    after: Vec<LinkRowSegment>,
+}
+
+fn has_web_scheme(text: &str) -> bool {
+    text.contains("http://") || text.contains("https://")
+}
+
+fn is_link_cell(cell: &LinkRowCell) -> bool {
+    let mut chars = cell.text.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(c), None) if c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c)
+    )
+}
+
+fn is_blank_cell(cell: &LinkRowCell) -> bool {
+    cell.text.chars().all(char::is_whitespace)
+}
+
+fn is_border_cell(cell: &LinkRowCell) -> bool {
+    matches!(cell.text.as_str(), "│" | "┃" | "║")
+}
+
+/// Cell index range of a row's content, ignoring blanks and one box border
+/// character (plus its padding) at either edge.
+fn link_content_span(cells: &[LinkRowCell]) -> Option<(usize, usize)> {
+    let (mut lo, mut hi) = (0, cells.len());
+    while lo < hi && is_blank_cell(&cells[lo]) {
+        lo += 1;
+    }
+    if lo < hi && is_border_cell(&cells[lo]) {
+        lo += 1;
+        while lo < hi && is_blank_cell(&cells[lo]) {
+            lo += 1;
+        }
+    }
+    while hi > lo && is_blank_cell(&cells[hi - 1]) {
+        hi -= 1;
+    }
+    if hi > lo && is_border_cell(&cells[hi - 1]) {
+        hi -= 1;
+        while hi > lo && is_blank_cell(&cells[hi - 1]) {
+            hi -= 1;
+        }
+    }
+    (lo < hi).then_some((lo, hi))
+}
+
+fn link_leading_run(cells: &[LinkRowCell], lo: usize) -> usize {
+    cells[lo..].iter().take_while(|c| is_link_cell(c)).count()
+}
+
+/// True when a run of `run` cells could not have fit after `last_col` on a
+/// row of `cols` columns, so the row below is a wrap rather than new text.
+fn link_run_must_wrap(
+    upper_last: &LinkRowCell,
+    row_tail: &[LinkRowCell],
+    run_len: usize,
+    cols: u16,
+) -> bool {
+    let (run, after) = row_tail.split_at(run_len);
+    let room = i32::from(cols) - 1 - i32::from(upper_last.col);
+    let run_text: String = run.iter().map(|c| c.text.as_str()).collect();
+    // A run that starts a new URL is never a continuation.
+    if run_text.contains("://") {
+        return false;
+    }
+    // It could not have fit, and the row above either reaches the right edge
+    // (hard break at the width) or ends where word wrappers split a URL.
+    let breaks_here = upper_last.text.chars().all(|c| "-/.?&=_#:~+,;".contains(c));
+    if (run.len() as i32) < room - LINK_JOIN_SLACK {
+        return false;
+    }
+    if breaks_here {
+        return true;
+    }
+    // Hard break at the edge: a plain prose word followed by more text on its
+    // row ("to" of "to check it.") is not a URL tail.
+    room <= LINK_JOIN_SLACK
+        && (run_text.chars().any(|c| "/.?=&%-_#~+:,".contains(c))
+            || after
+                .iter()
+                .all(|c| is_blank_cell(c) || c.text.chars().all(|c| ")]}.,;:!?\"'".contains(c))))
+}
+
+fn link_segment(cells: &[LinkRowCell], row: u32) -> LinkRowSegment {
+    LinkRowSegment {
+        row,
+        start_col: cells[0].col,
+        end_col: cells[cells.len() - 1].col,
+        text: cells.iter().map(|c| c.text.as_str()).collect(),
+    }
 }
 
 fn grid_ref_wide(grid_ref: &ffi::GhosttyGridRef) -> Result<CellWide, Error> {
@@ -4394,7 +4683,8 @@ mod tests {
 
     #[test]
     fn link_target_prefers_explicit_uri_and_does_not_join_hard_lines() {
-        let mut terminal = Terminal::new(20, 4, 1024).unwrap();
+        // Wide enough that "tail" could have fit on the URL's row: not a wrap.
+        let mut terminal = Terminal::new(40, 4, 1024).unwrap();
         terminal.write(b"\x1b]8;;https://example.com/real\x1b\\label\x1b]8;;\x1b\\\r\nhttps://example.com/\r\ntail");
         assert_eq!(
             terminal.viewport_link_target(2, 0).unwrap(),
@@ -4407,6 +4697,189 @@ mod tests {
                 clicked_byte: 1
             })
         );
+    }
+
+    fn url_with_trimmed_tail(text: &str, _clicked: usize) -> Option<std::ops::Range<usize>> {
+        let start = text.find("http")?;
+        let end = text.trim_end_matches([')', '.', ',', '"']).len();
+        (end > start).then_some(start..end)
+    }
+
+    fn joined_link(terminal: &Terminal, x: u16, y: u32) -> Option<(String, usize)> {
+        match terminal.viewport_link_target(x, y).unwrap() {
+            Some(LinkTarget::Text { text, clicked_byte }) => Some((text, clicked_byte)),
+            _ => None,
+        }
+    }
+
+    fn link_rows(terminal: &Terminal, x: u16, y: u32) -> Vec<(u16, u16, u16)> {
+        terminal
+            .viewport_link_regions(x, y, url_with_trimmed_tail)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.row, r.start_col, r.end_col))
+            .collect()
+    }
+
+    #[test]
+    fn link_joins_agent_hard_break_at_exact_width() {
+        let mut terminal = Terminal::new(40, 4, 1024).unwrap();
+        // 40 columns exactly: "see " + 20 + 16 filler, then a hard break.
+        terminal.write(b"see https://example.com/xxxxxxxxxxxxxxxx\r\n  aaaa/bbbb/cccc");
+        let full = "https://example.com/xxxxxxxxxxxxxxxxaaaa/bbbb/cccc";
+        let first = joined_link(&terminal, 10, 0).unwrap();
+        assert_eq!(first.0, full);
+        assert_eq!(first.1, 6);
+        assert_eq!(joined_link(&terminal, 2, 1).unwrap(), (full.into(), 36));
+        assert_eq!(joined_link(&terminal, 5, 1).unwrap(), (full.into(), 39));
+        let expected = vec![(0, 4, 39), (1, 2, 15)];
+        assert_eq!(link_rows(&terminal, 10, 0), expected);
+        assert_eq!(link_rows(&terminal, 5, 1), expected);
+    }
+
+    #[test]
+    fn link_joins_agent_word_wrap_at_punctuation() {
+        let mut terminal = Terminal::new(40, 4, 1024).unwrap();
+        // Row ends at column 30 (W-10); the 18-cell run could not have fit.
+        terminal.write(b"some words here https://x--all.\r\n  deemwar.com/mcp).");
+        let full = "https://x--all.deemwar.com/mcp";
+        let (text, byte) = joined_link(&terminal, 20, 0).unwrap();
+        assert_eq!(text, "https://x--all.deemwar.com/mcp).");
+        assert_eq!(byte, 4);
+        assert_eq!(joined_link(&terminal, 3, 1).unwrap().0, text);
+        assert!(text.starts_with(full));
+        let expected = vec![(0, 16, 30), (1, 2, 16)];
+        assert_eq!(link_rows(&terminal, 20, 0), expected);
+        assert_eq!(link_rows(&terminal, 3, 1), expected);
+    }
+
+    #[test]
+    fn link_does_not_join_run_that_would_have_fit() {
+        let mut terminal = Terminal::new(80, 4, 1024).unwrap();
+        terminal.write(b"see now https://example.com\r\nthen run it");
+        assert_eq!(
+            joined_link(&terminal, 12, 0).unwrap(),
+            ("https://example.com".into(), 4)
+        );
+        assert_eq!(joined_link(&terminal, 1, 1).unwrap(), ("then".into(), 1));
+        assert_eq!(link_rows(&terminal, 12, 0), vec![(0, 8, 26)]);
+    }
+
+    #[test]
+    fn link_does_not_join_blank_or_indent_only_next_row() {
+        let mut terminal = Terminal::new(40, 4, 1024).unwrap();
+        terminal.write(b"see https://example.com/xxxxxxxxxxxxxxxx\r\n    \r\nabc");
+        let url = "https://example.com/xxxxxxxxxxxxxxxx";
+        assert_eq!(joined_link(&terminal, 10, 0).unwrap().0, url);
+        assert_eq!(link_rows(&terminal, 10, 0), vec![(0, 4, 39)]);
+        let mut terminal = Terminal::new(40, 4, 1024).unwrap();
+        terminal.write(b"see https://example.com/xxxxxxxxxxxxxxxx\r\n");
+        assert_eq!(joined_link(&terminal, 10, 0).unwrap().0, url);
+    }
+
+    #[test]
+    fn link_does_not_join_consecutive_urls_or_long_unrelated_rows() {
+        // (i) two URLs on consecutive rows
+        let mut terminal = Terminal::new(60, 4, 1024).unwrap();
+        terminal.write(b"  https://example.com/a/b\r\n  https://other.example.org/c/d/eeeeeeeeeeeeeeeeeeeeeeeee");
+        assert_eq!(
+            joined_link(&terminal, 5, 0).unwrap().0,
+            "https://example.com/a/b"
+        );
+        assert_eq!(
+            joined_link(&terminal, 5, 1).unwrap().0,
+            "https://other.example.org/c/d/eeeeeeeeeeeeeeeeeeeeeeeee"
+        );
+        // (ii) the live case: URL ends at col 75 of 119, next run is 45 chars
+        let mut terminal = Terminal::new(119, 4, 1024).unwrap();
+        let url = format!(
+            "  https://example.com/{}?q=1&x=2",
+            "p".repeat(75 - 2 - 22 - 7 + 2)
+        );
+        assert_eq!(url.len(), 76);
+        let long = format!("  {}Klark agents are behind", "x".repeat(40));
+        terminal.write(format!("{url}\r\n{long}").as_bytes());
+        assert_eq!(joined_link(&terminal, 10, 0).unwrap().0, url.trim());
+        assert_eq!(joined_link(&terminal, 5, 1).unwrap().0.len(), 45);
+        assert_eq!(link_rows(&terminal, 10, 0).len(), 1);
+        // (iii) URL ends mid-row with a letter, then a long path
+        let mut terminal = Terminal::new(40, 4, 1024).unwrap();
+        terminal.write(b"see https://example.com/abc\r\n  /Users/someone/long/path/file.rs");
+        assert_eq!(
+            joined_link(&terminal, 10, 0).unwrap().0,
+            "https://example.com/abc"
+        );
+        assert_eq!(link_rows(&terminal, 10, 0), vec![(0, 4, 26)]);
+    }
+
+    #[test]
+    fn link_does_not_join_prose_word_after_edge_wrapped_url() {
+        let seg = "segment-abcdefghij/";
+        let u2 = "abcdefghijklmnop/";
+        let rows = [
+            "  Check \"https://".to_string(),
+            format!("  example.com/devin-wrap-check/{}segment-", seg.repeat(4)),
+            format!(
+                "  abcdefghij/{}end?token=1234567890&mode=full",
+                seg.repeat(4)
+            ),
+            format!(
+                "  to check it.\" Line 2: \"https://docs.example.org/guides/chapter-{}{}",
+                u2,
+                u2.repeat(2)
+            ),
+            format!("  {}final\"", u2.repeat(5)),
+        ];
+        // Rows 1 to 3 end within the slack of the 119-column edge.
+        for r in &rows[1..4] {
+            assert!(r.chars().count() >= 115, "{r}");
+        }
+        let mut terminal = Terminal::new(119, 6, 1024).unwrap();
+        terminal.write(rows.join("\r\n").as_bytes());
+        let url1 = format!(
+            "https://example.com/devin-wrap-check/{}end?token=1234567890&mode=full",
+            seg.repeat(9)
+        );
+        for (x, y) in [(15, 0), (10, 1), (10, 2)] {
+            let (text, byte) = joined_link(&terminal, x, y).unwrap();
+            assert_eq!(
+                url_with_trimmed_tail(&text, byte).map(|r| &text[r]),
+                Some(url1.as_str()),
+                "({x},{y})"
+            );
+            assert!(!text.contains("fullto"), "({x},{y}): {text}");
+        }
+        let url2 = format!(
+            "https://docs.example.org/guides/chapter-{}final",
+            u2.repeat(8)
+        );
+        for (x, y) in [(60, 3), (10, 4)] {
+            let (text, byte) = joined_link(&terminal, x, y).unwrap();
+            assert_eq!(
+                url_with_trimmed_tail(&text, byte).map(|r| &text[r]),
+                Some(url2.as_str()),
+                "({x},{y})"
+            );
+        }
+    }
+
+    #[test]
+    fn link_joins_three_row_chain_from_any_row() {
+        let mut terminal = Terminal::new(30, 4, 1024).unwrap();
+        terminal.write(
+            b"go https://a.example.com/xxxxx\r\n  yyyyyyyyyyyyyyyyyyyyyyyyyy\r\n  tail/path.",
+        );
+        let full = "https://a.example.com/xxxxxyyyyyyyyyyyyyyyyyyyyyyyyyytail/path.";
+        for (x, y, byte) in [(5, 0, 2), (4, 1, 27 + 2), (3, 2, 27 + 26 + 1)] {
+            let (text, clicked_byte) = joined_link(&terminal, x, y).unwrap();
+            assert_eq!(text, full, "click ({x},{y})");
+            assert_eq!(clicked_byte, byte, "click ({x},{y})");
+            assert_eq!(
+                link_rows(&terminal, x, y),
+                vec![(0, 3, 29), (1, 2, 27), (2, 2, 10)],
+                "click ({x},{y})"
+            );
+        }
     }
 
     #[test]
