@@ -41,6 +41,10 @@ pub(crate) struct Item {
     pub frame: String,
     /// Unix milliseconds.
     pub queued_ms: u64,
+    /// Typed only when the agent is idle, even for kinds that take input
+    /// mid-turn (`klark msg send --all --when-idle`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idle_only: bool,
 }
 
 pub(crate) fn queue_dir() -> PathBuf {
@@ -86,6 +90,7 @@ pub(crate) fn enqueue(
     from: &str,
     text: &str,
     frame: &str,
+    idle_only: bool,
 ) -> Result<Item, String> {
     let item = Item {
         id: new_id(now_ms),
@@ -96,6 +101,7 @@ pub(crate) fn enqueue(
         text: text.to_string(),
         frame: frame.to_string(),
         queued_ms: now_ms,
+        idle_only,
     };
     let dir = target_dir(root, session, pane);
     std::fs::create_dir_all(&dir).map_err(|e| format!("queue {}: {e}", dir.display()))?;
@@ -257,7 +263,9 @@ impl Drainer {
             // Idle agents take the next message; so do working ones whose kind
             // accepts typed input mid-turn. Blocked ones never do.
             let ready = status_matches("idle", &status)
-                || (status == "working" && !must_wait(&status, agent.as_deref(), cfg));
+                || (status == "working"
+                    && !item.idle_only
+                    && !must_wait(&status, agent.as_deref(), cfg));
             if !(ready && settled) {
                 blocked_panes.push(item.pane.clone());
                 continue;
@@ -361,7 +369,7 @@ mod tests {
     }
 
     fn put(root: &Path, ms: u64, pane: &str, text: &str) -> Item {
-        enqueue(root, ms, &format!("m/s/{pane}"), "s", pane, "m/s/me", text, FRAME_MSG).unwrap()
+        enqueue(root, ms, &format!("m/s/{pane}"), "s", pane, "m/s/me", text, FRAME_MSG, false).unwrap()
     }
 
     #[test]
@@ -490,6 +498,26 @@ mod tests {
         assert_eq!(run("working", None), 0);
         assert_eq!(run("blocked", Some("claude")), 0);
         assert_eq!(run("idle", Some("devin")), 1);
+    }
+
+    #[test]
+    fn idle_only_messages_wait_for_idle_even_for_claude() {
+        let root = scratch("idle-only");
+        enqueue(&root, 1_000, "m/s/p1", "s", "p1", "m/s/me", "hi", FRAME_MSG, true).unwrap();
+        let cfg = MsgConfig::default();
+        let mut d = Drainer::default();
+        let sent = RefCell::new(0);
+        let mut deliver = |_: &Item| {
+            *sent.borrow_mut() += 1;
+            Ok(())
+        };
+        let working = |_: &str| st("working", Some("claude"));
+        d.pass_with_settle(&root, "s", 50_000, 10_000, &cfg, &working, &mut deliver);
+        assert_eq!(*sent.borrow(), 0, "working: held");
+        let idle = |_: &str| st("idle", Some("claude"));
+        d.pass_with_settle(&root, "s", 60_000, 10_000, &cfg, &idle, &mut deliver);
+        assert_eq!(*sent.borrow(), 1, "idle: delivered");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

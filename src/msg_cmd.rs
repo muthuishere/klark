@@ -1293,7 +1293,7 @@ fn send_or_queue(
     if may_queue {
         if let Some(t) = local_agent_for(to) {
             if crate::msg_queue::must_wait(&t.status, t.agent.as_deref(), &msg_cfg) {
-                return match queue_for(&t, from, text, frame) {
+                return match queue_for(&t, from, text, frame, false) {
                     Ok(item) => (t.address.clone(), Some(item), Ok(())),
                     Err(e) => (t.address.clone(), None, Err(e)),
                 };
@@ -1328,6 +1328,7 @@ fn send_or_queue(
                 from,
                 text,
                 frame_name(frame),
+                false,
             ) {
                 Ok(item) => {
                     log_queued(&item);
@@ -1469,8 +1470,9 @@ fn queue_for(
     from: &str,
     text: &str,
     frame: Frame,
+    idle_only: bool,
 ) -> Result<crate::msg_queue::Item, String> {
-    let item = queue_in(&crate::msg_queue::queue_dir(), t, from, text, frame)?;
+    let item = queue_in(&crate::msg_queue::queue_dir(), t, from, text, frame, idle_only)?;
     log_queued(&item);
     Ok(item)
 }
@@ -1481,6 +1483,7 @@ fn queue_in(
     from: &str,
     text: &str,
     frame: Frame,
+    idle_only: bool,
 ) -> Result<crate::msg_queue::Item, String> {
     crate::msg_queue::enqueue(
         dir,
@@ -1491,6 +1494,7 @@ fn queue_in(
         from,
         text,
         frame_name(frame),
+        idle_only,
     )
 }
 
@@ -1577,7 +1581,6 @@ fn broadcast(a: &Args, every_session: bool) -> R<()> {
     let status = a.value("--status").unwrap_or_else(|| "any".into());
     let frame = if a.has("--fyi") { Frame::Fyi } else { Frame::Msg };
     let when_idle = a.has("--when-idle") && !a.has("--now");
-    let msg_cfg = crate::config::Config::load().config.msg;
     let all = local_agents(&me.machine);
     let targets = select_targets(&all, &me.session, me.pane_id.as_deref(), every_session, &status);
     if targets.is_empty() {
@@ -1599,8 +1602,10 @@ fn broadcast(a: &Args, every_session: bool) -> R<()> {
             }
         }
         let mut queued: Option<crate::msg_queue::Item> = None;
-        let (to, outcome) = if when_idle && crate::msg_queue::must_wait(&t.status, t.agent.as_deref(), &msg_cfg) {
-            match queue_for(t, &from, &text, frame) {
+        // `--when-idle` asks for idle explicitly: a working agent waits even
+        // when its kind takes input mid-turn.
+        let (to, outcome) = if when_idle && matches!(t.status.as_str(), "working" | "blocked") {
+            match queue_for(t, &from, &text, frame, true) {
                 Ok(item) => {
                     queued = Some(item);
                     (t.address.clone(), Ok(()))
@@ -2730,7 +2735,7 @@ mod tests {
             let cfg = crate::config::MsgConfig::default();
             assert_eq!(crate::msg_queue::must_wait(&t.status, t.agent.as_deref(), &cfg), waits, "{status}");
             if waits {
-                let item = queue_in(&dir, &t, "m1/s/me", "ok, done", Frame::Msg).unwrap();
+                let item = queue_in(&dir, &t, "m1/s/me", "ok, done", Frame::Msg, false).unwrap();
                 assert_eq!(item.to, "m1/s/peer");
             }
         }
