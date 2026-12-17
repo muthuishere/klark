@@ -1027,7 +1027,12 @@ fn running_update_targets() -> Result<Vec<RunningUpdateTarget>, String> {
         }]);
     }
 
-    if let Some(socket_path) = std::env::var_os(crate::api::SOCKET_PATH_ENV_VAR) {
+    // An explicit socket override targets one server. Every klark pane sets it
+    // too, so inside a pane (or when it is empty) update every session instead.
+    if let Some(socket_path) = std::env::var_os(crate::api::SOCKET_PATH_ENV_VAR)
+        .filter(|p| !p.is_empty())
+        .filter(|_| std::env::var_os("KLARK_PANE_ID").is_none_or(|p| p.is_empty()))
+    {
         let socket_path = PathBuf::from(socket_path);
         return Ok(vec![RunningUpdateTarget {
             name: None,
@@ -2277,7 +2282,12 @@ fn self_update_unix(options: SelfUpdateOptions, channel: UpdateChannel) -> Resul
     let installed = crate::build_info::version();
 
     eprintln!("checking {} channel for updates...", channel.as_str());
-    let newer = check_latest()?;
+    // A release without a manifest (or no network) must not block handing
+    // outdated running servers to the binary that is already installed.
+    let newer = check_latest().unwrap_or_else(|e| {
+        eprintln!("could not check for a newer release ({e}); checking running sessions only");
+        None
+    });
     let binary_update = newer.is_some();
     let release = match newer {
         Some(release) => {
@@ -2395,7 +2405,10 @@ fn self_update_unix(options: SelfUpdateOptions, channel: UpdateChannel) -> Resul
 /// change nothing. Returns true when one is.
 pub fn check_for_update() -> Result<bool, String> {
     let installed = crate::build_info::version();
-    let newer = check_latest()?;
+    let newer = check_latest().unwrap_or_else(|e| {
+        println!("could not check for a newer release ({e}); checking running sessions only");
+        None
+    });
     let mut available = newer.is_some();
     match &newer {
         Some(release) => {
