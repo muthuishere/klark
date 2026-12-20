@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.2
+
+### Fixed
+- A URL that an agent with side padding (Codex, OpenCode and other padded TUIs) wraps across lines now opens in full from any of its rows, not only the first. The wrap is measured against the agent's own right margin, taken from the other rows of the same text block, instead of the pane edge; a lone short URL row next to prose is still not joined.
+
 ## 0.13.1
 
 ### Added
