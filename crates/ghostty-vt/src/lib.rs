@@ -1430,7 +1430,12 @@ impl Terminal {
 
     /// The text block around `row`: each adjacent non-blank row with one past
     /// its rightmost content cell, for [`link_wrap_width`].
-    fn link_block_row_ends(&self, row: u32, rows: u16, cols: u16) -> Result<Vec<(u32, u16)>, Error> {
+    fn link_block_row_ends(
+        &self,
+        row: u32,
+        rows: u16,
+        cols: u16,
+    ) -> Result<Vec<(u32, u16)>, Error> {
         let mut ends = Vec::new();
         let mut visit = |r: u32| -> Result<bool, Error> {
             let cells = self.link_row_cells(r, cols)?;

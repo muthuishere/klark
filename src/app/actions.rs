@@ -2600,12 +2600,21 @@ mod tests {
         let url = "https://github.com/muthuishere/klark/pull/95/files?diff=split";
         let mut terminal = crate::ghostty::Terminal::new(30, 5, 1024 * 1024).unwrap();
         terminal.write(
-            format!("  See the PR:\r\n  {}\r\n  {}\r\n  {}", &url[..22], &url[22..44], &url[44..])
-                .as_bytes(),
+            format!(
+                "  See the PR:\r\n  {}\r\n  {}\r\n  {}",
+                &url[..22],
+                &url[22..44],
+                &url[44..]
+            )
+            .as_bytes(),
         );
         for (col, row) in [(2, 1), (20, 1), (2, 2), (10, 3)] {
             let target = terminal.viewport_link_target(col, row).unwrap().unwrap();
-            assert_eq!(url_from_link_target(target).as_deref(), Some(url), "({col}, {row})");
+            assert_eq!(
+                url_from_link_target(target).as_deref(),
+                Some(url),
+                "({col}, {row})"
+            );
         }
     }
 
@@ -2613,9 +2622,14 @@ mod tests {
     fn link_activation_does_not_join_a_short_url_row_into_prose_below() {
         // A URL row that ends well before the block's wrap edge is not a wrap.
         let mut terminal = crate::ghostty::Terminal::new(40, 3, 1024 * 1024).unwrap();
-        terminal.write(b"  read the docs at https://ex.com/a\r\n  and then continue with the next step\r\n");
+        terminal.write(
+            b"  read the docs at https://ex.com/a\r\n  and then continue with the next step\r\n",
+        );
         let target = terminal.viewport_link_target(25, 0).unwrap().unwrap();
-        assert_eq!(url_from_link_target(target).as_deref(), Some("https://ex.com/a"));
+        assert_eq!(
+            url_from_link_target(target).as_deref(),
+            Some("https://ex.com/a")
+        );
     }
 
     #[test]
