@@ -1428,6 +1428,37 @@ impl Terminal {
         Ok(out)
     }
 
+    /// The text block around `row`: each adjacent non-blank row with one past
+    /// its rightmost content cell, for [`link_wrap_width`].
+    fn link_block_row_ends(&self, row: u32, rows: u16, cols: u16) -> Result<Vec<(u32, u16)>, Error> {
+        let mut ends = Vec::new();
+        let mut visit = |r: u32| -> Result<bool, Error> {
+            let cells = self.link_row_cells(r, cols)?;
+            Ok(match link_content_span(&cells) {
+                Some((_, hi)) => {
+                    ends.push((r, cells[hi - 1].col + 1));
+                    true
+                }
+                None => false,
+            })
+        };
+        if !visit(row)? {
+            return Ok(ends);
+        }
+        let reach = 2 * LINK_JOIN_MAX_ROWS as u32;
+        for r in (row.saturating_sub(reach)..row).rev() {
+            if !visit(r)? {
+                break;
+            }
+        }
+        for r in row + 1..(row + 1 + reach).min(u32::from(rows)) {
+            if !visit(r)? {
+                break;
+            }
+        }
+        Ok(ends)
+    }
+
     /// Agent TUIs wrap their own text and emit hard line breaks, which Ghostty's
     /// word selection does not join. Extend an http(s) token across adjacent
     /// rows when the next row's leading run could not have fit on the row above.
@@ -1454,6 +1485,16 @@ impl Terminal {
         let end = self.viewport_point_of(&selection.end, rows)?;
         let mut head = joined.text.clone();
         let mut before: Vec<LinkRowSegment> = Vec::new();
+        // The agent's wrap width, measured once from the text block around the
+        // link: TUIs with side padding wrap well before the pane's last column.
+        let mut block: Option<Vec<(u32, u16)>> = None;
+        let mut wrap_width = |row: u32, last_col: u16| -> Result<u16, Error> {
+            if block.is_none() {
+                block = Some(self.link_block_row_ends(row, rows, cols)?);
+            }
+            let ends = block.as_deref().unwrap_or_default();
+            Ok(link_wrap_width(ends, row, last_col, cols))
+        };
         if !has_web_scheme(&head) {
             let Some((mut col, mut row)) = start else {
                 return Ok(joined);
@@ -1482,7 +1523,11 @@ impl Terminal {
                 while from > plo && is_link_cell(&prev[from - 1]) {
                     from -= 1;
                 }
-                if from == phi || !link_run_must_wrap(&prev[phi - 1], &cur[lo..], lead, cols) {
+                if from == phi {
+                    break;
+                }
+                let width = wrap_width(row - 1, prev[phi - 1].col)?;
+                if !link_run_must_wrap(&prev[phi - 1], &cur[lo..], lead, width) {
                     break;
                 }
                 let segment = link_segment(&prev[from..phi], row - 1);
@@ -1520,7 +1565,11 @@ impl Terminal {
                     break;
                 };
                 let run = link_leading_run(&next, lo);
-                if run == 0 || !link_run_must_wrap(&cur[hi - 1], &next[lo..], run, cols) {
+                if run == 0 {
+                    break;
+                }
+                let width = wrap_width(row, cur[hi - 1].col)?;
+                if !link_run_must_wrap(&cur[hi - 1], &next[lo..], run, width) {
                     break;
                 }
                 let segment = link_segment(&next[lo..lo + run], row + 1);
@@ -2620,6 +2669,25 @@ fn link_content_span(cells: &[LinkRowCell]) -> Option<(usize, usize)> {
 
 fn link_leading_run(cells: &[LinkRowCell], lo: usize) -> usize {
     cells[lo..].iter().take_while(|c| is_link_cell(c)).count()
+}
+
+/// The width the agent wrapped at, for a URL row `upper` ending at `last_col`.
+/// Agent TUIs with side padding wrap before the pane edge; their margin counts
+/// only when another row of the same block reaches it too (within the slack),
+/// so a lone URL row is never its own evidence. Otherwise: the pane width.
+fn link_wrap_width(ends: &[(u32, u16)], upper: u32, last_col: u16, cols: u16) -> u16 {
+    let other = ends
+        .iter()
+        .filter(|(r, _)| *r != upper)
+        .map(|(_, end)| *end)
+        .max()
+        .unwrap_or(0);
+    let row_end = last_col + 1;
+    if i32::from(other) + LINK_JOIN_SLACK >= i32::from(row_end) {
+        other.max(row_end)
+    } else {
+        cols
+    }
 }
 
 /// True when a run of `run` cells could not have fit after `last_col` on a
