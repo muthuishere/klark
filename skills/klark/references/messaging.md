@@ -50,6 +50,7 @@ Etiquette: one ask per message, say what you need back and in what form, include
 | list every agent: name, folder, main/worktree, parent, branch, title | `klark msg ls --local` (`--json`; without `--local` also the hub's machines) |
 | recent messages | `klark msg log` (`-n 50`, `--json`) |
 | give work a durable id and get its result back (not from the terminal) | `klark msg send --task new <to> "<text>"` prints the id; `klark task wait <id> --json` / `klark task get <id> --json` |
+| give up on a task | `klark task cancel <id> [--reason "<why>"] [--json]`: never typed yet, it is simply not sent; already typed, the agent gets a message to stop (no keys). `typed` and `agent_told` in `--json` say which. done/failed: refused. A cancelled task ends `task wait` (exit 1); a later `msg reply --task` is refused |
 | report progress on a long `[task <id>]` | `klark task progress <id> "<what is done, what is next>"` |
 | answer a message that starts with `[task <id>]` | `klark msg reply --task <id> "<result>"`: the result is stored (up to 64 KB; put more in a file and give its path) |
 | agents on other machines | `klark msg login --hub <url> --user <name>` (a person types the password); `klark msg status` |

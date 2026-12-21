@@ -151,6 +151,11 @@ fn agent_projection_raw_vectors_and_start_defaults() {
 }
 
 #[test]
+fn agent_get_accepts_json_as_a_no_op() {
+    assert_eq!(params(&["get", "opaque", "--json"]), params(&["get", "opaque"]));
+}
+
+#[test]
 fn agent_projection_rename_and_local_adapters() {
     assert_eq!(
         params(&["rename", "opaque", "name"]),

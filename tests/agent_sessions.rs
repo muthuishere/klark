@@ -251,6 +251,11 @@ fn agent_commands_reach_agents_in_other_sessions() {
     // session/agent and machine/session/agent targets reach `work`.
     let got = stdout_json(&env.klark(&["agent", "get", "work/rev"]));
     assert_eq!(got["result"]["agent"]["pane_id"], json!(work_pane));
+    // --json is accepted and changes nothing: the output was already JSON.
+    let plain = env.klark(&["agent", "get", "work/rev"]);
+    let flagged = env.klark(&["agent", "get", "work/rev", "--json"]);
+    assert!(flagged.status.success(), "{}", text(&flagged));
+    assert_eq!(plain.stdout, flagged.stdout);
     let got = stdout_json(&env.klark(&["agent", "get", "testbox/work/coder"]));
     assert_eq!(got["result"]["agent"]["pane_id"], json!(coder_pane));
 

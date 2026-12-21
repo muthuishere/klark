@@ -5,7 +5,8 @@
 //!
 //! Lifecycle: `queued` (created, not sent) → `running` (delivered to the agent)
 //! or `blocked` (the agent waits on a person; retryable) or `failed` → `done`
-//! (the addressee answered with `klark msg reply --task`). Every change bumps
+//! (the addressee answered with `klark msg reply --task`) or `cancelled` (the
+//! requester gave up: `klark task cancel`). Every change bumps
 //! `updated` and appends one JSON line to `tasks.jsonl` (for `klark feed
 //! --follow` and `klark task events`). Finished tasks are pruned after 30 days.
 
@@ -19,7 +20,7 @@ use serde::Serialize;
 pub const RESULT_CAP: usize = 64 * 1024;
 /// The largest progress note kept.
 pub const PROGRESS_CAP: usize = 2 * 1024;
-/// Finished (done/failed) tasks older than this are pruned when the store opens.
+/// Finished (done/failed/cancelled) tasks older than this are pruned when the store opens.
 pub const RETENTION: Duration = Duration::from_secs(30 * 24 * 3600);
 const SCHEMA_VERSION: i64 = 3;
 
@@ -217,6 +218,31 @@ pub struct Filter {
     pub limit: usize,
 }
 
+/// What `Store::cancel` did.
+#[derive(Debug, Clone)]
+pub struct Cancelled {
+    pub task: Task,
+    /// The prompt reached the agent, or may have.
+    pub typed: bool,
+    /// This call cancelled it (false: it already was cancelled).
+    pub fresh: bool,
+}
+
+/// done, failed or cancelled: nothing more happens to the task.
+pub fn is_finished(status: &str) -> bool {
+    matches!(status, "done" | "failed" | "cancelled")
+}
+
+fn finished_err(id: &str, status: &str) -> TaskError {
+    if status == "cancelled" {
+        return TaskError::new(
+            "task_finished",
+            format!("task {id} was cancelled by its requester: stop working on it; no reply is needed"),
+        );
+    }
+    TaskError::new("task_finished", format!("task {id} is already {status}"))
+}
+
 impl Store {
     pub fn open(dir: &Path) -> R<Self> {
         std::fs::create_dir_all(dir)
@@ -263,7 +289,8 @@ impl Store {
                 created INTEGER NOT NULL,
                 updated INTEGER NOT NULL,
                 started INTEGER,
-                finished INTEGER
+                finished INTEGER,
+                sending INTEGER
              );
              CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status);
              CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner);
@@ -274,6 +301,16 @@ impl Store {
             conn,
             events: dir.join("tasks.jsonl"),
         };
+        // tasks.db files made before `cancel` have no `sending` column.
+        let has_sending = store
+            .conn
+            .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'sending'")?
+            .exists([])?;
+        if !has_sending {
+            store
+                .conn
+                .execute_batch("ALTER TABLE tasks ADD COLUMN sending INTEGER;")?;
+        }
         store.prune(RETENTION)?;
         Ok(store)
     }
@@ -291,6 +328,14 @@ impl Store {
         }
         let owner = t.owner.clone().unwrap_or_else(|| t.from.clone());
         if let Some(old) = self.get(&id)? {
+            // Unlike a failed id, a cancelled one is not recreated: a late
+            // retry of the same call must not undo the cancel.
+            if old.status == "cancelled" {
+                return Err(TaskError::new(
+                    "task_finished",
+                    format!("task {id} was cancelled; it will not be sent (use a new id)"),
+                ));
+            }
             if old.status == "failed" {
                 self.conn
                     .execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
@@ -332,6 +377,84 @@ impl Store {
             .ok_or_else(|| TaskError::new("task_not_found", format!("no task {id}")))
     }
 
+    /// Called just before the prompt is typed: false when the task is no
+    /// longer queued or blocked (cancelled meanwhile), so it must not be typed.
+    /// `sending` stays set until the outcome is recorded, so a `cancel` that
+    /// lands while the prompt is in flight knows it may have been typed.
+    pub fn claim_send(&self, id: &str) -> R<bool> {
+        let n = self.conn.execute(
+            "UPDATE tasks SET sending = ?2 WHERE id = ?1 AND status IN ('queued', 'blocked')",
+            params![id, now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The requester gives up: `cancelled`. A task nothing was typed for is
+    /// never typed afterwards (`typed` false). One that was (or may have been:
+    /// a send in flight) records `started` and reports `typed`, so the caller
+    /// tells the agent. `owner` scopes the lookup like `get_for`; `creator`
+    /// (`--from`) is the same check as [`Store::complete`]. Cancelling a
+    /// cancelled task succeeds and changes nothing (`fresh` false).
+    pub fn cancel(
+        &self,
+        id: &str,
+        owner: Option<&str>,
+        creator: Option<&str>,
+        reason: Option<&str>,
+    ) -> R<Cancelled> {
+        let task = self.get_for(id, owner)?;
+        if creator.is_some_and(|c| c != task.from) {
+            return Err(TaskError::new(
+                "not_creator",
+                format!(
+                    "task {id} was created by {}; only it may cancel the task",
+                    task.from
+                ),
+            ));
+        }
+        let already = |task: Task| Cancelled {
+            typed: task.started.is_some(),
+            task,
+            fresh: false,
+        };
+        match task.status.as_str() {
+            "cancelled" => return Ok(already(task)),
+            "done" | "failed" => return Err(finished_err(id, &task.status)),
+            _ => {}
+        }
+        let ts = now();
+        // Atomic: only when nothing was typed and nothing is being typed.
+        let mut typed = false;
+        let n = self.conn.execute(
+            "UPDATE tasks SET status = 'cancelled', error = ?2, sending = NULL, updated = ?3, finished = ?3
+             WHERE id = ?1 AND status IN ('queued', 'blocked') AND started IS NULL AND sending IS NULL",
+            params![id, reason, ts],
+        )?;
+        if n == 0 {
+            typed = true;
+            let n = self.conn.execute(
+                "UPDATE tasks SET status = 'cancelled', error = ?2, sending = NULL, updated = ?3,
+                 finished = ?3, started = COALESCE(started, ?3)
+                 WHERE id = ?1 AND status IN ('queued', 'running', 'blocked')",
+                params![id, reason, ts],
+            )?;
+            if n == 0 {
+                // Finished by someone else between the read and the write.
+                let now = self.need(id)?;
+                return match now.status.as_str() {
+                    "cancelled" => Ok(already(now)),
+                    s => Err(finished_err(id, s)),
+                };
+            }
+        }
+        self.event(id, reason)?;
+        Ok(Cancelled {
+            task: self.need(id)?,
+            typed,
+            fresh: true,
+        })
+    }
+
     /// A caller's state change: `running` (delivered), `blocked` or `queued`
     /// (with a note), `failed` (with the error). `done` only comes from
     /// [`Store::answer`].
@@ -343,11 +466,8 @@ impl Store {
                 format!("status {status}: use queued, running, blocked or failed (done comes from the agent's reply)"),
             ));
         }
-        if matches!(task.status.as_str(), "done" | "failed") {
-            return Err(TaskError::new(
-                "task_finished",
-                format!("task {id} is already {}", task.status),
-            ));
+        if is_finished(&task.status) {
+            return Err(finished_err(id, &task.status));
         }
         let ts = now();
         let (error, progress) = match status {
@@ -355,7 +475,7 @@ impl Store {
             _ => (None, note.or(task.progress.as_deref())),
         };
         self.conn.execute(
-            "UPDATE tasks SET status = ?2, error = ?3, progress = ?4, updated = ?5,
+            "UPDATE tasks SET status = ?2, error = ?3, progress = ?4, updated = ?5, sending = NULL,
              started = CASE WHEN ?2 = 'running' AND started IS NULL THEN ?5 ELSE started END,
              finished = CASE WHEN ?2 = 'failed' THEN ?5 ELSE finished END
              WHERE id = ?1",
@@ -368,11 +488,8 @@ impl Store {
     /// A progress note from the addressee while it works.
     pub fn progress(&self, id: &str, session: &str, pane: &str, text: &str) -> R<Task> {
         let task = self.addressee(id, session, pane)?;
-        if task.status == "done" || task.status == "failed" {
-            return Err(TaskError::new(
-                "task_finished",
-                format!("task {id} is already {}", task.status),
-            ));
+        if is_finished(&task.status) {
+            return Err(finished_err(id, &task.status));
         }
         let (kept, _) = cut(text, PROGRESS_CAP);
         self.conn.execute(
@@ -406,6 +523,10 @@ impl Store {
                 format!("task {id} is already answered"),
             ));
         }
+        // Refused, not crashed: the agent was told to stop and owes no reply.
+        if task.status == "cancelled" {
+            return Err(finished_err(id, &task.status));
+        }
         let (kept, truncated) = cut(result, RESULT_CAP);
         let ts = now();
         self.conn.execute(
@@ -433,11 +554,8 @@ impl Store {
                 ),
             ));
         }
-        if matches!(task.status.as_str(), "done" | "failed") {
-            return Err(TaskError::new(
-                "task_finished",
-                format!("task {id} is already {}", task.status),
-            ));
+        if is_finished(&task.status) {
+            return Err(finished_err(id, &task.status));
         }
         let (kept, truncated) = cut(result, RESULT_CAP);
         let ts = now();
@@ -506,12 +624,12 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Until done or failed, or `timeout`; returns the task as it then is.
+    /// Until done, failed or cancelled, or `timeout`; returns the task as it then is.
     pub fn wait(&self, id: &str, owner: Option<&str>, timeout: Duration) -> R<Task> {
         let deadline = Instant::now() + timeout;
         loop {
             let task = self.get_for(id, owner)?;
-            if task.status == "done" || task.status == "failed" || Instant::now() >= deadline {
+            if is_finished(&task.status) || Instant::now() >= deadline {
                 return Ok(task);
             }
             std::thread::sleep(Duration::from_millis(300));
@@ -522,7 +640,7 @@ impl Store {
     pub fn prune(&self, age: Duration) -> R<usize> {
         let before = now() - age.as_secs() as i64;
         Ok(self.conn.execute(
-            "DELETE FROM tasks WHERE status IN ('done', 'failed') AND updated < ?1",
+            "DELETE FROM tasks WHERE status IN ('done', 'failed', 'cancelled') AND updated < ?1",
             params![before],
         )?)
     }
@@ -782,6 +900,165 @@ mod tests {
             .unwrap();
         assert_eq!(s.prune(Duration::from_secs(50)).unwrap(), 1, "done and old");
         assert!(s.get("b").unwrap().is_some(), "open tasks are kept");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancel_before_anything_is_typed_is_final() {
+        let (s, dir) = store();
+        let t = s.create(new(Some("t_1"), "fix it")).unwrap();
+        let c = s.cancel(&t.id, Some("u@x"), None, Some("changed my mind")).unwrap();
+        assert!(c.fresh && !c.typed);
+        assert_eq!(c.task.status, "cancelled");
+        assert_eq!(c.task.error.as_deref(), Some("changed my mind"));
+        assert!(c.task.started.is_none() && c.task.finished.is_some());
+        // Never typed afterwards: the send path's claim is refused.
+        assert!(!s.claim_send("t_1").unwrap());
+        // A blocked task nothing was delivered for is the same.
+        let b = s.create(new(Some("t_2"), "other")).unwrap();
+        s.set_status(&b.id, "blocked", Some("dialog")).unwrap();
+        let c = s.cancel("t_2", None, None, None).unwrap();
+        assert!(c.fresh && !c.typed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancel_while_a_send_is_in_flight_counts_as_typed() {
+        let (s, dir) = store();
+        s.create(new(Some("t_1"), "fix it")).unwrap();
+        assert!(s.claim_send("t_1").unwrap());
+        let c = s.cancel("t_1", None, None, None).unwrap();
+        assert!(c.fresh && c.typed, "it may have been typed: never claim otherwise");
+        assert!(c.task.started.is_some());
+        // The sender then records its outcome: refused, the task stays cancelled.
+        assert_eq!(
+            s.set_status("t_1", "running", None).unwrap_err().code,
+            "task_finished"
+        );
+        assert_eq!(s.get("t_1").unwrap().unwrap().status, "cancelled");
+        // A send that failed or was blocked clears its claim: cancelling is then "never sent".
+        s.create(new(Some("t_2"), "x")).unwrap();
+        assert!(s.claim_send("t_2").unwrap());
+        s.set_status("t_2", "blocked", Some("dialog")).unwrap();
+        assert!(!s.cancel("t_2", None, None, None).unwrap().typed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancel_after_typing_reports_typed() {
+        let (s, dir) = store();
+        s.create(new(Some("r"), "one")).unwrap();
+        s.set_status("r", "running", None).unwrap();
+        let c = s.cancel("r", None, None, None).unwrap();
+        assert!(c.fresh && c.typed);
+        // Blocked after delivery (started is kept) is typed too.
+        s.create(new(Some("b"), "two")).unwrap();
+        s.set_status("b", "running", None).unwrap();
+        s.set_status("b", "blocked", Some("asks a person")).unwrap();
+        assert!(s.cancel("b", None, None, None).unwrap().typed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancel_is_idempotent_and_refuses_finished_tasks() {
+        let (s, dir) = store();
+        s.create(new(Some("r"), "one")).unwrap();
+        s.set_status("r", "running", None).unwrap();
+        assert!(s.cancel("r", None, None, None).unwrap().fresh);
+        let again = s.cancel("r", None, None, None).unwrap();
+        assert!(!again.fresh, "no second message");
+        assert!(again.typed, "still reports what happened");
+        assert_eq!(s.events(0, None).len(), 3, "created, running, cancelled once");
+        s.create(new(Some("d"), "two")).unwrap();
+        s.answer("d", "w", "w1:p1", "m/w/coder", "ok").unwrap();
+        assert_eq!(s.cancel("d", None, None, None).unwrap_err().code, "task_finished");
+        s.create(new(Some("f"), "three")).unwrap();
+        s.set_status("f", "failed", Some("gone")).unwrap();
+        assert_eq!(s.cancel("f", None, None, None).unwrap_err().code, "task_finished");
+        assert_eq!(s.get("f").unwrap().unwrap().status, "failed");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancel_checks_owner_and_creator() {
+        let (s, dir) = store();
+        s.create(new(Some("t"), "mine")).unwrap();
+        assert_eq!(
+            s.cancel("t", Some("other@x"), None, None).unwrap_err().code,
+            "task_not_found"
+        );
+        assert_eq!(s.cancel("nope", None, None, None).unwrap_err().code, "task_not_found");
+        assert_eq!(
+            s.cancel("t", None, Some("m/s/else"), None).unwrap_err().code,
+            "not_creator"
+        );
+        assert_eq!(s.get("t").unwrap().unwrap().status, "queued", "refusals change nothing");
+        assert!(s.cancel("t", Some("u@x"), Some("m/s/dmcp"), None).unwrap().fresh);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_cancelled_task_is_final_for_every_other_command() {
+        let (s, dir) = store();
+        s.create(new(Some("t"), "work")).unwrap();
+        s.set_status("t", "running", None).unwrap();
+        s.cancel("t", None, None, None).unwrap();
+        // wait returns at once.
+        let started = Instant::now();
+        let t = s.wait("t", None, Duration::from_secs(30)).unwrap();
+        assert_eq!(t.status, "cancelled");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // The agent's late answer and progress are refused, with a clear message.
+        let e = s.answer("t", "w", "w1:p1", "m/w/coder", "done!").unwrap_err();
+        assert_eq!(e.code, "task_finished");
+        assert!(e.message.contains("cancelled") && e.message.contains("no reply is needed"));
+        assert_eq!(s.progress("t", "w", "w1:p1", "x").unwrap_err().code, "task_finished");
+        assert_eq!(s.complete("t", "m/s/dmcp", "r", "screen").unwrap_err().code, "task_finished");
+        assert_eq!(s.set_status("t", "queued", None).unwrap_err().code, "task_finished");
+        // A re-send (create with the same id, same or other prompt) is refused, not recreated.
+        assert_eq!(s.create(new(Some("t"), "work")).unwrap_err().code, "task_finished");
+        assert_eq!(s.create(new(Some("t"), "else")).unwrap_err().code, "task_finished");
+        assert!(!s.claim_send("t").unwrap());
+        assert_eq!(s.get("t").unwrap().unwrap().status, "cancelled");
+        // Listed by status, and pruned like the other finished ones.
+        let listed = s
+            .list(&Filter {
+                statuses: vec!["cancelled".into()],
+                limit: 10,
+                ..Filter::default()
+            })
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        s.conn
+            .execute("UPDATE tasks SET updated = updated - 100 WHERE id = 't'", [])
+            .unwrap();
+        assert_eq!(s.prune(Duration::from_secs(50)).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_tasks_db_from_before_cancel_opens_and_works() {
+        let dir = std::env::temp_dir().join(format!("klark-task-old-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = Connection::open(dir.join("tasks.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks (
+                id TEXT PRIMARY KEY, owner TEXT NOT NULL, from_addr TEXT NOT NULL,
+                to_addr TEXT NOT NULL, to_session TEXT NOT NULL, to_pane TEXT NOT NULL,
+                agent_id TEXT, parent_id TEXT, correlation_id TEXT, prompt TEXT NOT NULL,
+                status TEXT NOT NULL, progress TEXT, result TEXT,
+                truncated INTEGER NOT NULL DEFAULT 0, error TEXT, answered_by TEXT, source TEXT,
+                created INTEGER NOT NULL, updated INTEGER NOT NULL, started INTEGER, finished INTEGER);
+             INSERT INTO tasks VALUES ('old','u@x','m/s/dmcp','m/w/coder','w','w1:p1',NULL,NULL,NULL,
+                'p','running',NULL,NULL,0,NULL,NULL,NULL,1,1,1,NULL);
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+        drop(conn);
+        let s = Store::open(&dir).unwrap();
+        assert!(s.cancel("old", None, None, None).unwrap().typed);
+        drop(s);
+        assert!(Store::open(&dir).is_ok(), "opening twice adds the column once");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

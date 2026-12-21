@@ -50,7 +50,8 @@ commands:
   queue cancel <id>                      drop a queued message
   send --task <id|new> [--owner U] [--parent P] [--correlation C] [--wait-reply <secs>] <to> <text...>
                                          a durable task: recorded in SQLite, answered with
-                                         reply --task, read with klark task get/wait (prints the id)
+                                         reply --task, read with klark task get/wait (prints the id);
+                                         give up on it with klark task cancel <id>
   reply [--now] [--to <addr>] <text...>  answer the agent that messaged this pane (--to: that
                                          sender, as the message's hint gives it; else the last one).
                                          Queues for a busy or blocked agent like send; --now types it anyway
@@ -1034,6 +1035,28 @@ fn cmd_send(args: &[String]) -> R<()> {
     }
 }
 
+fn task_is_cancelled(store: &crate::task_store::Store, id: &str) -> bool {
+    store
+        .get(id)
+        .ok()
+        .flatten()
+        .is_some_and(|t| t.status == "cancelled")
+}
+
+/// Tells the agent a task it was typed was cancelled, as an ordinary message
+/// (queued when it cannot take one now). Never keys: nothing interrupts it.
+/// Ok(true) when queued, Ok(false) when delivered.
+fn tell_cancelled(task: &crate::task_store::Task) -> Result<bool, String> {
+    // By pane id: the agent's name may have been reused since.
+    let to = format!("{}/{}/{}", my_machine(), task.to_session, task.to_pane);
+    let text = format!(
+        "the requester cancelled task {}: stop working on it. No reply is needed.",
+        task.id
+    );
+    let (_, queued, outcome) = send_or_queue(&to, &whoami().address, &text, Frame::Fyi, true);
+    outcome.map(|()| queued.is_some())
+}
+
 fn task_store() -> Result<crate::task_store::Store, String> {
     crate::task_store::Store::open(&data_dir()).map_err(String::from)
 }
@@ -1111,15 +1134,32 @@ fn send_task(
     let (to_addr, outcome) = if already {
         (task.to.clone(), Ok(()))
     } else {
+        // Cancelled since create: not typed (a cancel after this claim sees a send in flight).
+        if !store.claim_send(&id).map_err(|e| Fail::Error(e.message))? {
+            let now = store.get(&id).ok().flatten().map(|t| t.status);
+            return Err(Fail::Error(format!(
+                "task {id} is {}; not sent",
+                now.as_deref().unwrap_or("gone")
+            )));
+        }
         let (to_addr, _, outcome) = send_routed(to, from, text, Frame::Task(&id));
-        match &outcome {
+        let recorded = match &outcome {
             Ok(()) => store.set_status(&id, "running", None),
             Err(e) if e.contains("agent_blocked") || e.contains("blocked") => {
                 store.set_status(&id, "blocked", Some(e))
             }
             Err(e) => store.set_status(&id, "failed", Some(e)),
+        };
+        match recorded {
+            Ok(_) => {}
+            // Cancelled while the prompt was in flight: the cancel told the agent.
+            Err(_) if outcome.is_ok() && task_is_cancelled(&store, &id) => {
+                return Err(Fail::Error(format!(
+                    "task {id} was cancelled while it was being sent; the agent is told to stop"
+                )));
+            }
+            Err(e) => return Err(Fail::Error(e.message)),
         }
-        .map_err(|e| Fail::Error(e.message))?;
         (to_addr, outcome)
     };
     if let Err(e) = outcome {
@@ -1140,6 +1180,9 @@ fn send_task(
             println!("{}", serde_json::to_string(&task).unwrap_or_default());
         } else if task.status == "done" {
             println!("{}", task.result.unwrap_or_default());
+        }
+        if task.status == "cancelled" {
+            return Err(Fail::Error(format!("task {id} was cancelled")));
         }
         if task.status != "done" {
             return Err(Fail::Error(format!(
@@ -2080,7 +2123,8 @@ const TASK_USAGE: &str = "usage: klark task <command> ...
 Durable tasks (klark#25). klark's tasks.db (SQLite, next to messages.jsonl) is
 the only task store; callers keep no task rows. Lifecycle:
 queued -> running (delivered) | blocked (agent waits on a person; retry) | failed
--> done (the agent's `klark msg reply --task <id> \"<result>\"`).
+-> done (the agent's `klark msg reply --task <id> \"<result>\"`)
+or cancelled (the requester gave up: `cancel`).
 
 commands:
   create --to <agent> [--owner U] [--from A] [--id X] [--parent P] [--correlation C] <prompt...>
@@ -2091,15 +2135,22 @@ commands:
   update <id> --status queued|running|blocked|failed [--note <text>] [--error <text>]
   update <id> --status done --from <creator> --source <screen|...> (--result <text> | --result-file <f>)
                                           the creator finishes a task the agent never answered
+  cancel <id> [--owner U] [--from <creator>] [--reason <text>] [--json]
+                                          the requester gives up. Nothing typed yet: it is
+                                          never typed (typed:false). Already typed: the agent
+                                          gets an ordinary message (queued if busy) to stop;
+                                          no keys are sent (typed:true, agent_told:true|false).
+                                          done/failed: task_finished. Cancelling twice is fine.
+                                          A late `msg reply --task` is refused, a re-send is not typed.
   progress <id> <text...>                 a progress note (only the addressee's pane)
   get <id> [--owner U] [--json]           one task
   list [--owner U] [--from A] [--status s1,s2] [--parent P] [--correlation C] [-n N] [--json]
-  wait <id> [--owner U] [--timeout secs] [--json]   until done or failed (default 300 s)
+  wait <id> [--owner U] [--timeout secs] [--json]   until done, failed or cancelled (default 300 s)
   events [--since <unix secs>] [--owner U]          state changes (no prompts or results)
   prune [--older-than <days>]             drop finished tasks (also automatic after 30 days)
 
 --owner: another owner's task reads as task_not_found.
-exit codes: 0 ok / done; 1 not found, failed, refused or error; 124 wait timed out.
+exit codes: 0 ok / done; 1 not found, failed, cancelled, refused or error; 124 wait timed out.
 --json errors print {\"error\": \"...\", \"code\": \"task_not_found|task_conflict|not_addressee|not_creator|task_finished|bad_request|store_error\"}.";
 
 /// `klark task ...`.
@@ -2143,6 +2194,7 @@ pub fn task_run(args: &[String]) -> ! {
             "--timeout",
             "--since",
             "--older-than",
+            "--reason",
         ],
         &["--json"],
     ) {
@@ -2297,8 +2349,46 @@ pub fn task_run(args: &[String]) -> ! {
             print(&task);
             match task.status.as_str() {
                 "done" => {}
-                "failed" => std::process::exit(1),
+                "failed" | "cancelled" => std::process::exit(1),
                 _ => std::process::exit(124),
+            }
+        }
+        "cancel" => {
+            let id = id_arg();
+            let c = match store.cancel(
+                &id,
+                owner.as_deref(),
+                a.value("--from").as_deref(),
+                a.value("--reason").as_deref(),
+            ) {
+                Ok(c) => c,
+                Err(e) => fail(e.code, e.message, 1),
+            };
+            // Only a prompt that was (or may have been) typed needs telling.
+            let told = (c.fresh && c.typed).then(|| tell_cancelled(&c.task));
+            let agent_told = matches!(told, Some(Ok(_)));
+            if json {
+                let mut v = serde_json::to_value(&c.task).unwrap_or_default();
+                v["typed"] = json!(c.typed);
+                v["agent_told"] = json!(agent_told);
+                if let Some(Err(e)) = &told {
+                    v["tell_error"] = json!(e);
+                }
+                println!("{v}");
+            } else {
+                match (&told, c.fresh, c.typed) {
+                    (_, false, _) => println!("{id} was already cancelled"),
+                    (None, _, _) => println!("cancelled {id}: it was never sent"),
+                    (Some(Ok(false)), _, _) => println!(
+                        "cancelled {id}: the agent was told to stop; work it already did stays"
+                    ),
+                    (Some(Ok(true)), _, _) => println!(
+                        "cancelled {id}: the agent will be told to stop when it can take a message; work it already did stays"
+                    ),
+                    (Some(Err(e)), _, _) => println!(
+                        "cancelled {id}: the prompt was sent but the agent could not be told to stop ({e}); work it already did stays"
+                    ),
+                }
             }
         }
         "events" => {

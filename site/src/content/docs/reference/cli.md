@@ -142,7 +142,8 @@ commands:
   queue cancel <id>                      drop a queued message
   send --task <id|new> [--owner U] [--parent P] [--correlation C] [--wait-reply <secs>] <to> <text...>
                                          a durable task: recorded in SQLite, answered with
-                                         reply --task, read with klark task get/wait (prints the id)
+                                         reply --task, read with klark task get/wait (prints the id);
+                                         give up on it with klark task cancel <id>
   reply [--to <addr>] <text...>          answer the agent that messaged this pane (--to: that
                                          sender, as the message's hint gives it; else the last one)
   reply --task <id> <result...>          answer a task sent to this pane (stores the result)
@@ -253,7 +254,7 @@ klark session commands:
 klark agent commands:
   klark agent list [--all-sessions] [--status STATE] [--idle-for DURATION] [--closed] [--json]
   klark agent find <QUERY>... [--json] [--local]
-  klark agent get <TARGET>
+  klark agent get <TARGET> [--json]
   klark agent focus <TARGET>
   klark agent read <TARGET> [--source SOURCE] [--lines N] [--format FORMAT] [--ansi]
   klark agent send-keys <TARGET> <KEY>...
