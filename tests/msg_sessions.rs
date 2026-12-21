@@ -668,3 +668,148 @@ fn a_task_is_answered_by_its_addressee_and_read_back() {
         text(&remote)
     );
 }
+
+/// `klark task cancel`: a task nothing was sent for is never sent; one that
+/// was sent tells the agent to stop (as a message, no keys); both are final.
+#[test]
+fn a_cancelled_task_is_final_and_tells_a_typed_agent_to_stop() {
+    let mut env = Env::new();
+    env.start_server(Some("work"));
+    let work = env.socket("work");
+    let bin_dir = env.base.join("bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let fake = bin_dir.join("claude");
+    if cfg!(target_os = "macos") {
+        std::os::unix::fs::symlink("/bin/cat", &fake).unwrap();
+    } else {
+        std::fs::copy("/usr/bin/perl", &fake).unwrap();
+    }
+    let created = call(
+        &work,
+        "workspace.create",
+        json!({"cwd": env.base, "focus": true}),
+    );
+    let pane = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("workspace.create: {created}"))
+        .to_string();
+    call(
+        &work,
+        "pane.send_text",
+        json!({"pane_id": pane, "text": fake_command(&fake)}),
+    );
+    call(
+        &work,
+        "pane.send_keys",
+        json!({"pane_id": pane, "keys": ["Enter"]}),
+    );
+    wait_for("the fake agent", Duration::from_secs(45), || {
+        call(&work, "agent.list", json!({}))["result"]["agents"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|a| a["pane_id"] == json!(pane)))
+            .then_some(())
+    });
+    assert!(env
+        .msg(Some("work"), Some(&pane), &["name", "rev"])
+        .status
+        .success());
+    let task = |args: &[&str]| -> Output {
+        env.cmd(None)
+            .arg("task")
+            .args(args)
+            .output()
+            .expect("klark task")
+    };
+    let screen = || -> String {
+        let read = call(
+            &work,
+            "pane.read",
+            json!({"pane_id": pane, "source": "recent", "lines": 60}),
+        );
+        read["result"]["read"]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+
+    // Never sent: cancelled while queued, then a send of the same id types nothing.
+    let made = task(&[
+        "create", "--to", "work/rev", "--owner", "u@x", "--id", "t_unsent", "--json", "build",
+        "it",
+    ]);
+    assert!(made.status.success(), "{}", text(&made));
+    let stranger = task(&["cancel", "t_unsent", "--owner", "other@x", "--json"]);
+    assert_eq!(stranger.status.code(), Some(1));
+    let err: Value = serde_json::from_slice(&stranger.stdout).unwrap();
+    assert_eq!(err["code"], "task_not_found", "{err}");
+    let out = task(&["cancel", "t_unsent", "--owner", "u@x", "--reason", "no longer needed", "--json"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+    eprintln!("never-sent cancel: {out}");
+    assert_eq!(out["status"], "cancelled", "{out}");
+    assert_eq!(out["typed"], false, "{out}");
+    assert_eq!(out["agent_told"], false, "{out}");
+    let resend = env.msg(
+        None,
+        None,
+        &["send", "--task", "t_unsent", "--owner", "u@x", "work/rev", "build it"],
+    );
+    assert!(!resend.status.success(), "{}", text(&resend));
+    assert!(text(&resend).contains("cancelled"), "{}", text(&resend));
+    let waited = task(&["wait", "t_unsent", "--timeout", "20", "--json"]);
+    assert_eq!(waited.status.code(), Some(1), "{}", text(&waited));
+    let listed = task(&["list", "--status", "cancelled", "--json"]);
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed.as_array().map(Vec::len), Some(1), "{listed}");
+    assert!(!screen().contains("build it"), "never typed:\n{}", screen());
+
+    // Sent: cancelling tells the agent with a plain message; nothing else.
+    let sent = env.msg(
+        None,
+        None,
+        &["send", "--task", "t_sent", "--json", "work/rev", "check the build"],
+    );
+    assert!(sent.status.success(), "{}", text(&sent));
+    wait_for("the task prompt", Duration::from_secs(10), || {
+        screen().contains("[task t_sent] check the build").then_some(())
+    });
+    let out = task(&["cancel", "t_sent", "--json"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+    eprintln!("already-sent cancel: {out}");
+    assert_eq!(out["status"], "cancelled", "{out}");
+    assert_eq!(out["typed"], true, "{out}");
+    assert_eq!(out["agent_told"], true, "{out}");
+    wait_for("the stop message", Duration::from_secs(10), || {
+        screen().contains("cancelled task t_sent").then_some(())
+    });
+    let flat = screen().split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("stop working on it. No reply is needed."), "{flat}");
+
+    // Twice: fine, and no second message (the screen shows the first twice: echo and cat).
+    let told_once = screen().matches("cancelled task t_sent").count();
+    let again = task(&["cancel", "t_sent", "--json"]);
+    assert!(again.status.success(), "{}", text(&again));
+    let again: Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(again["agent_told"], false, "{again}");
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(screen().matches("cancelled task t_sent").count(), told_once);
+
+    // The agent's late reply is refused with a clear message, no crash.
+    let late = env.msg(Some("work"), Some(&pane), &["reply", "--task", "t_sent", "done anyway"]);
+    assert!(!late.status.success(), "{}", text(&late));
+    assert!(text(&late).contains("cancelled") && text(&late).contains("no reply is needed"), "{}", text(&late));
+    let got: Value = serde_json::from_slice(&task(&["get", "t_sent", "--json"]).stdout).unwrap();
+    assert_eq!(got["status"], "cancelled", "{got}");
+    assert!(got.get("result").map_or(true, Value::is_null), "{got}");
+
+    // done and failed tasks are refused.
+    let made = task(&["create", "--to", "work/rev", "--id", "t_done", "--json", "x"]);
+    assert!(made.status.success(), "{}", text(&made));
+    assert!(task(&["update", "t_done", "--status", "failed", "--error", "boom"]).status.success());
+    let refused = task(&["cancel", "t_done", "--json"]);
+    assert_eq!(refused.status.code(), Some(1));
+    let err: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(err["code"], "task_finished", "{err}");
+    assert!(env.cmd(None).args(["task", "--help"]).output().map(|o| String::from_utf8_lossy(&o.stdout).contains("cancel")).unwrap());
+}

@@ -306,7 +306,13 @@ pub(crate) fn command() -> Command {
                 .help("Print JSON even on a terminal (piped output is always JSON)"))
             .override_usage("klark agent find <QUERY>... [--json] [--local]")
             .after_help("Finds live agents (every session on this machine, and other machines via the hub), closed agents that `klark agent resume` can bring back, and worktrees of the same repositories that have no agent. `CTX Optimize`, `ctx-optimize` and `ctx_optimize` are the same query. On a terminal the output is a table (KIND STATE NAME/ADDRESS REPO WORKTREE BRANCH PATH) and the recommended match; piped or with --json it is JSON: query, normalized, outcome (agent, ambiguous, reusable, not_found), recommended, matches (each with score, matched and the exact `next` commands) and note. Exit 0 when anything matches, 1 for not_found. It never creates, opens, resumes or messages anything: when nothing matches, the note says how to create one."))
-        .subcommand(leaf("get", TargetProjection::arguments(), "Show an agent"))
+        .subcommand(leaf("get", {
+            // The output is always JSON: --json is accepted so scripts can pass it as to `list`.
+            let mut arguments = TargetProjection::arguments();
+            arguments.push(clap::Arg::new("json").long("json").action(clap::ArgAction::SetTrue)
+                .help("Accepted for scripts; the output is always JSON"));
+            arguments
+        }, "Show an agent"))
         .subcommand(leaf("focus", TargetProjection::arguments(), "Focus an agent"))
         .subcommand(leaf("read", AgentReadProjection::arguments(), "Read agent terminal output")
             .override_usage("klark agent read <TARGET> [OPTIONS]"))
