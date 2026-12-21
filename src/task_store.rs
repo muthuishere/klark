@@ -307,9 +307,16 @@ impl Store {
             .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'sending'")?
             .exists([])?;
         if !has_sending {
-            store
+            let added = store
                 .conn
-                .execute_batch("ALTER TABLE tasks ADD COLUMN sending INTEGER;")?;
+                .execute_batch("ALTER TABLE tasks ADD COLUMN sending INTEGER;");
+            // Another klark may have added it since the check above.
+            if !added
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains("duplicate column"))
+            {
+                added?;
+            }
         }
         store.prune(RETENTION)?;
         Ok(store)
@@ -474,13 +481,17 @@ impl Store {
             "failed" | "blocked" => (note, task.progress.as_deref()),
             _ => (None, note.or(task.progress.as_deref())),
         };
-        self.conn.execute(
+        // Checked again in the write: a cancel since the read must stay.
+        let n = self.conn.execute(
             "UPDATE tasks SET status = ?2, error = ?3, progress = ?4, updated = ?5, sending = NULL,
              started = CASE WHEN ?2 = 'running' AND started IS NULL THEN ?5 ELSE started END,
              finished = CASE WHEN ?2 = 'failed' THEN ?5 ELSE finished END
-             WHERE id = ?1",
+             WHERE id = ?1 AND status NOT IN ('done', 'failed', 'cancelled')",
             params![id, status, error, progress, ts],
         )?;
+        if n == 0 {
+            return Err(finished_err(id, &self.need(id)?.status));
+        }
         self.event(id, note)?;
         self.need(id)
     }
@@ -529,13 +540,16 @@ impl Store {
         }
         let (kept, truncated) = cut(result, RESULT_CAP);
         let ts = now();
-        self.conn.execute(
+        let n = self.conn.execute(
             "UPDATE tasks SET status = 'done', result = ?2, truncated = ?3, answered_by = ?4,
              source = 'agent', error = NULL, updated = ?5, finished = ?5,
              started = COALESCE(started, ?5)
-             WHERE id = ?1",
+             WHERE id = ?1 AND status NOT IN ('done', 'cancelled')",
             params![id, kept, truncated, by, ts],
         )?;
+        if n == 0 {
+            return Err(finished_err(id, &self.need(id)?.status));
+        }
         self.event(id, None)?;
         Ok(truncated)
     }
@@ -559,13 +573,16 @@ impl Store {
         }
         let (kept, truncated) = cut(result, RESULT_CAP);
         let ts = now();
-        self.conn.execute(
+        let n = self.conn.execute(
             "UPDATE tasks SET status = 'done', result = ?2, truncated = ?3, answered_by = NULL,
              source = ?4, error = NULL, updated = ?5, finished = ?5,
              started = COALESCE(started, ?5)
-             WHERE id = ?1",
+             WHERE id = ?1 AND status NOT IN ('done', 'failed', 'cancelled')",
             params![id, kept, truncated, source, ts],
         )?;
+        if n == 0 {
+            return Err(finished_err(id, &self.need(id)?.status));
+        }
         self.event(id, None)?;
         Ok(truncated)
     }
@@ -1034,6 +1051,50 @@ mod tests {
             .unwrap();
         assert_eq!(s.prune(Duration::from_secs(50)).unwrap(), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_cancel_is_never_overwritten_by_a_send_recording_its_outcome() {
+        let (s, dir) = store();
+        for i in 0..200 {
+            let id = format!("t_{i}");
+            s.create(new(Some(&id), "x")).unwrap();
+            assert!(s.claim_send(&id).unwrap());
+            let (d, i2) = (dir.clone(), id.clone());
+            let sender = std::thread::spawn(move || {
+                let _ = Store::open(&d).unwrap().set_status(&i2, "running", None);
+            });
+            let c = s.cancel(&id, None, None, None).unwrap();
+            sender.join().unwrap();
+            assert!(c.typed);
+            assert_eq!(s.get(&id).unwrap().unwrap().status, "cancelled", "{id}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn several_klarks_may_open_an_old_tasks_db_at_once() {
+        for _ in 0..20 {
+            let (s, dir) = store();
+            s.conn
+                .execute_batch("ALTER TABLE tasks DROP COLUMN sending;")
+                .unwrap();
+            drop(s);
+            let gate = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let all: Vec<_> = (0..8)
+                .map(|_| {
+                    let (d, g) = (dir.clone(), gate.clone());
+                    std::thread::spawn(move || {
+                        g.wait();
+                        Store::open(&d).map(|_| ()).map_err(|e| e.message)
+                    })
+                })
+                .collect();
+            for t in all {
+                assert_eq!(t.join().unwrap(), Ok(()));
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

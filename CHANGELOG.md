@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.4
 
 ### Added
 - `klark task cancel <id> [--owner U] [--from <creator>] [--reason <text>] [--json]` gives up on a task: a new final status `cancelled`. A task nothing was typed for (queued, or blocked with nothing delivered) is never typed afterwards. One that was typed gets an ordinary klark message saying the requester cancelled it, to stop and that no reply is needed (queued when the agent is busy); no keys are ever sent. `--json` is the task plus `typed` and `agent_told`. If a send is in flight at that moment, the task counts as typed. done and failed tasks are refused (`task_finished`); cancelling twice succeeds and sends nothing. With `--owner`, another owner's task reads as `task_not_found`.
