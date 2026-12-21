@@ -865,8 +865,7 @@ async fn run_client_loop(
                         true,
                         state.remote_image_paste_key,
                     ) {
-                    clipboard_images::clipboard_image_as_path_input(state.paste.keep_days)
-                        .unwrap_or(data)
+                    clipboard_images::clipboard_image_as_path_input(state.paste.keep_days).unwrap_or(data)
                 } else {
                     data
                 };

@@ -109,7 +109,8 @@ pub struct HookStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// The hook exited with one of its `needs_person_exit` codes: a person has
-    /// to act (sign in, fix config). The state stays "failed".
+    /// to act (sign in, fix config). The state string is unchanged ("backoff"
+    /// while the 10 minute check is scheduled).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_person: bool,
 }
@@ -643,7 +644,12 @@ fn last_output_line(name: &str) -> Option<String> {
 fn last_meaningful_line(text: &str, name: &str) -> Option<String> {
     let own = format!("klark hook {name}:");
     text.lines().rev().find_map(|line| {
-        let clean: String = line.chars().filter(|c| !c.is_control()).collect();
+        // Whole escape sequences go (colours, titles), not just the ESC byte.
+        let bytes = crate::app::tab_bar_status::strip_terminal_control_sequences(line.as_bytes());
+        let clean: String = String::from_utf8_lossy(&bytes)
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
         let clean = clean.trim();
         (!clean.is_empty() && !clean.starts_with("--- klark hooks:") && !clean.starts_with(&own))
             .then(|| clean.chars().take(REASON_CHARS).collect())
@@ -1221,14 +1227,27 @@ pub(crate) fn alert_text(hooks: &[HookStatus]) -> Option<String> {
     })
 }
 
-/// [`alert_text`] from the supervisor's status file (nothing when it is not
-/// running: its last file may be old). Read on a timer, never per frame.
-pub(crate) fn alert() -> Option<String> {
-    is_running().then(|| alert_text(&read_status().hooks))?
+/// The supervisor rewrites its status at least every 2 s; one older than this
+/// belongs to a supervisor that is gone.
+const STATUS_FRESH: u64 = 15;
+
+/// [`alert_text`] from a status file read at `now` (Unix seconds): nothing
+/// when no supervisor is recorded or its file is stale. A clock that went
+/// backwards counts by distance, so it does not hide a live supervisor.
+fn alert_from(status: &SupervisorStatus, now: u64) -> Option<String> {
+    (status.pid.is_some() && now.abs_diff(status.updated) <= STATUS_FRESH)
+        .then(|| alert_text(&status.hooks))?
 }
 
-/// Said when the running supervisor is not this binary: `klark update` leaves
-/// it running its old code, and only `klark hooks restart` picks up the new.
+/// The tab-bar text, from the status file alone: it must not take the
+/// supervisor lock, which a supervisor that is starting would lose to.
+/// Read on a timer, never per frame.
+pub(crate) fn alert() -> Option<String> {
+    alert_from(&read_status(), unix_secs())
+}
+
+/// Said when the running supervisor is not this binary. `klark update` leaves
+/// it running the old code; a bare `klark hooks restart` replaces it.
 pub(crate) fn version_note(status: &SupervisorStatus) -> Option<String> {
     let now = env!("CARGO_PKG_VERSION");
     if status.version.as_deref() == Some(now) {
@@ -1239,7 +1258,7 @@ pub(crate) fn version_note(status: &SupervisorStatus) -> Option<String> {
         .as_deref()
         .map_or("an older klark".to_string(), |v| format!("klark {v}"));
     Some(format!(
-        "supervisor runs {was}; klark hooks restart picks up {now}"
+        "supervisor runs {was}; klark hooks restart replaces it with {now}"
     ))
 }
 
@@ -1413,6 +1432,12 @@ fn cmd_control(action: Action, args: &[String]) -> i32 {
             }
         }
     }
+    if matches!(action, Action::Restart) && name.is_none() {
+        let status = read_status();
+        if version_note(&status).is_some() {
+            return replace_supervisor(&status);
+        }
+    }
     let path = match send(action.clone(), name) {
         Ok(p) => p,
         Err(e) => {
@@ -1438,7 +1463,53 @@ fn cmd_control(action: Action, args: &[String]) -> i32 {
     } else {
         std::thread::sleep(Duration::from_millis(300));
         println!("{} {}", action_word(&action), name.unwrap_or("all hooks"));
+        // A named restart runs in the old process: say so.
+        if matches!(action, Action::Restart) {
+            if let Some(note) = version_note(&read_status()) {
+                println!("{note} (klark hooks restart, with no name, replaces it)");
+            }
+        }
     }
+    0
+}
+
+/// `klark hooks restart` against a supervisor running older code: stop it the
+/// way `klark hooks stop` does (hooks stopped, stop hooks run), wait for its
+/// lock, then start one from this binary, pinned as before. If the old one does
+/// not stop in time nothing is started: two supervisors must never run.
+fn replace_supervisor(old: &SupervisorStatus) -> i32 {
+    let was = old
+        .version
+        .as_deref()
+        .map_or("an older klark".to_string(), |v| format!("klark {v}"));
+    let within = STOP_HOOK_TIMEOUT + Duration::from_secs(10);
+    let handled = send(Action::Stop, None)
+        .map(|path| wait_handled(&path, within))
+        .unwrap_or(false);
+    let deadline = Instant::now() + within;
+    while handled && is_running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !handled || is_running() {
+        eprintln!("klark hooks: the supervisor ({was}) did not stop in time; not starting another");
+        return 1;
+    }
+    if let Err(e) = spawn_supervisor(old.pinned) {
+        eprintln!("klark hooks: could not start: {e}");
+        return 1;
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !is_running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !is_running() {
+        eprintln!("klark hooks: the new supervisor did not start (see supervisor.log)");
+        return 1;
+    }
+    println!(
+        "hooks restarted on klark {} (was {was})",
+        env!("CARGO_PKG_VERSION")
+    );
     0
 }
 
@@ -1742,10 +1813,16 @@ mod tests {
         let log = "starting\nx: not signed in: run x login\x1b[0m\nklark hook x: exited (code 3) at 10:00; restart\n--- klark hooks: x started 2026-12-21 ---\n";
         assert_eq!(
             last_meaningful_line(log, "x").as_deref(),
-            Some("x: not signed in: run x login[0m"),
+            Some("x: not signed in: run x login"),
             "klark's own lines are skipped, control characters stripped"
         );
         assert_eq!(last_meaningful_line("klark hook x: stopped\n\n", "x"), None);
+        // A line of only escape sequences is empty: the scan goes on above it.
+        let coloured = "real reason\n\x1b[31m\x1b[0m\n\x1b]0;title\x07\n";
+        assert_eq!(
+            last_meaningful_line(coloured, "x").as_deref(),
+            Some("real reason")
+        );
         let long = "y".repeat(500);
         assert_eq!(
             last_meaningful_line(&long, "x").unwrap().len(),
@@ -1889,6 +1966,64 @@ mod tests {
         assert_eq!(alert_text(&one).as_deref(), Some("⚠ hook dmcp failing"));
         one.push(hook("e", "start", "exited"));
         assert_eq!(alert_text(&one).as_deref(), Some("⚠ 2 hooks failing"));
+    }
+
+    #[test]
+    fn the_alert_reads_a_fresh_status_file_only() {
+        let hook = HookStatus {
+            name: "d".into(),
+            kind: "start".into(),
+            state: "backoff".into(),
+            ..HookStatus::default()
+        };
+        let mut st = SupervisorStatus {
+            pid: Some(1),
+            updated: 1000,
+            hooks: vec![hook],
+            ..SupervisorStatus::default()
+        };
+        assert_eq!(alert_from(&st, 1005).as_deref(), Some("⚠ hook d failing"));
+        assert_eq!(alert_from(&st, 1000 + STATUS_FRESH + 1), None, "stale");
+        assert_eq!(
+            alert_from(&st, 990).as_deref(),
+            Some("⚠ hook d failing"),
+            "clock went back a little"
+        );
+        assert_eq!(alert_from(&st, 100), None, "clock went far back");
+        st.pid = None;
+        assert_eq!(alert_from(&st, 1001), None, "supervisor ended");
+        assert_eq!(
+            alert_from(&SupervisorStatus::default(), 1001),
+            None,
+            "missing file"
+        );
+    }
+
+    #[test]
+    fn restart_by_hand_reports_the_next_failure_again() {
+        let quick = Some(Duration::from_millis(100));
+        let mut d = def(RestartPolicy::OnFailure);
+        d.needs_person_exit = vec![77];
+        let mut r = Running::new(d);
+        for _ in 0..30 {
+            r.next_start = None;
+            let _ = r.ended(Ended::Code(1), quick, 1);
+        }
+        r.next_start = None;
+        let _ = r.ended(Ended::Code(77), quick, 2);
+        assert!(r.quiet && r.cap_noticed && r.capped > 0 && r.needs_person);
+        // `restart` stops the run first (stop), then starts it.
+        r.stop();
+        assert!(!r.quiet && !r.cap_noticed && r.capped == 0 && !r.needs_person);
+        assert_eq!(r.detail, None);
+        r.next_start = None;
+        assert!(
+            r.ended(Ended::Code(1), quick, 3).is_some(),
+            "reported again"
+        );
+        // And `start` by hand.
+        r.by_hand();
+        assert!(!r.quiet && r.capped == 0);
     }
 
     #[test]

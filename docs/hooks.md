@@ -101,15 +101,23 @@ klark hook os-proxy: running again at 2026-11-17 08:13:02 UTC (pid 4812, 3 resta
 - **`needs_person_exit`** lists exit codes that mean a person must act (sign
   in, fix config): `needs_person_exit = [77]`. A run that exits with one is not
   retried on the normal backoff; klark tries again every 10 minutes, so a fix
-  such as `dmcp login --saas` is picked up on its own. The state stays
-  `failed` and `--json` adds `needs_person: true`. The notice, notification
-  and tab bar say it needs you, once per incident. `klark hooks start|restart
-  <name>` and a config change retry at once. Older klark versions only warn
-  about the unknown key.
+  such as `dmcp login --saas` is picked up on its own. The state string is
+  unchanged (`backoff` while the next check is scheduled) and `--json` adds
+  `needs_person: true`. The notice, notification and tab bar say it needs you,
+  once per incident. `klark hooks start|restart <name>` retries at once. A
+  change in `config.toml` is read only when the supervisor handles a request
+  (any `klark hooks start|stop|restart`), so run one of those to apply it.
+  Older klark versions only warn about the unknown key.
 - **Supervisor version.** The supervisor keeps running the klark it started
   under; `klark update` does not restart it. `klark hooks list` says so when
-  its version differs from this binary: `klark hooks restart` picks up the new
-  one (this kills and restarts the hook processes).
+  its version differs from this binary. A bare `klark hooks restart` then
+  replaces the supervisor with one from this binary (same pinned setting) and
+  prints `hooks restarted on klark X (was Y)`. That is a full stop and start:
+  the hooks are stopped, the stop hooks run, then the start hooks come up again.
+  `klark hooks restart <name>` and the Jobs overlay's restart key restart one
+  hook inside the old supervisor and do not replace it; `klark hooks restart
+  <name>` prints the version note afterwards. If the old supervisor does not
+  stop in time, the command fails and starts nothing.
 - **When a `notify` change takes effect.** The supervisor reads `config.toml`
   only when it handles a request (`klark hooks start|stop|restart`). A hook
   that is not running picks up the new list with the next request. A running
