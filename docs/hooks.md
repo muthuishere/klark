@@ -19,6 +19,7 @@ name = "os-proxy"
 run  = "sec run PROXY_SECRET -- node auth-proxy.mjs"   # secrets through a wrapper
 cwd  = "~/work/one-os/skills/cloudflare-tunnel"
 notify = ["ops", "work/reviewer"]   # agents told when it stops running (optional)
+needs_person_exit = [77]           # exit codes that need a person: retry every 10 min (optional)
 
 [[hooks.stop]]           # runs once, after the last klark server stops
 name = "flush"
@@ -89,6 +90,34 @@ klark hook os-proxy: running again at 2026-11-17 08:13:02 UTC (pid 4812, 3 resta
   remote klark frames it as a `klark msg` with the `[klark hook <name>]` text
   inside. Failed sends are written to `<config>/hooks/supervisor.log`.
   `klark config check` reports a malformed address, and `notify` on a stop hook.
+- **Why a hook is failing.** The last line the hook printed is kept as its
+  reason: `klark hooks list` shows it under the row (`detail` in `--json`), the
+  Jobs overlay shows it for the selected hook, and the first report of a failing
+  loop also raises a klark notification in every running session, even with no
+  `notify`. The tab bar shows `⚠ hook <name> failing` while a start hook is in
+  backoff, failed, or ended and will not be restarted. After 10 failures in a
+  row at the 60 s cap the wait grows to 5 minutes; `klark hooks start` or
+  `restart <name>` retries at once and resets it.
+- **`needs_person_exit`** lists exit codes that mean a person must act (sign
+  in, fix config): `needs_person_exit = [77]`. A run that exits with one is not
+  retried on the normal backoff; klark tries again every 10 minutes, so a fix
+  such as `dmcp login --saas` is picked up on its own. The state string is
+  unchanged (`backoff` while the next check is scheduled) and `--json` adds
+  `needs_person: true`. The notice, notification and tab bar say it needs you,
+  once per incident. `klark hooks start|restart <name>` retries at once. A
+  change in `config.toml` is read only when the supervisor handles a request
+  (any `klark hooks start|stop|restart`), so run one of those to apply it.
+  Older klark versions only warn about the unknown key.
+- **Supervisor version.** The supervisor keeps running the klark it started
+  under; `klark update` does not restart it. `klark hooks list` says so when
+  its version differs from this binary. A bare `klark hooks restart` then
+  replaces the supervisor with one from this binary (same pinned setting) and
+  prints `hooks restarted on klark X (was Y)`. That is a full stop and start:
+  the hooks are stopped, the stop hooks run, then the start hooks come up again.
+  `klark hooks restart <name>` and the Jobs overlay's restart key restart one
+  hook inside the old supervisor and do not replace it; `klark hooks restart
+  <name>` prints the version note afterwards. If the old supervisor does not
+  stop in time, the command fails and starts nothing.
 - **When a `notify` change takes effect.** The supervisor reads `config.toml`
   only when it handles a request (`klark hooks start|stop|restart`). A hook
   that is not running picks up the new list with the next request. A running

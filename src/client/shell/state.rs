@@ -459,6 +459,8 @@ pub(super) struct ClientFeedsOverlay {
     pub(super) tab: JobsTab,
     pub(super) hooks: Vec<crate::hooks::HookStatus>,
     pub(super) hooks_running: bool,
+    /// Set when the running supervisor is an older klark than this binary.
+    pub(super) hooks_note: Option<String>,
     pub(super) hook_selected: usize,
     pub(super) feeds: Vec<crate::api::schema::FeedInfo>,
     pub(super) selected: usize,
@@ -950,6 +952,9 @@ pub(crate) struct ClientShellState {
     pub(super) reveal_mobile_workspace: bool,
     pub(super) mobile_switcher_suspended: bool,
     pub(super) reveal_focused_tab: bool,
+    /// "⚠ hook x failing" for the tab bar, and when it was last read.
+    pub(super) hook_alert: Option<String>,
+    pub(super) hook_alert_checked: Option<std::time::Instant>,
     pub(super) last_tab_bar_width: Option<u16>,
     pub(super) last_composed_size: Option<(u16, u16)>,
     pub(super) last_composed_at: Option<std::time::Instant>,
@@ -1125,6 +1130,8 @@ impl ClientShellState {
             reveal_mobile_workspace: false,
             mobile_switcher_suspended: false,
             reveal_focused_tab: true,
+            hook_alert: None,
+            hook_alert_checked: None,
             last_tab_bar_width: None,
             last_composed_size: None,
             last_composed_at: None,
@@ -1868,6 +1875,23 @@ impl ClientShellState {
         self.invalidate_link_hover();
         self.resume_mobile_switcher_if_ready();
         self.reconcile_input_source();
+    }
+
+    /// Re-reads which hooks need attention, at most every few seconds; true
+    /// when the tab-bar text changed.
+    pub(crate) fn tick_hook_alert(&mut self, now: std::time::Instant) -> bool {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+        if self
+            .hook_alert_checked
+            .is_some_and(|at| now.saturating_duration_since(at) < EVERY)
+        {
+            return false;
+        }
+        self.hook_alert_checked = Some(now);
+        let alert = crate::hooks::alert();
+        let changed = alert != self.hook_alert;
+        self.hook_alert = alert;
+        changed
     }
 
     pub(crate) fn tick_popup_pending(&mut self, now: std::time::Instant) {

@@ -213,12 +213,24 @@ fn render_hooks_tab(
     } else {
         "hooks not running (they start with the first klark server; s starts them)"
     };
+    let note = overlay
+        .hooks_note
+        .as_deref()
+        .map_or(String::new(), |n| format!(" · {n}"));
     let status = match overlay.hooks.get(overlay.hook_selected) {
-        Some(hook) => format!(
-            " {supervisor} · log: {}",
-            crate::hooks::log_path(&hook.name).display()
-        ),
-        None => format!(" {supervisor}"),
+        // A failing hook's reason leads: that is what the person came to see.
+        Some(hook) => match hook.detail.as_deref().filter(|_| hook.needs_attention()) {
+            Some(reason) => format!(
+                " {}{reason} · log: {}{note}",
+                if hook.needs_person { "needs you: " } else { "" },
+                crate::hooks::log_path(&hook.name).display()
+            ),
+            None => format!(
+                " {supervisor} · log: {}{note}",
+                crate::hooks::log_path(&hook.name).display()
+            ),
+        },
+        None => format!(" {supervisor}{note}"),
     };
     put_text(b, inner.x, inner.y + 1, inner.width, &status, dim);
     put_text(b, inner.x, inner.y + 2, inner.width, &line(header), dim);

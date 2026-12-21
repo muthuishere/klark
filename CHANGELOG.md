@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.3
+
+### Added
+- A start hook that keeps failing now says why. When a run ends with a failure, or exits 0 under a policy that will not restart it, the last meaningful line of its log (klark's own notices and markers skipped, control characters stripped, cut to 200 characters) is kept as the hook's `detail`. `klark hooks list` prints it under the row, `--json` carries it, and the Jobs overlay hooks tab shows it for the selected hook. It clears once the hook has stayed up 10 seconds.
+- A failing or stopped hook is no longer silent when it has no `notify` list: the first report of the incident, and the loop reaching the 60 s cap, also raise a klark notification in every running session, when `[ui.toast] delivery` is on (it is off by default; the tab bar warns either way) ("klark hook NAME failing" or "stopped", the reason, and `klark hooks logs NAME`). It is sent from the notifier thread, once per incident, and a failed delivery is ignored.
+- The tab bar shows `⚠ hook NAME failing` (or `⚠ 2 hooks failing`) while a start hook is backing off, failed, or ended and will not be restarted. It is read from the supervisor's status file every 5 seconds, and dropped when the tab bar has no room.
+- A hook that keeps failing at the 60 s cap waits 5 minutes between tries after 10 failures in a row. `klark hooks start` and `restart` retry at once and reset it. klark never gives up on its own.
+- `needs_person_exit = [77]` on a hook: exit codes that mean a person must act (sign in, fix config). klark stops the fast retries, tells you once ("needs you", in the notice, the notification and the tab bar), and checks again every 10 minutes, so a fix is picked up without a manual restart. `klark hooks start|restart NAME` retries at once; a `config.toml` change applies with the next `klark hooks` start, stop or restart. The state string is unchanged; `--json` adds `needs_person: true`. An older klark only warns about the unknown key.
+- The supervisor records the klark version it runs (`version` in its status). `klark hooks list` (text and `--json` as `supervisor_version` and `version_note`) and the hooks tab say when it differs from this binary. A bare `klark hooks restart` then replaces the supervisor with one from this binary, pinned as before, and prints `hooks restarted on klark X (was Y)`; it stops the hooks and runs the stop hooks, as `klark hooks stop` does, and starts nothing if the old supervisor does not stop in time. `klark hooks restart NAME` does not replace it and prints the note. `klark update` still does not restart hooks: that kills their processes, and stays your call.
+
 ## 0.13.2
 
 ### Fixed

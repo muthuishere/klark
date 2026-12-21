@@ -11,6 +11,7 @@ pub(crate) fn render_tab_bar(
     config: &ClientShellConfig,
     tab_scroll: &mut usize,
     reveal_focused_tab: &mut bool,
+    hook_alert: Option<&str>,
     tab_drag_insert_index: Option<usize>,
     hits: &mut ShellHitMap,
 ) {
@@ -28,7 +29,7 @@ pub(crate) fn render_tab_bar(
             display_width(&label).saturating_add(4).max(MIN_TAB_WIDTH)
         })
         .collect::<Vec<_>>();
-    let content = tab_bar_content_area(snapshot, area);
+    let content = tab_bar_content_area(snapshot, area, hook_alert);
     let mouse_chrome = config.mouse_capture;
     let new_tab_width = if mouse_chrome { NEW_TAB_WIDTH } else { 0 };
     let desired_total = desired_widths
@@ -220,7 +221,7 @@ pub(crate) fn render_tab_bar(
             );
         }
     }
-    render_tab_bar_status(buffer, area, snapshot, palette);
+    render_tab_bar_status(buffer, area, snapshot, palette, hook_alert);
 }
 
 pub(crate) fn tab_bar_status_width(snapshot: &ClientShellSnapshot) -> u16 {
@@ -234,18 +235,42 @@ pub(crate) fn tab_bar_status_width(snapshot: &ClientShellSnapshot) -> u16 {
     )
 }
 
-fn tab_bar_status_area(snapshot: &ClientShellSnapshot, area: Rect) -> Option<Rect> {
-    let width = tab_bar_status_width(snapshot);
-    if width == 0 {
-        return None;
+/// The status area, and whether it also holds the hook alert. The alert is
+/// dropped, not squeezed in, when the tab strip would be left too narrow.
+fn tab_bar_status_area(
+    snapshot: &ClientShellSnapshot,
+    area: Rect,
+    hook_alert: Option<&str>,
+) -> Option<(Rect, bool)> {
+    let base = tab_bar_status_width(snapshot);
+    let fit = |width: u16| {
+        let reserved = width.saturating_add(1);
+        (width > 0 && area.width.saturating_sub(reserved) >= MIN_TAB_STRIP_WIDTH)
+            .then(|| Rect::new(area.right().saturating_sub(width), area.y, width, 1))
+    };
+    if let Some(alert) = hook_alert {
+        let join = if base > 0 {
+            display_width(&snapshot.tab_bar_right_separator)
+        } else {
+            1
+        };
+        let width = display_width(alert)
+            .saturating_add(join)
+            .saturating_add(base);
+        if let Some(rect) = fit(width) {
+            return Some((rect, true));
+        }
     }
-    let reserved = width.saturating_add(1);
-    (area.width.saturating_sub(reserved) >= MIN_TAB_STRIP_WIDTH)
-        .then(|| Rect::new(area.right().saturating_sub(width), area.y, width, 1))
+    fit(base).map(|rect| (rect, false))
 }
 
-fn tab_bar_content_area(snapshot: &ClientShellSnapshot, area: Rect) -> Rect {
-    let reserved = tab_bar_status_area(snapshot, area)
+fn tab_bar_content_area(
+    snapshot: &ClientShellSnapshot,
+    area: Rect,
+    hook_alert: Option<&str>,
+) -> Rect {
+    let reserved = tab_bar_status_area(snapshot, area, hook_alert)
+        .map(|(status, _)| status)
         .map(|status| status.width.saturating_add(1))
         .unwrap_or(0);
     Rect {
@@ -259,12 +284,44 @@ fn render_tab_bar_status(
     area: Rect,
     snapshot: &ClientShellSnapshot,
     palette: &Palette,
+    hook_alert: Option<&str>,
 ) {
-    let Some(status) = tab_bar_status_area(snapshot, area) else {
+    let Some((status, with_alert)) = tab_bar_status_area(snapshot, area, hook_alert) else {
         return;
     };
     let separator_width = display_width(&snapshot.tab_bar_right_separator);
     let mut x = status.x;
+    if let (true, Some(alert)) = (with_alert, hook_alert) {
+        let width = display_width(alert);
+        put_text(
+            buffer,
+            x,
+            area.y,
+            width,
+            alert,
+            Style::default()
+                .fg(palette.yellow)
+                .bg(palette.panel_bg)
+                .add_modifier(Modifier::BOLD),
+        );
+        x = x.saturating_add(width);
+        let join = if snapshot.tab_bar_right.is_empty() {
+            0
+        } else if separator_width > 0 {
+            put_text(
+                buffer,
+                x,
+                area.y,
+                separator_width,
+                &snapshot.tab_bar_right_separator,
+                Style::default().fg(palette.overlay0).bg(palette.panel_bg),
+            );
+            separator_width
+        } else {
+            0
+        };
+        x = x.saturating_add(join);
+    }
     for (index, segment) in snapshot.tab_bar_right.iter().enumerate() {
         if index > 0 && separator_width > 0 {
             put_text(
