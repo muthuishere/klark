@@ -44,6 +44,10 @@ pub struct HookDef {
     /// `machine/session/agent`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notify: Vec<String>,
+    /// Exit codes that mean a person must act (sign in, fix config): klark
+    /// stops the fast retries, says so and checks again slowly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs_person_exit: Vec<i32>,
 }
 
 /// `[hooks]`: the start and stop lists.
@@ -181,6 +185,7 @@ run = "./scripts/flush.sh"
         assert_eq!(c.start[0].env["PORT"], "8788");
         assert_eq!(c.start[0].notify, ["ops", "work/rev"]);
         assert!(c.stop[0].notify.is_empty());
+        assert!(c.start[0].needs_person_exit.is_empty());
         assert_eq!(c.stop[0].restart, RestartPolicy::Always);
         assert!(c.diagnostics().is_empty());
     }

@@ -865,7 +865,8 @@ async fn run_client_loop(
                         true,
                         state.remote_image_paste_key,
                     ) {
-                    clipboard_images::clipboard_image_as_path_input(state.paste.keep_days).unwrap_or(data)
+                    clipboard_images::clipboard_image_as_path_input(state.paste.keep_days)
+                        .unwrap_or(data)
                 } else {
                     data
                 };
@@ -2363,6 +2364,7 @@ async fn run_client_loop(
                         let (effects, notification_repaint) = shell.tick_notifications(now);
                         outcome.repaint |= notification_repaint
                             | shell.tick_copy_feedback(now)
+                            | shell.tick_hook_alert(now)
                             | shell.tick_workspace_highlight(now)
                             | shell.tick_endpoint_error(now);
                         let frame = outcome

@@ -243,6 +243,9 @@ pub(super) struct ShellRenderState<'a> {
     pub(super) reveal_focused_tab: &'a mut bool,
     pub(super) sidebar_collapsed: bool,
     pub(super) sidebar_section_split: f32,
+    /// "⚠ hook x failing", shown left of the tab bar's status segments when
+    /// there is room.
+    pub(super) hook_alert: Option<&'a str>,
     pub(super) tab_drag_insert_index: Option<usize>,
     pub(super) selected_workspace_id: Option<&'a WorkspaceNavigationTarget>,
     pub(super) reveal_navigation_workspace: &'a mut bool,
@@ -317,6 +320,7 @@ pub(super) fn render_shell(
             config,
             state.tab_scroll,
             state.reveal_focused_tab,
+            state.hook_alert,
             state.tab_drag_insert_index,
             &mut hits,
         );

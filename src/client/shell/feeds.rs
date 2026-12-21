@@ -444,6 +444,7 @@ impl ClientShellState {
 fn refresh_hooks(jobs: &mut ClientFeedsOverlay) {
     let (supervisor, hooks) = crate::hooks::snapshot();
     jobs.hooks_running = supervisor.is_some();
+    jobs.hooks_note = supervisor.as_ref().and_then(crate::hooks::version_note);
     jobs.hooks = hooks;
     jobs.hook_selected = jobs.hook_selected.min(jobs.hooks.len().saturating_sub(1));
     if jobs.hooks.is_empty() {
