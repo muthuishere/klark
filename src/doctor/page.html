@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>klark doctor</title>
+<style>
+  :root { color-scheme: light dark; --ok: #1a7f37; --line: #8885; }
+  @media (prefers-color-scheme: dark) { :root { --ok: #4ac26b; } }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  code { font: 0.9em ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; margin: 1rem 0; }
+  section h2 { font-size: 1.1rem; margin: 0 0 .3rem; }
+  section p { margin: .3rem 0 .8rem; }
+  section.granted { border-color: var(--ok); }
+  section.granted h2::after { content: " \2713 on"; color: var(--ok); }
+  section.granted p, section.granted button { display: none; }
+  button { font: inherit; padding: .45rem 1rem; border-radius: 8px; border: 1px solid var(--line); cursor: pointer; }
+  #status { min-height: 1.5em; font-weight: 600; }
+</style>
+<h1>klark needs permission from macOS</h1>
+<p>macOS holds klark responsible for programs in its panes, so screenshots and window control there
+  need these switches on for klark itself, not for your terminal app or the tool.</p>
+<p>The binary to switch on:<br><code>{{BINARY}}</code></p>
+<div id="cards">{{CARDS}}</div>
+<p id="status" role="status">Waiting for the switches. This page updates by itself.</p>
+<details><summary>klark is not in the list, or is already on</summary>
+  <p>Not listed: press <b>+</b>, then <b>Cmd-Shift-G</b>, paste the path above and choose Open.</p>
+  <p>Already on: that switch belongs to an older klark. Select it, press <b>–</b>, then add it again.</p>
+</details>
+<script>
+  const status = document.getElementById("status");
+  document.querySelectorAll("button").forEach((button) => {
+    button.addEventListener("click", () => fetch("open/" + button.dataset.id, { method: "POST" })
+      .then((r) => { if (!r.ok) status.textContent = "System Settings did not open: go to Privacy & Security there."; })
+      .catch(() => {}));
+  });
+  let failures = 0;
+  async function poll() {
+    try {
+      const state = await (await fetch("state", { cache: "no-store" })).json();
+      failures = 0;
+      for (const p of state.permissions) document.getElementById(p.id).classList.toggle("granted", p.granted);
+      if (state.all_granted) {
+        status.textContent = "All good. You can close this page.";
+        return;
+      }
+    } catch {
+      if (++failures >= 3) {
+        status.textContent = "klark doctor has stopped. Run it again to continue.";
+        return;
+      }
+    }
+    setTimeout(poll, 1000);
+  }
+  poll();
+</script>
+</html>

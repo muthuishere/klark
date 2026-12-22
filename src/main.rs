@@ -25,6 +25,7 @@ mod client;
 mod config;
 mod copy_mode;
 mod detect;
+mod doctor;
 mod events;
 mod expose_cmd;
 mod feed;
@@ -908,6 +909,10 @@ fn main() -> io::Result<()> {
             (
                 "klark status [server|client]",
                 "Show local client and running server status",
+            ),
+            (
+                "klark doctor",
+                "Check klark's macOS permissions and help switch them on",
             ),
             ("klark completion zsh", "Generate shell completions for zsh"),
             (

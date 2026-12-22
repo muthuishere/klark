@@ -61,6 +61,7 @@ Most used, without reading further:
 | message an agent | `klark msg send <session/agent> "<text>"`; answer one: `klark msg reply "<text>"`; outside a klark pane add `--wait-reply 600` to get the answer printed |
 | feed new output to an agent (when asked) | `klark feed add <agent> "<instruction>" --stream "<cmd>"` (or `--follow <file>`, `--poll "<cmd>"`) |
 | share this pane | `klark expose url` |
+| screenshots, window control or `aos` denied in a pane (macOS) | `klark doctor --json`: exit 1 names what klark itself is missing; then have the person run `klark doctor` (it opens a page and waits) |
 
 ## Learn the current CLI
 

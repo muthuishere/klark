@@ -44,6 +44,7 @@ Usage: klark [options]
 Common commands:
   klark                            Launch or attach to the persistent session
   klark status [server|client]     Show local client and running server status
+  klark doctor                     Check klark's macOS permissions and help switch them on
   klark completion zsh             Generate shell completions for zsh
   klark server stop                Stop the running server via the API socket
   klark channel set <stable|preview> Choose the stable or preview update channel

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- klark is the responsible process for its panes: osascript and other tools there send
+       Apple Events in klark's name, which the hardened runtime ties to this entitlement. -->
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict>
+</plist>

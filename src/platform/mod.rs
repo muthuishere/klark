@@ -580,6 +580,49 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 
+/// A macOS privacy permission that is granted per app, by hand, in System Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrivacyPermission {
+    ScreenRecording,
+    Accessibility,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PrivacyGrants {
+    pub(crate) screen_recording: bool,
+    pub(crate) accessibility: bool,
+}
+
+/// None: this system has no such permissions.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn klark_privacy_grants(
+    _exe: &std::path::Path,
+    _probe_args: &[&str],
+) -> std::io::Result<Option<PrivacyGrants>> {
+    Ok(None)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn privacy_probe_exit_code() -> i32 {
+    2
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn request_klark_privacy(
+    _exe: &std::path::Path,
+    _request_args: &[&str],
+) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn request_privacy_permission(_permission: PrivacyPermission) {}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn open_privacy_settings(_permission: PrivacyPermission) -> std::io::Result<()> {
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

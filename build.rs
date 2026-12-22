@@ -72,7 +72,7 @@ fn embed_macos_info_plist(version: &str) {
     );
 }
 
-const MACOS_BUNDLE_ID: &str = "dev.klark.klark";
+const MACOS_BUNDLE_ID: &str = "com.muthuishere.klark";
 
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")

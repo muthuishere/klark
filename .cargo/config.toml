@@ -6,7 +6,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 [env]
 KLARK_MSG_MIN_GAP_SECS = "0"
 
-# Every macOS build is signed as dev.klark.klark, so macOS keeps one set of
+# Every macOS build is signed as com.muthuishere.klark, so macOS keeps one set of
 # permissions for all of them (scripts/macos_link.sh).
 [target.aarch64-apple-darwin]
 linker = "scripts/macos_link.sh"
