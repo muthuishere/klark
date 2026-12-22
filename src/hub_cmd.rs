@@ -23,7 +23,7 @@ const USAGE: &str =
        klark hub ls | use <name> | rm <name> | status [<name>]
        klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
                                         a hub on this machine in one line (see `klark hub serve --help`)
-       klark hub creds [<name>] | stop-server [<name>]
+       klark hub open [<name>] | creds [<name>] | stop-server [<name>]
        connect --url adds (or refreshes) a hub: approve this machine in the browser and the hub
        issues its token. With a <name>, connects to that saved hub; with nothing, the default.
        Saved in <config dir>/hubs.json (0600). --token / --token-stdin / KLARK_HUB_TOKEN skip the
@@ -381,6 +381,8 @@ pub fn run(args: &[String]) -> ! {
         }
         Some("serve") => crate::hub_serve::run(rest),
         Some("creds") => crate::hub_serve::creds(rest),
+        Some("open") => crate::hub_serve::open(rest),
+        Some("_run") => crate::hub_serve::run_hub(rest),
         Some("stop-server") => crate::hub_serve::stop_server(rest),
         Some("status") if rest.len() <= 1 => Ok(status(rest.first().map(String::as_str))),
         Some("-h" | "--help") => {
@@ -512,13 +514,46 @@ fn stop_background(name: &str) -> bool {
     };
     let _ = std::fs::remove_file(&path);
     // Only a klark process: the pid may have been reused since.
-    let ours = Command::new("ps")
+    pid_is_hub_connect(pid) && kill_pid(pid)
+}
+
+/// Whether `pid` is a `klark hub connect` (unix: its command line; Windows: a klark.exe image).
+#[cfg(unix)]
+fn pid_is_hub_connect(pid: i32) -> bool {
+    Command::new("ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).contains("klark hub connect"))
-        .unwrap_or(false);
-    ours && Command::new("kill")
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn pid_is_hub_connect(pid: i32) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .to_ascii_lowercase()
+                .contains("klark")
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn kill_pid(pid: i32) -> bool {
+    Command::new("kill")
         .arg(pid.to_string())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+fn kill_pid(pid: i32) -> bool {
+    Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
 }
@@ -552,6 +587,12 @@ fn background(name: &str, agents: &[String], quiet: bool) {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: outlives this terminal
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
     let child = cmd.spawn().unwrap_or_else(|e| fail(e.to_string()));
     let _ = std::fs::write(pid_path(name), child.id().to_string());
     if !quiet {
@@ -571,11 +612,7 @@ pub(crate) fn connection_running(name: &str) -> bool {
     else {
         return false;
     };
-    Command::new("ps")
-        .args(["-o", "command=", "-p", &pid.to_string()])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("klark hub connect"))
-        .unwrap_or(false)
+    pid_is_hub_connect(pid)
 }
 
 /// Whether a background connection to a hub other than `name` is alive (a connection ends
@@ -677,6 +714,12 @@ fn status(name: Option<&str>) {
 }
 
 /// Whether a `klark expose` / `klark hub connect` for this hub runs here.
+#[cfg(windows)]
+fn expose_running(_ws: &str, name: &str) -> bool {
+    connection_running(name)
+}
+
+#[cfg(unix)]
 fn expose_running(ws: &str, name: &str) -> bool {
     let Ok(out) = Command::new("ps")
         .args(["-ax", "-o", "pid=,command="])

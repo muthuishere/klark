@@ -245,6 +245,7 @@ func (s *Service) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/auth/login", CSRF(http.HandlerFunc(s.login)))
 	mux.Handle("POST /api/auth/logout", CSRF(http.HandlerFunc(s.logout)))
 	mux.Handle("GET /api/auth/me", http.HandlerFunc(s.me))
+	mux.HandleFunc("GET /login/once", s.loginOnceH)
 	mux.HandleFunc("GET /auth/adfs/login", s.adfsLogin)
 	mux.HandleFunc("GET /auth/adfs/callback", s.adfsCallback)
 	mux.HandleFunc("GET /auth/oidc/{id}/login", s.oidcLogin)

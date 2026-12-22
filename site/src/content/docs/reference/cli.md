@@ -100,7 +100,7 @@ usage: klark hub connect [--url http://host[:port]] [--as <name>] [<name>] [--ag
        klark hub ls | use <name> | rm <name> | status [<name>]
        klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
                                         a hub on this machine in one line (see `klark hub serve --help`)
-       klark hub creds [<name>] | stop-server [<name>]
+       klark hub open [<name>] | creds [<name>] | stop-server [<name>]
        connect --url adds (or refreshes) a hub: approve this machine in the browser and the hub
        issues its token. With a <name>, connects to that saved hub; with nothing, the default.
        Saved in <config dir>/hubs.json (0600). --token / --token-stdin / KLARK_HUB_TOKEN skip the

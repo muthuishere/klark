@@ -2,23 +2,26 @@
 //!
 //! The hub (klarkhub) is not bundled: the first run downloads the binary that matches klark's
 //! own version from the GitHub release, checks its sha256 and runs it as a supervised klark
-//! start hook (`[[hooks.start]]`, restart on-failure). Everything for one hub lives in
-//! `~/.klark/hubs/<name>/`:
+//! start hook (`[[hooks.start]]`, restart on-failure). The hook runs `klark hub _run <name>`,
+//! which loads the env files below and starts the pinned klarkhub (exec on unix, a waiting child
+//! on Windows), so the same hook works on every platform. Everything for one hub lives in
+//! `~/.klark/hubs/<name>/` (under the user profile on Windows):
 //!
 //! ```text
 //! hub.env            0600  HUB_ADDR, HUB_DATA_DIR, HUB_MACHINES (the sha256 of this machine's token)
 //! first-start.env    0600  HUB_ADMIN_PASSWORD; exists until the first start is healthy, then removed
 //! credentials.json   0600  the first-run admin password, for `klark hub creds`
-//! run.sh             0700  what the hook runs: loads the env files, execs the pinned klarkhub
+//! run.json           0600  {"bin": the pinned klarkhub}; an upgrade or rollback rewrites it
 //! state.json               port, bind address, machine name, installed version
-//! data/                    HUB_DATA_DIR (hub.db, session.key, backup/)
+//! data/                    HUB_DATA_DIR (hub.db, session.key, backup/, login-once)
 //! serve.log                what each run did, never a secret
 //! ```
 //!
 //! The admin password reaches the hub only on its first start (auth.Seed keeps an existing
-//! admin when the variable is unset), so a password changed in the hub stays changed.
+//! admin when the variable is unset), so a password changed in the hub stays changed. File modes
+//! (0600, 0700) apply on unix; on Windows the files are in the user's own profile folder.
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -32,9 +35,11 @@ use crate::hub_cmd::{Hubs, SavedHub};
 const DEFAULT_PORT: u16 = 7470;
 const HEALTH_WAIT: Duration = Duration::from_secs(60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
+const LOGIN_ONCE_SECS: u64 = 60;
 
 pub const USAGE: &str = "usage: klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
-       klark hub creds [<name>]          the admin password (on a terminal, outside a klark pane)
+       klark hub open [<name>]           open the hub in the browser, signed in as admin
+       klark hub creds [<name>]          the admin password (on a terminal only)
        klark hub stop-server [<name>]    stops the hub process, keeps its data (serve starts it again)
        serve installs the hub the first time (downloads klarkhub for this klark version), runs it as
        a klark start hook, links this machine and opens the browser. Later runs reuse it, and after a
@@ -96,6 +101,24 @@ pub fn shq(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Quote one argument of the hook command for the shell that runs it: `sh` on unix, `cmd` on Windows.
+pub fn quote_arg(s: &str, windows: bool) -> String {
+    if windows {
+        format!("\"{}\"", s.replace('"', ""))
+    } else {
+        shq(s)
+    }
+}
+
+/// The hook's command: `klark hub _run <name> --dir <hub folder>`.
+pub fn hook_command(exe: &str, name: &str, dir: &str, windows: bool) -> String {
+    format!(
+        "{} hub _run {name} --dir {}",
+        quote_arg(exe, windows),
+        quote_arg(dir, windows)
+    )
+}
+
 /// The leading numeric x.y.z of a version ("0.13.5-preview.2" is (0, 13, 5)).
 pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
     let core = v.trim().trim_start_matches('v');
@@ -133,13 +156,13 @@ fn markers(hub: &str) -> (String, String) {
     )
 }
 
-/// The managed config.toml block: one start hook that runs `run_script`.
-pub fn hook_block(hub: &str, run_script: &str) -> String {
+/// The managed config.toml block: one start hook that runs `command`.
+pub fn hook_block(hub: &str, command: &str) -> String {
     let (open, close) = markers(hub);
     format!(
         "{open}\n[[hooks.start]]\nname = {}\nrun = {}\nrestart = \"on-failure\"\n{close}\n",
         toml::Value::String(hook_name(hub)),
-        toml::Value::String(shq(run_script)),
+        toml::Value::String(command.to_string()),
     )
 }
 
@@ -151,6 +174,8 @@ pub fn upsert_block(text: &str, hub: &str, block: &str) -> String {
             let end = b + close.len();
             let end = if text[end..].starts_with('\n') {
                 end + 1
+            } else if text[end..].starts_with("\r\n") {
+                end + 2
             } else {
                 end
             };
@@ -180,10 +205,7 @@ pub fn machines_entry(machine: &str, token: &str) -> String {
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex(&Sha256::digest(bytes))
 }
 
 /// A machine name klarkhub accepts in HUB_MACHINES (no `,`, `=` or spaces).
@@ -206,7 +228,7 @@ pub fn sanitize_machine(name: &str) -> String {
     }
 }
 
-/// `klarkhub-<os>-<arch>.gz` for a platform; None when no hub is published for it.
+/// `klarkhub-<os>-<arch>[.exe].gz` for a platform; None when no hub is published for it.
 pub fn asset_name(os: &str, arch: &str) -> Option<String> {
     let os = match os {
         "macos" | "darwin" => "darwin",
@@ -245,11 +267,39 @@ pub fn password_from(bytes: &[u8]) -> String {
         .join("-")
 }
 
+#[cfg(unix)]
+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(buf))
+        .map_err(|e| format!("no random source (/dev/urandom): {e}"))
+}
+
+#[cfg(windows)]
+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+    use windows_sys::Win32::Security::Cryptography::{
+        BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+    };
+    // SAFETY: the buffer is valid for buf.len() bytes; a null algorithm handle with the
+    // system-preferred flag is the documented way to ask for the system RNG.
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(format!("no random source (BCryptGenRandom 0x{status:x})"))
+    }
+}
+
 fn random_bytes(n: usize) -> Result<Vec<u8>, String> {
     let mut buf = vec![0u8; n];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut buf))
-        .map_err(|e| format!("no random source (/dev/urandom): {e}"))?;
+    fill_random(&mut buf)?;
     Ok(buf)
 }
 
@@ -298,23 +348,23 @@ fn mkdir_private(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The shell script the hook runs. The admin password file is sourced only while it exists.
-pub fn run_script(dir: &Path, bin: &Path) -> String {
-    let env = shq(&dir.join("hub.env").to_string_lossy());
-    let first = shq(&dir.join("first-start.env").to_string_lossy());
+/// `hub.env`: plain KEY=value lines (read by `klark hub _run`, never by a shell).
+pub fn hub_env(dir: &Path, addr: &str, machines: &str) -> String {
     format!(
-        "#!/bin/sh\n# written by klark hub serve; do not edit\nset -a\n. {env}\nif [ -f {first} ]; then . {first}; fi\nset +a\nexec {}\n",
-        shq(&bin.to_string_lossy())
+        "HUB_ADDR={addr}\nHUB_DATA_DIR={}\nHUB_MACHINES={machines}\n",
+        dir.join("data").to_string_lossy()
     )
 }
 
-pub fn hub_env(dir: &Path, addr: &str, machines: &str) -> String {
-    format!(
-        "HUB_ADDR={}\nHUB_DATA_DIR={}\nHUB_MACHINES={}\n",
-        shq(addr),
-        shq(&dir.join("data").to_string_lossy()),
-        shq(machines)
-    )
+/// KEY=value lines; blank lines and `#` comments are skipped, values are taken as written.
+pub fn parse_env_file(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| !k.trim().is_empty())
+        .map(|(k, v)| (k.trim().to_string(), v.to_string()))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -323,7 +373,7 @@ pub struct Creds {
     pub password: String,
 }
 
-/// `credentials.json`, 0600.
+/// `credentials.json`, 0600 on unix.
 pub fn write_creds(path: &Path, creds: &Creds) -> Result<(), String> {
     write_atomic(
         path,
@@ -355,10 +405,113 @@ impl State {
     }
 }
 
-// ------------------------------------------------------------------ reporting
+/// The one-time sign-in file the hub reads (`data/login-once`): {"code","expires"}.
+pub fn login_once_body(code: &str, now_secs: u64) -> String {
+    json!({"code": code, "expires": now_secs + LOGIN_ONCE_SECS}).to_string()
+}
+
+pub fn login_once_url(base: &str, code: &str) -> String {
+    format!("{base}/login/once?code={code}")
+}
+
+fn unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Writes `data/login-once` and returns the sign-in URL.
+fn make_login_url(dir: &Path, base: &str) -> Result<String, String> {
+    let code = hex(&random_bytes(24)?);
+    write_atomic(
+        &dir.join("data").join("login-once"),
+        &login_once_body(&code, unix_secs()),
+        0o600,
+    )?;
+    Ok(login_once_url(base, &code))
+}
+
+// ------------------------------------------------------------------ looks
+
+/// Colour only on a terminal that wants it (NO_COLOR and TERM=dumb switch it off).
+pub fn want_color(is_tty: bool, no_color: Option<&str>, term: Option<&str>) -> bool {
+    is_tty && no_color.is_none_or(str::is_empty) && term != Some("dumb")
+}
+
+struct Style {
+    color: bool,
+}
+
+impl Style {
+    fn detect() -> Style {
+        let tty = std::io::stdout().is_terminal();
+        #[cfg(windows)]
+        let tty = tty && crossterm::ansi_support::supports_ansi();
+        Style {
+            color: want_color(
+                tty,
+                std::env::var("NO_COLOR").ok().as_deref(),
+                std::env::var("TERM").ok().as_deref(),
+            ),
+        }
+    }
+    fn paint(&self, code: &str, s: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{s}\x1b[0m")
+        } else {
+            s.to_string()
+        }
+    }
+    fn green(&self, s: &str) -> String {
+        self.paint("32", s)
+    }
+    fn yellow(&self, s: &str) -> String {
+        self.paint("33", s)
+    }
+    fn red(&self, s: &str) -> String {
+        self.paint("31", s)
+    }
+    fn bold(&self, s: &str) -> String {
+        self.paint("1", s)
+    }
+    fn dim(&self, s: &str) -> String {
+        self.paint("2", s)
+    }
+}
+
+/// A rounded box around `rows` (label, value, value is emphasised), each padded to one width.
+/// Pure text; `paint` styles the value after padding so colour codes never skew the width.
+pub fn boxed(rows: &[(String, String)], paint: impl Fn(&str, &str) -> String) -> Vec<String> {
+    let label_w = rows
+        .iter()
+        .map(|(l, _)| l.chars().count())
+        .max()
+        .unwrap_or(0);
+    let inner: Vec<String> = rows
+        .iter()
+        .map(|(l, v)| format!("{l:<label_w$}  {v}"))
+        .collect();
+    let width = inner.iter().map(|s| s.chars().count()).max().unwrap_or(0) + 4;
+    let mut out = vec![format!("╭{}╮", "─".repeat(width))];
+    for ((l, v), line) in rows.iter().zip(&inner) {
+        let pad = width - 3 - line.chars().count();
+        out.push(format!(
+            "│  {}  {}{} │",
+            paint("dim", &format!("{l:<label_w$}")),
+            paint("bold", v),
+            " ".repeat(pad)
+        ));
+    }
+    out.push(format!("╰{}╯", "─".repeat(width)));
+    out
+}
+
+const LABEL_W: usize = 14;
 
 struct Report {
     json: bool,
+    style: Style,
     steps: Vec<Value>,
     log: Option<std::fs::File>,
 }
@@ -366,58 +519,59 @@ struct Report {
 impl Report {
     fn note(&mut self, line: &str) {
         if let Some(f) = self.log.as_mut() {
-            let secs = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let _ = writeln!(f, "{secs} {line}");
+            let _ = writeln!(f, "{} {line}", unix_secs());
         }
     }
-    fn line(&mut self, mark: &str, step: &str, msg: &str) {
-        self.note(&format!("{mark} {step}: {msg}"));
+    fn out(&mut self, line: &str) {
+        if !self.json {
+            println!("{line}");
+        }
+    }
+    fn line(&mut self, mark: &str, step: &str, label: &str, detail: &str) {
+        self.note(&format!("{mark} {step}: {label} {detail}"));
         self.steps
-            .push(json!({"step": step, "ok": mark != "✗", "message": msg}));
-        if !self.json {
-            println!("  {mark} {msg}");
-        }
+            .push(json!({"step": step, "ok": mark != "✗", "message": detail}));
+        let m = match mark {
+            "✓" => self.style.green(mark),
+            "!" => self.style.yellow(mark),
+            _ => self.style.red(mark),
+        };
+        let l = format!("{label:<LABEL_W$}");
+        let l = if mark == "✗" { self.style.red(&l) } else { l };
+        self.out(&format!("  {m} {l} {detail}"));
     }
-    fn ok(&mut self, step: &str, msg: &str) {
-        self.line("✓", step, msg);
+    fn ok(&mut self, step: &str, label: &str, detail: &str) {
+        self.line("✓", step, label, detail);
     }
-    fn warn(&mut self, step: &str, msg: &str) {
-        self.line("!", step, msg);
-    }
-    /// Printed to the terminal only: never to serve.log, --json or the step list.
-    fn say_private(&mut self, msg: &str) {
-        if !self.json {
-            println!("{msg}");
-        }
+    fn warn(&mut self, step: &str, label: &str, detail: &str) {
+        self.line("!", step, label, detail);
     }
     fn say(&mut self, msg: &str) {
         self.note(msg);
-        if !self.json {
-            println!("{msg}");
-        }
+        self.out(msg);
+    }
+    /// Terminal only: never in serve.log, --json or the step list.
+    fn say_private(&mut self, msg: &str) {
+        self.out(msg);
     }
 }
 
 // ------------------------------------------------------------------ environment
 
 fn home_dir() -> Result<PathBuf, String> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
+    let vars: [&str; 2] = if cfg!(windows) {
+        ["USERPROFILE", "HOME"]
+    } else {
+        ["HOME", "USERPROFILE"]
+    };
+    vars.iter()
+        .find_map(|v| std::env::var_os(v).filter(|h| !h.is_empty()))
         .map(PathBuf::from)
         .ok_or_else(|| "no home folder (HOME is not set)".to_string())
 }
 
 fn hubs_root() -> Result<PathBuf, String> {
     Ok(home_dir()?.join(".klark").join("hubs"))
-}
-
-fn in_klark_pane() -> bool {
-    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-    set("KLARK_PANE_ID") || std::env::var("KLARK_ENV").as_deref() == Ok("1")
 }
 
 fn health_ok(port: u16) -> bool {
@@ -474,10 +628,46 @@ fn hook_log(hub: &str) -> PathBuf {
         .join(format!("{}.log", hook_name(hub)))
 }
 
+fn no_display() -> bool {
+    cfg!(all(unix, not(target_os = "macos")))
+        && std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty())
+        && std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty())
+}
+
+fn open_browser(url: &str) {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = Command::new("open");
+        c.arg(url);
+        c
+    } else if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", ""]).arg(url);
+        c
+    } else {
+        let mut c = Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    let _ = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
 // ------------------------------------------------------------------ the binary
 
+fn exe_suffix() -> &'static str {
+    if cfg!(windows) {
+        ".exe"
+    } else {
+        ""
+    }
+}
+
 fn bin_path(root: &Path, version: &str) -> PathBuf {
-    root.join("bin").join(format!("klarkhub-{version}"))
+    root.join("bin")
+        .join(format!("klarkhub-{version}{}", exe_suffix()))
 }
 
 fn release_base(version: &str) -> String {
@@ -524,6 +714,15 @@ fn hub_version_of(bin: &Path) -> Option<String> {
         .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
+fn gunzip(gz: &Path, out: &Path) -> Result<(), String> {
+    let f = std::fs::File::open(gz).map_err(|e| e.to_string())?;
+    let mut dec = flate2::read::GzDecoder::new(f);
+    let mut o = std::fs::File::create(out).map_err(|e| e.to_string())?;
+    std::io::copy(&mut dec, &mut o)
+        .map(|_| ())
+        .map_err(|e| format!("could not unpack the klarkhub download ({e}): try again"))
+}
+
 /// Make sure `bin/klarkhub-<version>` exists. Returns how, for the step line.
 fn ensure_binary(root: &Path, version: &str) -> Result<(PathBuf, String), String> {
     let dest = bin_path(root, version);
@@ -551,7 +750,7 @@ fn ensure_binary(root: &Path, version: &str) -> Result<(PathBuf, String), String
         return Ok((dest, format!("klarkhub {version} from KLARK_HUB_BINARY")));
     }
     if dest.exists() {
-        return Ok((dest, format!("klarkhub {version} already downloaded")));
+        return Ok((dest, format!("klarkhub {version} (already downloaded)")));
     }
     let asset = asset_name(std::env::consts::OS, std::env::consts::ARCH).ok_or_else(|| {
         format!(
@@ -576,19 +775,8 @@ fn ensure_binary(root: &Path, version: &str) -> Result<(PathBuf, String), String
             .ok_or("the downloaded checksum file is not a sha256: try again")?;
         crate::checksum::verify_sha256(&gz, &expected)
             .map_err(|e| format!("klarkhub download failed its checksum ({e}): try again"))?;
-        let out = work.join("klarkhub");
-        let f = std::fs::File::create(&out).map_err(|e| e.to_string())?;
-        let st = Command::new("gzip")
-            .args(["-dc"])
-            .arg(&gz)
-            .stdout(f)
-            .status()
-            .map_err(|e| format!("gzip: {e}: install gzip"))?;
-        if !st.success() {
-            return Err(
-                "could not unpack the klarkhub download (gzip failed): try again".to_string(),
-            );
-        }
+        let out = work.join(format!("klarkhub{}", exe_suffix()));
+        gunzip(&gz, &out)?;
         make_executable(&out)?;
         match hub_version_of(&out) {
             Some(v) if v == version => {}
@@ -621,7 +809,8 @@ fn prune_binaries(root: &Path, current: &str) {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            let v = name.strip_prefix("klarkhub-")?.to_string();
+            let v = name.strip_prefix("klarkhub-")?;
+            let v = v.strip_suffix(".exe").unwrap_or(v).to_string();
             (v != current).then(|| (parse_version(&v).unwrap_or((0, 0, 0)), e.path()))
         })
         .collect();
@@ -632,17 +821,103 @@ fn prune_binaries(root: &Path, current: &str) {
     }
 }
 
+// ------------------------------------------------------------------ run.json and the runner
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RunConf {
+    bin: String,
+}
+
+fn write_run_conf(dir: &Path, bin: &Path) -> Result<(), String> {
+    write_atomic(
+        &dir.join("run.json"),
+        &serde_json::to_string(&RunConf {
+            bin: bin.to_string_lossy().to_string(),
+        })
+        .map_err(|e| e.to_string())?,
+        0o600,
+    )
+}
+
+/// `klark hub _run <name> [--dir <folder>]`: what the hook runs. Loads hub.env (and first-start.env
+/// while it exists) into the environment and runs the pinned klarkhub. On unix it replaces this
+/// process; on Windows it waits for the child and returns its exit code (the supervisor's job
+/// object ends both together).
+pub fn run_hub(args: &[String]) -> ! {
+    let mut name = None;
+    let mut dir = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dir" => dir = it.next().map(PathBuf::from),
+            n if name.is_none() && !n.starts_with('-') => name = Some(n.to_string()),
+            _ => {}
+        }
+    }
+    let dir = match (dir, name) {
+        (Some(d), _) => d,
+        (None, Some(n)) => match hubs_root() {
+            Ok(r) => r.join(n),
+            Err(e) => die(&e),
+        },
+        _ => die("usage: klark hub _run <name> [--dir <folder>]"),
+    };
+    let conf: RunConf = std::fs::read_to_string(dir.join("run.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| {
+            die(&format!(
+                "{}: no run.json: run klark hub serve again",
+                dir.display()
+            ))
+        });
+    let mut cmd = Command::new(&conf.bin);
+    for f in ["hub.env", "first-start.env"] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(f)) {
+            for (k, v) in parse_env_file(&text) {
+                cmd.env(k, v);
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let e = cmd.exec();
+        die(&format!("cannot run {}: {e}", conf.bin))
+    }
+    #[cfg(not(unix))]
+    {
+        match cmd.status() {
+            Ok(st) => std::process::exit(st.code().unwrap_or(1)),
+            Err(e) => die(&format!("cannot run {}: {e}", conf.bin)),
+        }
+    }
+}
+
+fn die(msg: &str) -> ! {
+    eprintln!("klark hub: {msg}");
+    std::process::exit(1)
+}
+
 // ------------------------------------------------------------------ config.toml hook
 
 fn config_path() -> PathBuf {
     crate::config::config_dir().join("config.toml")
 }
 
+fn hook_cmd_for(cx: &Ctx) -> String {
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "klark".into());
+    hook_command(&exe, &cx.name, &cx.dir.to_string_lossy(), cfg!(windows))
+}
+
 /// Add or update the hub's managed hook block. Returns true when config.toml changed.
-fn ensure_hook(hub: &str, script: &Path) -> Result<bool, String> {
+fn ensure_hook(cx: &Ctx) -> Result<bool, String> {
+    let hub = cx.name.as_str();
     let path = config_path();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let block = hook_block(hub, &script.to_string_lossy());
+    let block = hook_block(hub, &hook_cmd_for(cx));
     if has_block(&text, hub, &block) {
         return Ok(false);
     }
@@ -675,8 +950,7 @@ fn ensure_hook(hub: &str, script: &Path) -> Result<bool, String> {
             hook_name(hub)
         ));
     }
-    let mode = 0o600;
-    write_atomic(&path, &new, mode)?;
+    write_atomic(&path, &new, 0o600)?;
     Ok(true)
 }
 
@@ -713,6 +987,14 @@ fn apply_hook(hub: &str, restart: bool) -> Result<String, String> {
     }
 }
 
+/// Stop the hub hook, ignoring a supervisor that is not running.
+fn apply_stop(hub: &str) -> bool {
+    if !crate::hooks::is_running() {
+        return false;
+    }
+    klark_cmd(&["hooks", "stop", &hook_name(hub)]).0
+}
+
 // ------------------------------------------------------------------ serve
 
 struct Ctx {
@@ -723,6 +1005,15 @@ struct Ctx {
 }
 
 impl Ctx {
+    fn new(name: &str) -> Result<Ctx, String> {
+        let root = hubs_root()?;
+        Ok(Ctx {
+            dir: root.join(name),
+            root,
+            name: name.to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        })
+    }
     fn p(&self, f: &str) -> PathBuf {
         self.dir.join(f)
     }
@@ -738,11 +1029,6 @@ impl Ctx {
     }
 }
 
-enum Outcome {
-    Done(Value),
-    Failed(String),
-}
-
 pub fn run(args: &[String]) -> ! {
     let o = match parse_serve(args) {
         Ok(o) => o,
@@ -754,12 +1040,12 @@ pub fn run(args: &[String]) -> ! {
     let json = o.json;
     let mut rep = Report {
         json,
+        style: Style::detect(),
         steps: Vec::new(),
         log: None,
     };
-    let out = serve(&o, &mut rep);
-    let code = match out {
-        Outcome::Done(mut v) => {
+    let code = match serve(&o, &mut rep) {
+        Ok(mut v) => {
             v["ok"] = json!(true);
             v["steps"] = json!(rep.steps);
             if json {
@@ -767,8 +1053,8 @@ pub fn run(args: &[String]) -> ! {
             }
             0
         }
-        Outcome::Failed(msg) => {
-            rep.line("✗", "failed", &msg);
+        Err(msg) => {
+            rep.line("✗", "failed", "Failed", &msg);
             if json {
                 println!("{}", json!({"ok": false, "error": msg, "steps": rep.steps}));
             }
@@ -778,32 +1064,64 @@ pub fn run(args: &[String]) -> ! {
     std::process::exit(code)
 }
 
-fn serve(o: &ServeOptions, rep: &mut Report) -> Outcome {
-    #[cfg(not(unix))]
-    {
-        let _ = (o, &rep);
-        return Outcome::Failed("klark hub serve is not available on Windows yet: run klarkhub in Docker (see the hub docs)".into());
+/// What to print about the admin password, and whether the value itself may be printed:
+/// only when stdout is a terminal.
+pub fn may_show_password(is_tty: bool) -> bool {
+    is_tty
+}
+
+/// The result block: the URL, who signs in, and the password (or how to get it).
+fn show_access(
+    rep: &mut Report,
+    cx: &Ctx,
+    url: &str,
+    creds: Option<&Creds>,
+    reveal: bool,
+) -> &'static str {
+    let tty = std::io::stdout().is_terminal() && !rep.json;
+    let pw = match creds {
+        Some(c) if reveal => c.password.clone(),
+        _ => format!("run klark hub creds {} in a terminal", cx.name),
+    };
+    let rows = vec![
+        ("Open".to_string(), url.to_string()),
+        ("Sign in".to_string(), "admin".to_string()),
+        ("Password".to_string(), pw),
+    ];
+    if tty {
+        let style = Style {
+            color: rep.style.color,
+        };
+        let lines = boxed(&rows, |kind, s| match kind {
+            "dim" => style.dim(s),
+            _ => style.bold(s),
+        });
+        rep.say_private("");
+        for l in lines {
+            rep.say_private(&format!("  {l}"));
+        }
+        rep.say_private(&format!(
+            "  {}",
+            rep.style.dim("later: klark hub open  ·  klark hub creds")
+        ));
+    } else if !rep.json {
+        rep.say_private("");
+        for (l, v) in &rows {
+            rep.say_private(&format!("  {l:<9} {v}"));
+        }
     }
-    #[cfg(unix)]
-    match serve_unix(o, rep) {
-        Ok(v) => Outcome::Done(v),
-        Err(e) => Outcome::Failed(e),
+    if reveal && creds.is_some() {
+        "shown"
+    } else {
+        "hidden"
     }
 }
 
-#[cfg(unix)]
-fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
-    let root = hubs_root()?;
-    mkdir_private(&root)?;
-    let dir = root.join(&o.name);
-    mkdir_private(&dir)?;
-    mkdir_private(&dir.join("data"))?;
-    let cx = Ctx {
-        root,
-        dir,
-        name: o.name.clone(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-    };
+fn serve(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
+    let cx = Ctx::new(&o.name)?;
+    mkdir_private(&cx.root)?;
+    mkdir_private(&cx.dir)?;
+    mkdir_private(&cx.dir.join("data"))?;
     rep.log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -832,10 +1150,6 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
     let reconfigure = st
         .as_ref()
         .is_some_and(|s| o.port.is_some_and(|p| p != s.port) || s.bind != desired_bind);
-    let linked_ok = saved
-        .as_ref()
-        .is_some_and(|h| st.as_ref().is_some_and(|s| h.url == s.url()))
-        && crate::hub_cmd::connection_running(&cx.name);
 
     // Fast path: nothing to do.
     if !first_run
@@ -845,17 +1159,14 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         && st.as_ref().is_some_and(|s| s.version.is_some())
     {
         let s = st.clone().unwrap();
+        let want = hook_block(&cx.name, &hook_cmd_for(&cx));
         let hook_ok = std::fs::read_to_string(config_path())
-            .map(|t| {
-                has_block(
-                    &t,
-                    &cx.name,
-                    &hook_block(&cx.name, &cx.p("run.sh").to_string_lossy()),
-                )
-            })
+            .map(|t| has_block(&t, &cx.name, &want))
             .unwrap_or(false);
         if hook_ok && saved.as_ref().is_some_and(|h| h.url == s.url()) {
-            if !linked_ok && !crate::hub_cmd::other_connection_running(&cx.name) {
+            if !crate::hub_cmd::connection_running(&cx.name)
+                && !crate::hub_cmd::other_connection_running(&cx.name)
+            {
                 crate::hub_cmd::start_background(&cx.name, true);
             }
             let linked = if crate::hub_cmd::connection_running(&cx.name) {
@@ -863,15 +1174,23 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
             } else {
                 format!("not connected: klark hub connect {}", cx.name)
             };
-            rep.say(&format!(
-                "klark hub: {:?} already running at {} ({}), {linked}",
+            let ver = s.version.clone().unwrap_or_default();
+            let line = format!(
+                "  {} {:<LABEL_W$} {}  {}",
+                rep.style.green("✓"),
+                format!("{} is up", cx.name),
+                rep.style.bold(&s.url()),
+                rep.style.dim(&format!("{ver} · {linked}"))
+            );
+            rep.note(&format!(
+                "{} already running at {} ({ver})",
                 cx.name,
-                s.url(),
-                s.version.clone().unwrap_or_default()
+                s.url()
             ));
-            let pw = creds_hint(&cx, false, rep);
+            rep.out(&line);
+            rep.steps.push(json!({"step": "running", "ok": true, "message": format!("{} at {}", cx.name, s.url())}));
             return Ok(
-                json!({"name": cx.name, "url": s.url(), "version": s.version, "first_run": false, "mode": "reuse", "credentials": pw}),
+                json!({"name": cx.name, "url": s.url(), "version": s.version, "first_run": false, "mode": "reuse", "credentials": "hidden"}),
             );
         }
     }
@@ -886,30 +1205,25 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
     } else {
         "start"
     };
-    match mode {
-        "install" => rep.say(&format!(
-            "klark hub: no hub {:?} yet, installing ({})",
-            cx.name, cx.version
-        )),
-        "upgrade" => rep.say(&format!(
-            "klark hub: {:?} is {}, klark is {}: upgrading",
-            cx.name,
-            old_version.clone().unwrap_or_default(),
-            cx.version
-        )),
-        "reconfigure" => rep.say(&format!(
-            "klark hub: {:?} settings changed, restarting",
-            cx.name
-        )),
-        _ => rep.say(&format!(
-            "klark hub: starting {:?} ({})",
-            cx.name, cx.version
-        )),
-    }
+    let verb = match mode {
+        "install" => "installing".to_string(),
+        "upgrade" => format!("upgrading from {}", old_version.clone().unwrap_or_default()),
+        "reconfigure" => "restarting with new settings".to_string(),
+        _ => "starting".to_string(),
+    };
+    rep.say("");
+    let head = format!(
+        "  {}  {}  {}",
+        rep.style.bold("klark hub"),
+        rep.style.dim(&format!("· {} · {} ·", cx.name, cx.version)),
+        verb
+    );
+    rep.say(&head);
+    rep.say("");
 
     // 1. the binary
     let (bin, how) = ensure_binary(&cx.root, &cx.version).inspect_err(|e| rep.note(e))?;
-    rep.ok("binary", &how);
+    rep.ok("binary", "Hub binary", &how);
 
     // 2. port and bind
     let bind = desired_bind;
@@ -933,7 +1247,7 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
             "ports {want_port}-{} are all taken: free one or pass --port",
             want_port.saturating_add(100)
         ))?;
-        rep.ok("port", &format!("port {want_port} is taken, using {p}"));
+        rep.ok("port", "Port", &format!("{want_port} is taken, using {p}"));
         p
     };
     let machine = st
@@ -965,7 +1279,7 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         let pw = password_from(&random_bytes(25)?);
         write_atomic(
             &cx.p("first-start.env"),
-            &format!("HUB_ADMIN_PASSWORD={}\n", shq(&pw)),
+            &format!("HUB_ADMIN_PASSWORD={pw}\n"),
             0o600,
         )?;
         write_creds(
@@ -977,7 +1291,8 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         )?;
         rep.ok(
             "credentials",
-            "credentials created      admin password, this machine's token",
+            "Credentials",
+            "admin password and this machine's token created",
         );
     }
     // hubs.json gets the token right away: an interrupted run keeps it
@@ -1001,16 +1316,17 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         0o600,
     )?;
 
-    // 4. the hook; upgrades swap the script after the old hub is stopped
-    let script = cx.p("run.sh");
+    // 4. the hook; upgrades swap run.json after the old hub is stopped
     let backup_note;
-    let mut rolled_back = false;
-    if mode == "upgrade" && std::fs::metadata(&script).is_ok() {
+    if mode == "upgrade" && cx.p("run.json").exists() {
         let _ = apply_stop(&cx.name);
         let old = old_version.clone().unwrap_or_else(|| "unknown".into());
-        let _ = std::fs::create_dir_all(cx.p("data/backup"));
-        let dbf = cx.p("data/hub.db");
-        let bak = cx.p(&format!("data/backup/pre-upgrade-{old}.db"));
+        let _ = std::fs::create_dir_all(cx.p("data").join("backup"));
+        let dbf = cx.p("data").join("hub.db");
+        let bak = cx
+            .p("data")
+            .join("backup")
+            .join(format!("pre-upgrade-{old}.db"));
         backup_note = if dbf.exists() {
             std::fs::copy(&dbf, &bak).map_err(|e| {
                 format!("could not back up hub.db ({e}): free some disk space; nothing was changed")
@@ -1022,18 +1338,20 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         if let Some(b) = &backup_note {
             rep.ok(
                 "backup",
-                &format!("hub.db backed up        {}", b.display()),
+                "Backup",
+                &format!("hub.db saved to {}", b.display()),
             );
         }
     } else {
         backup_note = None;
     }
-    let old_script = std::fs::read_to_string(&script).ok();
-    write_atomic(&script, &run_script(&cx.dir, &bin), 0o700)?;
-    let changed = ensure_hook(&cx.name, &script)?;
+    let old_run = std::fs::read_to_string(cx.p("run.json")).ok();
+    write_run_conf(&cx.dir, &bin)?;
+    let changed = ensure_hook(&cx)?;
     rep.ok(
         "hook",
-        &format!("supervised by klark     hook {hub}, restarts on failure"),
+        "Supervised",
+        &format!("klark hook {hub}, restarts on failure"),
     );
 
     // 5. start (or restart) and wait
@@ -1052,18 +1370,19 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         let tail = last_lines(&hook_log(&cx.name), 20);
         rep.note(&format!("hub log tail:\n{tail}"));
         if mode == "upgrade" {
-            // roll back: old script and hub.db, then start again
+            // roll back: old run.json and hub.db, then start again
             let _ = apply_stop(&cx.name);
             if let Some(b) = &backup_note {
-                let _ = std::fs::copy(b, cx.p("data/hub.db"));
-                let _ = std::fs::remove_file(cx.p("data/hub.db-wal"));
-                let _ = std::fs::remove_file(cx.p("data/hub.db-shm"));
+                let db = cx.p("data").join("hub.db");
+                let _ = std::fs::copy(b, &db);
+                let _ = std::fs::remove_file(cx.p("data").join("hub.db-wal"));
+                let _ = std::fs::remove_file(cx.p("data").join("hub.db-shm"));
             }
-            if let Some(s) = &old_script {
-                let _ = write_atomic(&script, s, 0o700);
+            if let Some(s) = &old_run {
+                let _ = write_atomic(&cx.p("run.json"), s, 0o600);
             }
             let _ = apply_hook(&cx.name, false);
-            rolled_back = wait_healthy(port, HEALTH_WAIT);
+            let rolled_back = wait_healthy(port, HEALTH_WAIT);
             return Err(format!(
                 "hub {} did not start{}: see {} and the log {}",
                 cx.version,
@@ -1085,13 +1404,10 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
             hook_log(&cx.name).display()
         ));
     }
-    let _ = rolled_back;
     rep.ok(
         "start",
-        &format!(
-            "hub started             {url}   (healthy in {} s)",
-            t0.elapsed().as_secs().max(1)
-        ),
+        "Started",
+        &format!("healthy in {} s", t0.elapsed().as_secs().max(1)),
     );
 
     // 6. first run: prove the admin password works, then stop passing it
@@ -1105,9 +1421,10 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
                 HTTP_TIMEOUT,
             );
             match r {
-                Ok(r) if r.ok() => rep.ok("admin", "admin sign-in verified"),
+                Ok(r) if r.ok() => rep.ok("admin", "Admin", "sign-in verified"),
                 _ => rep.warn(
                     "admin",
+                    "Admin",
                     &format!("{} already had an admin with another password: sign in with that one, or remove the data folder to start clean", cx.p("data").display()),
                 ),
             }
@@ -1126,92 +1443,55 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         linked = false;
         rep.warn(
             "link",
+            "This machine",
             &format!(
-                "this machine is saved but you are connected to another hub: klark hub connect {}",
+                "saved, but you are connected to another hub: klark hub connect {}",
                 cx.name
             ),
         );
     } else {
         crate::hub_cmd::start_background(&cx.name, true);
         linked = true;
-        rep.ok("link", "this machine linked      no approval needed");
+        rep.ok("link", "This machine", "linked, no approval needed");
     }
     if mode == "upgrade" {
-        rep.ok("upgrade", &format!("hub is now {}", cx.version));
+        rep.ok("upgrade", "Upgraded", &format!("hub is now {}", cx.version));
     }
     if bind != "127.0.0.1" {
-        rep.warn("lan", "the hub speaks plain HTTP on every network interface: put TLS in front before others use it");
+        rep.warn(
+            "lan",
+            "LAN",
+            "plain HTTP on every network interface: put TLS in front before others use it",
+        );
     }
 
-    let pw = creds_hint(&cx, seeding, rep);
-    if !(o.no_browser || o.json || !std::io::stdout().is_terminal() || no_display()) {
-        open_browser(&url);
-        rep.say(&format!("Opening {url}"));
-    } else if !o.json {
-        rep.say(&format!("Open {url} and sign in as admin"));
+    // 8. the way in
+    let tty = std::io::stdout().is_terminal();
+    let creds = read_creds(&creds_path);
+    let reveal = seeding && may_show_password(tty);
+    let how_pw = show_access(rep, &cx, &url, creds.as_ref(), reveal);
+    let mut opened = false;
+    if !(o.no_browser || o.json || !tty || no_display()) {
+        match make_login_url(&cx.dir, &url) {
+            Ok(u) => {
+                open_browser(&u);
+                opened = true;
+                rep.say_private(&format!(
+                    "\n  {}",
+                    rep.style.dim("opening your browser, signed in as admin")
+                ));
+            }
+            Err(e) => rep.note(&e),
+        }
     }
+    rep.say_private("");
     Ok(
-        json!({"name": cx.name, "url": url, "version": cx.version, "first_run": first_run, "mode": mode, "linked": linked,
-              "bind": bind, "admin_user": "admin", "credentials": pw}),
+        json!({"name": cx.name, "url": url, "version": cx.version, "first_run": first_run, "mode": mode,
+              "linked": linked, "bind": bind, "admin_user": "admin", "credentials": how_pw, "browser_opened": opened}),
     )
 }
 
-/// Stop the hub hook, ignoring a supervisor that is not running.
-fn apply_stop(hub: &str) -> bool {
-    if !crate::hooks::is_running() {
-        return false;
-    }
-    klark_cmd(&["hooks", "stop", &hook_name(hub)]).0
-}
-
-/// What the credentials line says, and whether the password may be printed here.
-pub fn may_show_password(is_tty: bool, in_pane: bool) -> bool {
-    is_tty && !in_pane
-}
-
-/// Prints the admin line on the first run (when allowed); returns how the password was handled.
-fn creds_hint(cx: &Ctx, first_run: bool, rep: &mut Report) -> &'static str {
-    let show = may_show_password(std::io::stdout().is_terminal(), in_klark_pane()) && !rep.json;
-    if first_run {
-        if show {
-            if let Some(c) = read_creds(&cx.p("credentials.json")) {
-                rep.say_private(&format!(
-                    "  sign in as {} / {}   (later: klark hub creds {})",
-                    c.user, c.password, cx.name
-                ));
-                return "shown";
-            }
-        }
-        rep.say(&format!(
-            "  sign in as admin: run `klark hub creds {}` in your own terminal for the password",
-            cx.name
-        ));
-        return "hidden";
-    }
-    "hidden"
-}
-
-fn no_display() -> bool {
-    cfg!(all(unix, not(target_os = "macos")))
-        && std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty())
-        && std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty())
-}
-
-fn open_browser(url: &str) {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = Command::new(opener)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-}
-
-// ------------------------------------------------------------------ creds and stop-server
+// ------------------------------------------------------------------ open, creds, stop-server
 
 fn name_arg(args: &[String]) -> Result<String, String> {
     match args {
@@ -1221,26 +1501,63 @@ fn name_arg(args: &[String]) -> Result<String, String> {
     }
 }
 
-pub fn creds(args: &[String]) -> ! {
-    let name = match name_arg(args) {
-        Ok(n) => n,
-        Err(e) => {
-            eprintln!("klark hub: {e}\n{USAGE}");
-            std::process::exit(2);
-        }
+fn name_or_exit(args: &[String]) -> String {
+    name_arg(args).unwrap_or_else(|e| {
+        eprintln!("klark hub: {e}\n{USAGE}");
+        std::process::exit(2)
+    })
+}
+
+/// `klark hub open [<name>]`: the browser, signed in as admin through a one-time link.
+pub fn open(args: &[String]) -> ! {
+    let name = name_or_exit(args);
+    let cx = Ctx::new(&name).unwrap_or_else(|e| die(&e));
+    let Some(st) = cx.load_state() else {
+        die(&format!(
+            "no hub {name:?} here: run klark hub serve {name} first"
+        ))
     };
+    if !health_ok(st.port) {
+        die(&format!(
+            "the hub {name:?} is not running at {}: run klark hub serve {name}",
+            st.url()
+        ));
+    }
+    let style = Style::detect();
+    let url = make_login_url(&cx.dir, &st.url()).unwrap_or_else(|e| die(&e));
+    if no_display() {
+        println!(
+            "  {} {:<LABEL_W$} {}",
+            style.yellow("!"),
+            "No display",
+            "open this link within 60 s (single use):"
+        );
+        println!("    {url}");
+    } else {
+        open_browser(&url);
+        println!(
+            "  {} {:<LABEL_W$} {}  {}",
+            style.green("✓"),
+            "Browser",
+            style.bold(&st.url()),
+            style.dim("signed in as admin")
+        );
+    }
+    std::process::exit(0)
+}
+
+pub fn creds(args: &[String]) -> ! {
+    let name = name_or_exit(args);
     let Ok(root) = hubs_root() else {
-        eprintln!("klark hub: no home folder");
-        std::process::exit(1);
+        die("no home folder");
     };
     let path = root.join(&name).join("credentials.json");
     let Some(c) = read_creds(&path) else {
-        eprintln!("klark hub: no credentials for {name:?}: run klark hub serve {name} first (only a hub that serve installed has them)");
-        std::process::exit(1);
+        die(&format!("no credentials for {name:?}: run klark hub serve {name} first (only a hub that serve installed has them)"))
     };
-    if !may_show_password(std::io::stdout().is_terminal(), in_klark_pane()) {
+    if !may_show_password(std::io::stdout().is_terminal()) {
         eprintln!(
-            "klark hub: the password is not printed here (pipe, script or klark pane): run klark hub creds {name} in your own terminal, or read {}",
+            "klark hub: the password is not printed here (not a terminal): run klark hub creds {name} in a terminal, or read {}",
             path.display()
         );
         std::process::exit(1);
@@ -1251,13 +1568,7 @@ pub fn creds(args: &[String]) -> ! {
 }
 
 pub fn stop_server(args: &[String]) -> ! {
-    let name = match name_arg(args) {
-        Ok(n) => n,
-        Err(e) => {
-            eprintln!("klark hub: {e}\n{USAGE}");
-            std::process::exit(2);
-        }
-    };
+    let name = name_or_exit(args);
     if !crate::hooks::is_running() {
         println!("klark hub: the hooks supervisor is not running, so {name:?} is not running");
         std::process::exit(0);
@@ -1333,7 +1644,6 @@ mod tests {
         assert_eq!(pick_port(7470, |p| p >= 7472), Some(7472));
         assert_eq!(pick_port(7470, |_| false), None);
         assert_eq!(pick_port(65500, |p| p == 65535), Some(65535));
-        // against real sockets: a held port is skipped
         let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let held = l.local_addr().unwrap().port();
         assert!(!port_free("127.0.0.1", held));
@@ -1343,7 +1653,8 @@ mod tests {
 
     #[test]
     fn hook_block_is_replaced_not_duplicated() {
-        let block = hook_block("local", "/h/.klark/hubs/local/run.sh");
+        let cmd = hook_command("/h/bin/klark", "local", "/h/.klark/hubs/local", false);
+        let block = hook_block("local", &cmd);
         assert!(block.contains("name = \"klarkhub-local\""));
         assert!(block.contains("restart = \"on-failure\""));
         let user =
@@ -1352,27 +1663,62 @@ mod tests {
         assert!(once.starts_with(user), "the user's text is untouched");
         assert!(has_block(&once, "local", &block));
         assert!(once.parse::<toml::Value>().is_ok());
-        // same block again: no change
         assert_eq!(upsert_block(&once, "local", &block), once);
-        // a different script path replaces in place
-        let other = hook_block("local", "/elsewhere/run.sh");
+        let other = hook_block(
+            "local",
+            &hook_command("/elsewhere/klark", "local", "/d", false),
+        );
         let twice = upsert_block(&once, "local", &other);
         assert_eq!(twice.matches("klarkhub-local").count(), 1);
-        assert!(twice.contains("/elsewhere/run.sh") && !twice.contains("/h/.klark"));
+        assert!(twice.contains("/elsewhere/klark") && !twice.contains("/h/bin/klark"));
         assert!(twice.starts_with(user));
-        // another hub gets its own block
-        let both = upsert_block(&twice, "lab", &hook_block("lab", "/x/run.sh"));
-        assert!(both.contains("klarkhub-local") && both.contains("klarkhub-lab"));
+        let both = upsert_block(&twice, "lab", &hook_block("lab", "x"));
         let v: toml::Value = both.parse().unwrap();
         assert_eq!(v["hooks"]["start"].as_array().unwrap().len(), 3);
-        // a file that does not end in a newline
         let t = upsert_block("a = 1", "local", &block);
         assert!(t.starts_with("a = 1\n\n# >>>"));
-        // the block survives an odd path
-        let odd = hook_block("local", "/home/o'brien/run.sh");
-        let v: toml::Value = odd.parse().unwrap();
-        let run = v["hooks"]["start"][0]["run"].as_str().unwrap();
-        assert_eq!(run, "'/home/o'\\''brien/run.sh'");
+        // CRLF files (Windows) keep working
+        let crlf = upsert_block("a = 1\r\n", "local", &block).replace('\n', "\r\n");
+        let swapped = upsert_block(&crlf, "local", &other);
+        assert_eq!(swapped.matches("klarkhub-local").count(), 1);
+    }
+
+    #[test]
+    fn hook_command_quotes_for_each_shell() {
+        assert_eq!(
+            hook_command("/h/o'brien/klark", "local", "/h/.klark/hubs/local", false),
+            "'/h/o'\\''brien/klark' hub _run local --dir '/h/.klark/hubs/local'"
+        );
+        let w = hook_command(
+            r"C:\Program Files\klark\klark.exe",
+            "local",
+            r"C:\Users\A B\.klark\hubs\local",
+            true,
+        );
+        assert_eq!(
+            w,
+            r#""C:\Program Files\klark\klark.exe" hub _run local --dir "C:\Users\A B\.klark\hubs\local""#
+        );
+        // and it survives TOML
+        let v: toml::Value = hook_block("local", &w).parse().unwrap();
+        assert_eq!(v["hooks"]["start"][0]["run"].as_str().unwrap(), w);
+    }
+
+    #[test]
+    fn env_files_are_plain_and_hold_no_password() {
+        let env = hub_env(Path::new("/d e"), "127.0.0.1:7470", "box=abc");
+        assert!(!env.contains("PASSWORD"));
+        let kv = parse_env_file(&format!("# c\r\n{env}\r\nHUB_ADMIN_PASSWORD=a=b-c\n\n"));
+        assert!(kv.contains(&("HUB_ADDR".into(), "127.0.0.1:7470".into())));
+        assert!(kv
+            .iter()
+            .any(|(k, v)| k == "HUB_DATA_DIR" && v.ends_with("data") && v.contains("d e")));
+        assert!(kv.contains(&("HUB_MACHINES".into(), "box=abc".into())));
+        assert!(
+            kv.contains(&("HUB_ADMIN_PASSWORD".into(), "a=b-c".into())),
+            "values keep '='"
+        );
+        assert_eq!(parse_env_file("\n#x\nnoequals\n=v\n"), vec![]);
     }
 
     #[test]
@@ -1393,7 +1739,6 @@ mod tests {
                 0o600
             );
         }
-        // rewriting keeps 0600 and leaves no temp file
         write_creds(&p, &c).unwrap();
         #[cfg(unix)]
         {
@@ -1437,32 +1782,83 @@ mod tests {
             Some(h.clone())
         );
         assert_eq!(parse_sha256_file("nope"), None);
-        // sha256("abc")
         assert_eq!(
             machines_entry("box", "abc"),
             "box=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+        assert_eq!(random_bytes(32).unwrap().len(), 32);
+        assert_ne!(random_bytes(16).unwrap(), random_bytes(16).unwrap());
     }
 
     #[test]
-    fn scripts_quote_paths_and_gate_the_password() {
-        let sc = run_script(
-            Path::new("/h/it's/local"),
-            Path::new("/h/bin/klarkhub-0.13.5"),
+    fn password_shows_only_on_a_terminal() {
+        assert!(may_show_password(true));
+        assert!(!may_show_password(false));
+    }
+
+    #[test]
+    fn login_once_file_and_url() {
+        let body: Value = serde_json::from_str(&login_once_body("abc", 1000)).unwrap();
+        assert_eq!(body, json!({"code": "abc", "expires": 1060}));
+        assert_eq!(
+            login_once_url("http://127.0.0.1:7470", "abc"),
+            "http://127.0.0.1:7470/login/once?code=abc"
         );
-        assert!(sc.contains("/h/it'\\''s/local/hub.env"));
-        assert!(sc.contains("if [ -f "), "the password file is optional");
-        assert!(sc.ends_with("exec '/h/bin/klarkhub-0.13.5'\n"));
-        let env = hub_env(Path::new("/d"), "127.0.0.1:7470", "box=abc");
+        let d = tmp("once");
+        let u = make_login_url(&d, "http://x").unwrap();
+        let code = u.rsplit('=').next().unwrap().to_string();
+        assert_eq!(code.len(), 48);
+        let text = std::fs::read_to_string(d.join("data").join("login-once")).unwrap();
+        assert!(text.contains(&code));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let m = std::fs::metadata(d.join("data").join("login-once"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(m & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn colour_and_box() {
+        assert!(want_color(true, None, Some("xterm")));
+        assert!(!want_color(false, None, Some("xterm")), "not a terminal");
+        assert!(!want_color(true, Some("1"), Some("xterm")), "NO_COLOR");
         assert!(
-            env.contains("HUB_ADDR='127.0.0.1:7470'") && env.contains("HUB_DATA_DIR='/d/data'")
+            want_color(true, Some(""), Some("xterm")),
+            "empty NO_COLOR is unset"
         );
+        assert!(!want_color(true, None, Some("dumb")));
+        let rows = vec![
+            ("Open".to_string(), "http://127.0.0.1:7470".to_string()),
+            ("Password".to_string(), "abc".to_string()),
+        ];
+        let plain = boxed(&rows, |_, s| s.to_string());
+        let widths: Vec<usize> = plain.iter().map(|l| l.chars().count()).collect();
         assert!(
-            !env.contains("PASSWORD"),
-            "hub.env never holds the admin password"
+            widths.iter().all(|w| *w == widths[0]),
+            "every row is as wide as the frame: {plain:?}"
         );
-        assert!(may_show_password(true, false));
-        assert!(!may_show_password(false, false));
-        assert!(!may_show_password(true, true));
+        // colour codes do not change the visible width
+        let styled = boxed(&rows, |k, s| {
+            format!("\x1b[{}m{s}\x1b[0m", if k == "dim" { 2 } else { 1 })
+        });
+        let strip = |l: &str| {
+            let mut out = String::new();
+            let mut skip = false;
+            for c in l.chars() {
+                match (skip, c) {
+                    (_, '\x1b') => skip = true,
+                    (true, 'm') => skip = false,
+                    (false, c) => out.push(c),
+                    _ => {}
+                }
+            }
+            out
+        };
+        assert_eq!(styled.iter().map(|l| strip(l)).collect::<Vec<_>>(), plain);
     }
 }
