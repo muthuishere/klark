@@ -149,7 +149,11 @@ pub fn upsert_block(text: &str, hub: &str, block: &str) -> String {
     if let (Some(a), Some(b)) = (text.find(&open), text.find(&close)) {
         if a < b {
             let end = b + close.len();
-            let end = if text[end..].starts_with('\n') { end + 1 } else { end };
+            let end = if text[end..].starts_with('\n') {
+                end + 1
+            } else {
+                end
+            };
             return format!("{}{}{}", &text[..a], block, &text[end..]);
         }
     }
@@ -187,9 +191,19 @@ pub fn sanitize_machine(name: &str) -> String {
     let s: String = name
         .trim()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
-    if s.is_empty() { "this-machine".into() } else { s }
+    if s.is_empty() {
+        "this-machine".into()
+    } else {
+        s
+    }
 }
 
 /// `klarkhub-<os>-<arch>.gz` for a platform; None when no hub is published for it.
@@ -215,7 +229,7 @@ pub fn parse_sha256_file(text: &str) -> Option<String> {
     (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).then_some(h)
 }
 
-const PASSWORD_ALPHABET: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz23456789_";
+const PASSWORD_ALPHABET: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz23456789X";
 
 /// 25 characters in groups of 5 (about 125 bits), no look-alike characters.
 pub fn password_from(bytes: &[u8]) -> String {
@@ -260,8 +274,11 @@ pub fn write_atomic(path: &Path, body: &str, mode: u32) -> Result<(), String> {
     }
     #[cfg(not(unix))]
     let _ = mode;
-    let mut f = opts.open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    f.write_all(body.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let mut f = opts
+        .open(&tmp)
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    f.write_all(body.as_bytes())
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
     drop(f);
     #[cfg(unix)]
     {
@@ -308,7 +325,11 @@ pub struct Creds {
 
 /// `credentials.json`, 0600.
 pub fn write_creds(path: &Path, creds: &Creds) -> Result<(), String> {
-    write_atomic(path, &serde_json::to_string_pretty(creds).map_err(|e| e.to_string())?, 0o600)
+    write_atomic(
+        path,
+        &serde_json::to_string_pretty(creds).map_err(|e| e.to_string())?,
+        0o600,
+    )
 }
 
 pub fn read_creds(path: &Path) -> Option<Creds> {
@@ -354,7 +375,8 @@ impl Report {
     }
     fn line(&mut self, mark: &str, step: &str, msg: &str) {
         self.note(&format!("{mark} {step}: {msg}"));
-        self.steps.push(json!({"step": step, "ok": mark != "✗", "message": msg}));
+        self.steps
+            .push(json!({"step": step, "ok": mark != "✗", "message": msg}));
         if !self.json {
             println!("  {mark} {msg}");
         }
@@ -364,6 +386,12 @@ impl Report {
     }
     fn warn(&mut self, step: &str, msg: &str) {
         self.line("!", step, msg);
+    }
+    /// Printed to the terminal only: never to serve.log, --json or the step list.
+    fn say_private(&mut self, msg: &str) {
+        if !self.json {
+            println!("{msg}");
+        }
     }
     fn say(&mut self, msg: &str) {
         self.note(msg);
@@ -441,7 +469,9 @@ fn last_lines(path: &Path, n: usize) -> String {
 }
 
 fn hook_log(hub: &str) -> PathBuf {
-    crate::config::config_dir().join("hooks").join(format!("{}.log", hook_name(hub)))
+    crate::config::config_dir()
+        .join("hooks")
+        .join(format!("{}.log", hook_name(hub)))
 }
 
 // ------------------------------------------------------------------ the binary
@@ -455,7 +485,9 @@ fn release_base(version: &str) -> String {
         .ok()
         .filter(|b| !b.is_empty())
         .map(|b| b.trim_end_matches('/').to_string())
-        .unwrap_or_else(|| format!("https://github.com/muthuishere/klark/releases/download/v{version}"))
+        .unwrap_or_else(|| {
+            format!("https://github.com/muthuishere/klark/releases/download/v{version}")
+        })
 }
 
 fn curl_to(url: &str, out: &Path) -> Result<(), String> {
@@ -465,7 +497,9 @@ fn curl_to(url: &str, out: &Path) -> Result<(), String> {
         .arg(url)
         .status()
         .map_err(|e| format!("curl: {e}"))?;
-    st.success().then_some(()).ok_or_else(|| format!("GET {url} failed"))
+    st.success()
+        .then_some(())
+        .ok_or_else(|| format!("GET {url} failed"))
 }
 
 #[cfg(unix)]
@@ -480,8 +514,14 @@ fn make_executable(_: &Path) -> Result<(), String> {
 }
 
 fn hub_version_of(bin: &Path) -> Option<String> {
-    let o = Command::new(bin).arg("version").stdin(Stdio::null()).output().ok()?;
-    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    let o = Command::new(bin)
+        .arg("version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
 /// Make sure `bin/klarkhub-<version>` exists. Returns how, for the step line.
@@ -496,9 +536,14 @@ fn ensure_binary(root: &Path, version: &str) -> Result<(PathBuf, String), String
                 (Ok(a), Ok(b)) if a == b
             );
         if !same {
-            let tmp = root.join("bin").join(format!(".klarkhub-{}.tmp", std::process::id()));
+            let tmp = root
+                .join("bin")
+                .join(format!(".klarkhub-{}.tmp", std::process::id()));
             std::fs::copy(&src, &tmp).map_err(|e| {
-                format!("KLARK_HUB_BINARY {}: {e}: point it at a klarkhub binary", src.display())
+                format!(
+                    "KLARK_HUB_BINARY {}: {e}: point it at a klarkhub binary",
+                    src.display()
+                )
             })?;
             make_executable(&tmp)?;
             std::fs::rename(&tmp, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
@@ -540,13 +585,24 @@ fn ensure_binary(root: &Path, version: &str) -> Result<(PathBuf, String), String
             .status()
             .map_err(|e| format!("gzip: {e}: install gzip"))?;
         if !st.success() {
-            return Err("could not unpack the klarkhub download (gzip failed): try again".to_string());
+            return Err(
+                "could not unpack the klarkhub download (gzip failed): try again".to_string(),
+            );
         }
         make_executable(&out)?;
         match hub_version_of(&out) {
             Some(v) if v == version => {}
-            Some(v) => return Err(format!("downloaded klarkhub says it is {v}, expected {version}: report this release")),
-            None => return Err("the downloaded klarkhub does not run on this machine: report this release".to_string()),
+            Some(v) => {
+                return Err(format!(
+                    "downloaded klarkhub says it is {v}, expected {version}: report this release"
+                ))
+            }
+            None => {
+                return Err(
+                    "the downloaded klarkhub does not run on this machine: report this release"
+                        .to_string(),
+                )
+            }
         }
         std::fs::rename(&out, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         Ok(())
@@ -558,7 +614,9 @@ fn ensure_binary(root: &Path, version: &str) -> Result<(PathBuf, String), String
 
 /// Keep the current binary and the newest other one.
 fn prune_binaries(root: &Path, current: &str) {
-    let Ok(rd) = std::fs::read_dir(root.join("bin")) else { return };
+    let Ok(rd) = std::fs::read_dir(root.join("bin")) else {
+        return;
+    };
     let mut old: Vec<((u64, u64, u64), PathBuf)> = rd
         .flatten()
         .filter_map(|e| {
@@ -598,13 +656,19 @@ fn ensure_hook(hub: &str, script: &Path) -> Result<bool, String> {
     }
     let new = upsert_block(&text, hub, &block);
     let parsed: toml::Value = new.parse().map_err(|e| {
-        format!("config.toml is not valid TOML after adding the hub hook ({e}): fix {} and run again", path.display())
+        format!(
+            "config.toml is not valid TOML after adding the hub hook ({e}): fix {} and run again",
+            path.display()
+        )
     })?;
     let has = parsed
         .get("hooks")
         .and_then(|h| h.get("start"))
         .and_then(|s| s.as_array())
-        .is_some_and(|a| a.iter().any(|h| h.get("name").and_then(|n| n.as_str()) == Some(&hook_name(hub))));
+        .is_some_and(|a| {
+            a.iter()
+                .any(|h| h.get("name").and_then(|n| n.as_str()) == Some(&hook_name(hub)))
+        });
     if !has {
         return Err(format!(
             "config.toml writes hooks in a form klark cannot add to: add the [[hooks.start]] block by hand (name {})",
@@ -620,7 +684,11 @@ fn ensure_hook(hub: &str, script: &Path) -> Result<bool, String> {
 fn apply_hook(hub: &str, restart: bool) -> Result<String, String> {
     let name = hook_name(hub);
     if crate::hooks::is_running() {
-        let first: &[&str] = if restart { &["hooks", "restart"] } else { &["hooks", "start"] };
+        let first: &[&str] = if restart {
+            &["hooks", "restart"]
+        } else {
+            &["hooks", "start"]
+        };
         let mut args = first.to_vec();
         args.push(&name);
         let (ok, out) = klark_cmd(&args);
@@ -629,11 +697,17 @@ fn apply_hook(hub: &str, restart: bool) -> Result<String, String> {
         }
         // restart of a hook the supervisor has not read yet: start it
         let (ok2, out2) = klark_cmd(&["hooks", "start", &name]);
-        return if ok2 { Ok(out2) } else { Err(format!("{out}; {out2}")) };
+        return if ok2 {
+            Ok(out2)
+        } else {
+            Err(format!("{out}; {out2}"))
+        };
     }
     let (ok, out) = klark_cmd(&["hooks", "start"]);
     if ok {
-        Ok(format!("{out} (the hooks supervisor was not running; it starts every hook in config.toml)"))
+        Ok(format!(
+            "{out} (the hooks supervisor was not running; it starts every hook in config.toml)"
+        ))
     } else {
         Err(out)
     }
@@ -656,7 +730,11 @@ impl Ctx {
         serde_json::from_str(&std::fs::read_to_string(self.p("state.json")).ok()?).ok()
     }
     fn save_state(&self, s: &State) -> Result<(), String> {
-        write_atomic(&self.p("state.json"), &serde_json::to_string_pretty(s).map_err(|e| e.to_string())?, 0o644)
+        write_atomic(
+            &self.p("state.json"),
+            &serde_json::to_string_pretty(s).map_err(|e| e.to_string())?,
+            0o644,
+        )
     }
 }
 
@@ -674,7 +752,11 @@ pub fn run(args: &[String]) -> ! {
         }
     };
     let json = o.json;
-    let mut rep = Report { json, steps: Vec::new(), log: None };
+    let mut rep = Report {
+        json,
+        steps: Vec::new(),
+        log: None,
+    };
     let out = serve(&o, &mut rep);
     let code = match out {
         Outcome::Done(mut v) => {
@@ -716,32 +798,61 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
     let dir = root.join(&o.name);
     mkdir_private(&dir)?;
     mkdir_private(&dir.join("data"))?;
-    let cx = Ctx { root, dir, name: o.name.clone(), version: env!("CARGO_PKG_VERSION").to_string() };
-    rep.log = std::fs::OpenOptions::new().create(true).append(true).open(cx.p("serve.log")).ok();
+    let cx = Ctx {
+        root,
+        dir,
+        name: o.name.clone(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    };
+    rep.log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(cx.p("serve.log"))
+        .ok();
     let hub = hook_name(&cx.name);
     let creds_path = cx.p("credentials.json");
     let first_run = read_creds(&creds_path).is_none();
+    // The admin password is passed to the hub until its first healthy start (also after an interrupted run).
+    let seeding = first_run || cx.p("first-start.env").exists();
     let st = cx.load_state();
     let hubs = Hubs::load();
     let saved = hubs.hubs.get(&cx.name).cloned();
 
-    let desired_bind = if o.lan { "0.0.0.0" } else { st.as_ref().map_or("127.0.0.1", |s| s.bind.as_str()) }.to_string();
+    let desired_bind = if o.lan {
+        "0.0.0.0"
+    } else {
+        st.as_ref().map_or("127.0.0.1", |s| s.bind.as_str())
+    }
+    .to_string();
     let healthy = st.as_ref().is_some_and(|s| health_ok(s.port));
     let upgrade = st
         .as_ref()
         .and_then(|s| s.version.as_deref())
         .is_some_and(|v| needs_upgrade(v, &cx.version));
-    let reconfigure = st.as_ref().is_some_and(|s| {
-        o.port.is_some_and(|p| p != s.port) || s.bind != desired_bind
-    });
-    let linked_ok = saved.as_ref().is_some_and(|h| st.as_ref().is_some_and(|s| h.url == s.url()))
+    let reconfigure = st
+        .as_ref()
+        .is_some_and(|s| o.port.is_some_and(|p| p != s.port) || s.bind != desired_bind);
+    let linked_ok = saved
+        .as_ref()
+        .is_some_and(|h| st.as_ref().is_some_and(|s| h.url == s.url()))
         && crate::hub_cmd::connection_running(&cx.name);
 
     // Fast path: nothing to do.
-    if !first_run && healthy && !upgrade && !reconfigure && st.as_ref().is_some_and(|s| s.version.is_some()) {
+    if !first_run
+        && healthy
+        && !upgrade
+        && !reconfigure
+        && st.as_ref().is_some_and(|s| s.version.is_some())
+    {
         let s = st.clone().unwrap();
         let hook_ok = std::fs::read_to_string(config_path())
-            .map(|t| has_block(&t, &cx.name, &hook_block(&cx.name, &cx.p("run.sh").to_string_lossy())))
+            .map(|t| {
+                has_block(
+                    &t,
+                    &cx.name,
+                    &hook_block(&cx.name, &cx.p("run.sh").to_string_lossy()),
+                )
+            })
             .unwrap_or(false);
         if hook_ok && saved.as_ref().is_some_and(|h| h.url == s.url()) {
             if !linked_ok && !crate::hub_cmd::other_connection_running(&cx.name) {
@@ -754,10 +865,14 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
             };
             rep.say(&format!(
                 "klark hub: {:?} already running at {} ({}), {linked}",
-                cx.name, s.url(), s.version.clone().unwrap_or_default()
+                cx.name,
+                s.url(),
+                s.version.clone().unwrap_or_default()
             ));
             let pw = creds_hint(&cx, false, rep);
-            return Ok(json!({"name": cx.name, "url": s.url(), "version": s.version, "first_run": false, "mode": "reuse", "credentials": pw}));
+            return Ok(
+                json!({"name": cx.name, "url": s.url(), "version": s.version, "first_run": false, "mode": "reuse", "credentials": pw}),
+            );
         }
     }
 
@@ -772,13 +887,24 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         "start"
     };
     match mode {
-        "install" => rep.say(&format!("klark hub: no hub {:?} yet, installing ({})", cx.name, cx.version)),
+        "install" => rep.say(&format!(
+            "klark hub: no hub {:?} yet, installing ({})",
+            cx.name, cx.version
+        )),
         "upgrade" => rep.say(&format!(
             "klark hub: {:?} is {}, klark is {}: upgrading",
-            cx.name, old_version.clone().unwrap_or_default(), cx.version
+            cx.name,
+            old_version.clone().unwrap_or_default(),
+            cx.version
         )),
-        "reconfigure" => rep.say(&format!("klark hub: {:?} settings changed, restarting", cx.name)),
-        _ => rep.say(&format!("klark hub: starting {:?} ({})", cx.name, cx.version)),
+        "reconfigure" => rep.say(&format!(
+            "klark hub: {:?} settings changed, restarting",
+            cx.name
+        )),
+        _ => rep.say(&format!(
+            "klark hub: starting {:?} ({})",
+            cx.name, cx.version
+        )),
     }
 
     // 1. the binary
@@ -787,13 +913,26 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
 
     // 2. port and bind
     let bind = desired_bind;
-    let want_port = o.port.or(st.as_ref().map(|s| s.port)).unwrap_or(DEFAULT_PORT);
+    let want_port = o
+        .port
+        .or(st.as_ref().map(|s| s.port))
+        .unwrap_or(DEFAULT_PORT);
     let ours_up = st.as_ref().is_some_and(|s| s.port == want_port) && healthy;
+    if !ours_up && st.is_some() && !port_free(&bind, want_port) {
+        // Probably this hub's own previous process (restarting or not yet answering): stop it, wait for the port.
+        let _ = apply_stop(&cx.name);
+        let end = Instant::now() + Duration::from_secs(8);
+        while !port_free(&bind, want_port) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
     let port = if ours_up || port_free(&bind, want_port) {
         want_port
     } else {
-        let p = pick_port(want_port.saturating_add(1), |p| port_free(&bind, p))
-            .ok_or(format!("ports {want_port}-{} are all taken: free one or pass --port", want_port.saturating_add(100)))?;
+        let p = pick_port(want_port.saturating_add(1), |p| port_free(&bind, p)).ok_or(format!(
+            "ports {want_port}-{} are all taken: free one or pass --port",
+            want_port.saturating_add(100)
+        ))?;
         rep.ok("port", &format!("port {want_port} is taken, using {p}"));
         p
     };
@@ -801,30 +940,66 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         .as_ref()
         .map(|s| s.machine.clone())
         .unwrap_or_else(|| sanitize_machine(&crate::hub_cmd::machine_name()));
-    let new_state = State { port, bind: bind.clone(), machine: machine.clone(), version: old_version.clone() };
+    let new_state = State {
+        port,
+        bind: bind.clone(),
+        machine: machine.clone(),
+        version: old_version.clone(),
+    };
     cx.save_state(&new_state)?;
     let url = new_state.url();
 
     // 3. credentials, created once
     let token = match (&saved, first_run) {
         (Some(h), false) if !h.token.is_empty() => h.token.clone(),
-        (Some(h), true) if !h.token.is_empty() && h.url.starts_with("http://127.0.0.1:") && cx.p("first-start.env").exists() => h.token.clone(),
+        (Some(h), true)
+            if !h.token.is_empty()
+                && h.url.starts_with("http://127.0.0.1:")
+                && cx.p("first-start.env").exists() =>
+        {
+            h.token.clone()
+        }
         _ => hex(&random_bytes(32)?),
     };
     if first_run {
         let pw = password_from(&random_bytes(25)?);
-        write_atomic(&cx.p("first-start.env"), &format!("HUB_ADMIN_PASSWORD={}\n", shq(&pw)), 0o600)?;
-        write_creds(&creds_path, &Creds { user: "admin".into(), password: pw })?;
-        rep.ok("credentials", "credentials created      admin password, this machine's token");
+        write_atomic(
+            &cx.p("first-start.env"),
+            &format!("HUB_ADMIN_PASSWORD={}\n", shq(&pw)),
+            0o600,
+        )?;
+        write_creds(
+            &creds_path,
+            &Creds {
+                user: "admin".into(),
+                password: pw,
+            },
+        )?;
+        rep.ok(
+            "credentials",
+            "credentials created      admin password, this machine's token",
+        );
     }
     // hubs.json gets the token right away: an interrupted run keeps it
     let mut hubs = Hubs::load();
-    let entry = SavedHub { url: url.clone(), token: token.clone(), machine: machine.clone() };
+    let entry = SavedHub {
+        url: url.clone(),
+        token: token.clone(),
+        machine: machine.clone(),
+    };
     if hubs.hubs.get(&cx.name) != Some(&entry) {
         hubs.add(&cx.name, entry.clone());
         hubs.save_to(&Hubs::path())?;
     }
-    write_atomic(&cx.p("hub.env"), &hub_env(&cx.dir, &new_state.addr(), &machines_entry(&machine, &token)), 0o600)?;
+    write_atomic(
+        &cx.p("hub.env"),
+        &hub_env(
+            &cx.dir,
+            &new_state.addr(),
+            &machines_entry(&machine, &token),
+        ),
+        0o600,
+    )?;
 
     // 4. the hook; upgrades swap the script after the old hub is stopped
     let script = cx.p("run.sh");
@@ -837,13 +1012,18 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         let dbf = cx.p("data/hub.db");
         let bak = cx.p(&format!("data/backup/pre-upgrade-{old}.db"));
         backup_note = if dbf.exists() {
-            std::fs::copy(&dbf, &bak).map_err(|e| format!("could not back up hub.db ({e}): free some disk space; nothing was changed"))?;
+            std::fs::copy(&dbf, &bak).map_err(|e| {
+                format!("could not back up hub.db ({e}): free some disk space; nothing was changed")
+            })?;
             Some(bak)
         } else {
             None
         };
         if let Some(b) = &backup_note {
-            rep.ok("backup", &format!("hub.db backed up        {}", b.display()));
+            rep.ok(
+                "backup",
+                &format!("hub.db backed up        {}", b.display()),
+            );
         }
     } else {
         backup_note = None;
@@ -851,13 +1031,20 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
     let old_script = std::fs::read_to_string(&script).ok();
     write_atomic(&script, &run_script(&cx.dir, &bin), 0o700)?;
     let changed = ensure_hook(&cx.name, &script)?;
-    rep.ok("hook", &format!("supervised by klark     hook {hub}, restarts on failure"));
+    rep.ok(
+        "hook",
+        &format!("supervised by klark     hook {hub}, restarts on failure"),
+    );
 
     // 5. start (or restart) and wait
     let restart = mode != "install" && (healthy || mode == "upgrade" || mode == "reconfigure");
     let started = apply_hook(&cx.name, restart && !changed).map_err(|e| {
         rep.note(&e);
-        format!("could not start the hub hook ({}): see {}", e.lines().next().unwrap_or(""), cx.p("serve.log").display())
+        format!(
+            "could not start the hub hook ({}): see {}",
+            e.lines().next().unwrap_or(""),
+            cx.p("serve.log").display()
+        )
     })?;
     rep.note(&started);
     let t0 = Instant::now();
@@ -880,7 +1067,14 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
             return Err(format!(
                 "hub {} did not start{}: see {} and the log {}",
                 cx.version,
-                if rolled_back { format!("; rolled back to {}, still running", old_version.unwrap_or_default()) } else { "; rollback failed too".to_string() },
+                if rolled_back {
+                    format!(
+                        "; rolled back to {}, still running",
+                        old_version.unwrap_or_default()
+                    )
+                } else {
+                    "; rollback failed too".to_string()
+                },
                 cx.p("serve.log").display(),
                 hook_log(&cx.name).display()
             ));
@@ -892,10 +1086,16 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         ));
     }
     let _ = rolled_back;
-    rep.ok("start", &format!("hub started             {url}   (healthy in {} s)", t0.elapsed().as_secs().max(1)));
+    rep.ok(
+        "start",
+        &format!(
+            "hub started             {url}   (healthy in {} s)",
+            t0.elapsed().as_secs().max(1)
+        ),
+    );
 
     // 6. first run: prove the admin password works, then stop passing it
-    if first_run {
+    if seeding {
         if let Some(c) = read_creds(&creds_path) {
             let r = klark_link::http::request(
                 "POST",
@@ -914,14 +1114,23 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         }
         let _ = std::fs::remove_file(cx.p("first-start.env"));
     }
-    cx.save_state(&State { version: Some(cx.version.clone()), ..new_state.clone() })?;
+    cx.save_state(&State {
+        version: Some(cx.version.clone()),
+        ..new_state.clone()
+    })?;
     prune_binaries(&cx.root, &cx.version);
 
     // 7. link this machine
     let linked;
     if crate::hub_cmd::other_connection_running(&cx.name) {
         linked = false;
-        rep.warn("link", &format!("this machine is saved but you are connected to another hub: klark hub connect {}", cx.name));
+        rep.warn(
+            "link",
+            &format!(
+                "this machine is saved but you are connected to another hub: klark hub connect {}",
+                cx.name
+            ),
+        );
     } else {
         crate::hub_cmd::start_background(&cx.name, true);
         linked = true;
@@ -934,15 +1143,17 @@ fn serve_unix(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
         rep.warn("lan", "the hub speaks plain HTTP on every network interface: put TLS in front before others use it");
     }
 
-    let pw = creds_hint(&cx, first_run, rep);
+    let pw = creds_hint(&cx, seeding, rep);
     if !(o.no_browser || o.json || !std::io::stdout().is_terminal() || no_display()) {
         open_browser(&url);
         rep.say(&format!("Opening {url}"));
     } else if !o.json {
         rep.say(&format!("Open {url} and sign in as admin"));
     }
-    Ok(json!({"name": cx.name, "url": url, "version": cx.version, "first_run": first_run, "mode": mode, "linked": linked,
-              "bind": bind, "admin_user": "admin", "credentials": pw}))
+    Ok(
+        json!({"name": cx.name, "url": url, "version": cx.version, "first_run": first_run, "mode": mode, "linked": linked,
+              "bind": bind, "admin_user": "admin", "credentials": pw}),
+    )
 }
 
 /// Stop the hub hook, ignoring a supervisor that is not running.
@@ -964,11 +1175,17 @@ fn creds_hint(cx: &Ctx, first_run: bool, rep: &mut Report) -> &'static str {
     if first_run {
         if show {
             if let Some(c) = read_creds(&cx.p("credentials.json")) {
-                rep.say(&format!("  sign in as {} / {}   (shown once; later: klark hub creds {})", c.user, c.password, cx.name));
+                rep.say_private(&format!(
+                    "  sign in as {} / {}   (later: klark hub creds {})",
+                    c.user, c.password, cx.name
+                ));
                 return "shown";
             }
         }
-        rep.say(&format!("  sign in as admin: run `klark hub creds {}` in your own terminal for the password", cx.name));
+        rep.say(&format!(
+            "  sign in as admin: run `klark hub creds {}` in your own terminal for the password",
+            cx.name
+        ));
         return "hidden";
     }
     "hidden"
@@ -981,7 +1198,11 @@ fn no_display() -> bool {
 }
 
 fn open_browser(url: &str) {
-    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
     let _ = Command::new(opener)
         .arg(url)
         .stdin(Stdio::null())
@@ -1069,8 +1290,19 @@ mod tests {
     fn parses_serve_args() {
         let o = parse_serve(&[]).unwrap();
         assert_eq!(o.name, "local");
-        let o = parse_serve(&s(&["lab", "--port", "7590", "--lan", "--no-browser", "--json"])).unwrap();
-        assert_eq!((o.name.as_str(), o.port, o.lan, o.no_browser, o.json), ("lab", Some(7590), true, true, true));
+        let o = parse_serve(&s(&[
+            "lab",
+            "--port",
+            "7590",
+            "--lan",
+            "--no-browser",
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(
+            (o.name.as_str(), o.port, o.lan, o.no_browser, o.json),
+            ("lab", Some(7590), true, true, true)
+        );
         assert!(parse_serve(&s(&["--port", "0"])).is_err());
         assert!(parse_serve(&s(&["--port", "x"])).is_err());
         assert!(parse_serve(&s(&["a", "b"])).is_err());
@@ -1088,7 +1320,10 @@ mod tests {
         assert!(needs_upgrade("0.13.4", "0.13.5"));
         assert!(needs_upgrade("0.9.9", "0.13.0"), "numeric, not lexical");
         assert!(!needs_upgrade("0.13.5", "0.13.5"));
-        assert!(!needs_upgrade("0.14.0", "0.13.5"), "a newer hub is left alone");
+        assert!(
+            !needs_upgrade("0.14.0", "0.13.5"),
+            "a newer hub is left alone"
+        );
         assert!(needs_upgrade("dev", "0.13.5"));
     }
 
@@ -1111,7 +1346,8 @@ mod tests {
         let block = hook_block("local", "/h/.klark/hubs/local/run.sh");
         assert!(block.contains("name = \"klarkhub-local\""));
         assert!(block.contains("restart = \"on-failure\""));
-        let user = "[ui]\nfoo = 1\n\n[[hooks.start]]\nname = \"dmcp\"\nrun = \"dmcp terminal serve\"\n";
+        let user =
+            "[ui]\nfoo = 1\n\n[[hooks.start]]\nname = \"dmcp\"\nrun = \"dmcp terminal serve\"\n";
         let once = upsert_block(user, "local", &block);
         assert!(once.starts_with(user), "the user's text is untouched");
         assert!(has_block(&once, "local", &block));
@@ -1143,20 +1379,29 @@ mod tests {
     fn creds_file_is_private_and_roundtrips() {
         let d = tmp("creds");
         let p = d.join("credentials.json");
-        let c = Creds { user: "admin".into(), password: "abcde-fghjk".into() };
+        let c = Creds {
+            user: "admin".into(),
+            password: "abcde-fghjk".into(),
+        };
         write_creds(&p, &c).unwrap();
         assert_eq!(read_creds(&p), Some(c.clone()));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         // rewriting keeps 0600 and leaves no temp file
         write_creds(&p, &c).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         assert!(!d.join("credentials.json.tmp").exists());
         assert_eq!(read_creds(&d.join("none.json")), None);
@@ -1173,12 +1418,24 @@ mod tests {
         assert!(!a.contains(['0', 'o', 'l', '1', 'i']));
         assert_eq!(sanitize_machine("Muthu's Mac.local"), "Muthu-s-Mac.local");
         assert_eq!(sanitize_machine(" "), "this-machine");
-        assert_eq!(asset_name("macos", "aarch64").as_deref(), Some("klarkhub-darwin-arm64.gz"));
-        assert_eq!(asset_name("linux", "x86_64").as_deref(), Some("klarkhub-linux-x64.gz"));
-        assert_eq!(asset_name("windows", "x86_64").as_deref(), Some("klarkhub-windows-x64.exe.gz"));
+        assert_eq!(
+            asset_name("macos", "aarch64").as_deref(),
+            Some("klarkhub-darwin-arm64.gz")
+        );
+        assert_eq!(
+            asset_name("linux", "x86_64").as_deref(),
+            Some("klarkhub-linux-x64.gz")
+        );
+        assert_eq!(
+            asset_name("windows", "x86_64").as_deref(),
+            Some("klarkhub-windows-x64.exe.gz")
+        );
         assert_eq!(asset_name("freebsd", "x86_64"), None);
         let h = "a".repeat(64);
-        assert_eq!(parse_sha256_file(&format!("{h}  klarkhub-linux-x64.gz\n")), Some(h.clone()));
+        assert_eq!(
+            parse_sha256_file(&format!("{h}  klarkhub-linux-x64.gz\n")),
+            Some(h.clone())
+        );
         assert_eq!(parse_sha256_file("nope"), None);
         // sha256("abc")
         assert_eq!(
@@ -1189,13 +1446,21 @@ mod tests {
 
     #[test]
     fn scripts_quote_paths_and_gate_the_password() {
-        let sc = run_script(Path::new("/h/it's/local"), Path::new("/h/bin/klarkhub-0.13.5"));
+        let sc = run_script(
+            Path::new("/h/it's/local"),
+            Path::new("/h/bin/klarkhub-0.13.5"),
+        );
         assert!(sc.contains("/h/it'\\''s/local/hub.env"));
         assert!(sc.contains("if [ -f "), "the password file is optional");
         assert!(sc.ends_with("exec '/h/bin/klarkhub-0.13.5'\n"));
         let env = hub_env(Path::new("/d"), "127.0.0.1:7470", "box=abc");
-        assert!(env.contains("HUB_ADDR='127.0.0.1:7470'") && env.contains("HUB_DATA_DIR='/d/data'"));
-        assert!(!env.contains("PASSWORD"), "hub.env never holds the admin password");
+        assert!(
+            env.contains("HUB_ADDR='127.0.0.1:7470'") && env.contains("HUB_DATA_DIR='/d/data'")
+        );
+        assert!(
+            !env.contains("PASSWORD"),
+            "hub.env never holds the admin password"
+        );
         assert!(may_show_password(true, false));
         assert!(!may_show_password(false, false));
         assert!(!may_show_password(true, true));

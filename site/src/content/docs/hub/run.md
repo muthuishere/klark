@@ -12,6 +12,51 @@ deploy it once, then link any number of machines to it.
 - Run **exactly one replica**. SQLite is a local file.
 - Machines dial out to the hub. Nothing listens on the machines.
 
+## One line: klark hub serve
+
+On a Mac or Linux machine with klark, no Docker is needed:
+
+```sh
+klark hub serve
+```
+
+```text
+klark hub: no hub "local" yet, installing (0.13.5)
+  ✓ klarkhub 0.13.5 downloaded, checksum ok
+  ✓ credentials created      admin password, this machine's token
+  ✓ supervised by klark     hook klarkhub-local, restarts on failure
+  ✓ hub started             http://127.0.0.1:7470   (healthy in 1 s)
+  ✓ admin sign-in verified
+  ✓ this machine linked      no approval needed
+  sign in as admin / xxxxx-xxxxx-xxxxx-xxxxx-xxxxx   (later: klark hub creds local)
+```
+
+- **Light by design.** klark does not carry the hub. The first run downloads the `klarkhub` for
+  klark's own version (about 6 MB, checked against its sha256) into `~/.klark/hubs/bin/`; the
+  current and the previous version are kept.
+- **Runs in the background.** The hub is a klark start hook (a marked block in `config.toml`,
+  restart on failure), so it survives closing the terminal and starts again with klark's hooks. See
+  [hooks](https://github.com/muthuishere/klark/blob/master/docs/hooks.md). If the hooks supervisor
+  was not running, `serve` starts it, and it starts every hook in `config.toml`.
+- **Credentials.** The first run makes a random admin password and passes it to the hub once; the
+  hub keeps it (hashed) in its own SQLite, so a password you change in the hub stays changed. The
+  first-run password is printed on a terminal only. Piped, with `--json`, or inside a klark pane,
+  `serve` prints `klark hub creds` instead, and that command prints it only on a terminal outside a
+  pane. A 0600 copy is in `~/.klark/hubs/local/credentials.json`. This machine's token goes
+  straight into `hubs.json`, so the machine is linked with no approval step.
+- **Later runs.** `klark hub serve` prints one line (`already running`) and changes nothing. After
+  `klark update` it upgrades the hub: `hub.db` is copied to `data/backup/pre-upgrade-<old>.db`, the
+  new hub starts, and if it is not healthy the old binary and database come back.
+- **Options.** `--port 7470` (the next free port is used when it is taken), `--lan` (bind every
+  interface; plain HTTP, put TLS in front), `--no-browser`, `--json` (the steps as data, never the
+  password), and a name: `klark hub serve lab` keeps its files in `~/.klark/hubs/lab/`.
+  `klark hub stop-server [name]` stops the hub and keeps its data; `klark hub stop` still ends this
+  machine's connection. An interrupted run is finished by running the command again.
+- **Offline or testing:** `KLARK_HUB_BINARY=/path/to/klarkhub klark hub serve` uses that binary
+  instead of downloading. `klark hub serve` is not available on Windows yet.
+
+For a server, a container, or more than one replica, use one of the options below.
+
 ## Start the hub
 
 Pick one. All three end at the same place: a hub on port 7470 that you open in a browser.

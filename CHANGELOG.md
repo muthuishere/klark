@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]` runs a klark hub on this machine in one line, with no Docker. The first run downloads the `klarkhub` that matches this klark's version from the GitHub release into `~/.klark/hubs/bin/` (checking its sha256; klark itself stays light, the hub is not bundled), creates a random admin password and a machine token, runs the hub as a supervised klark start hook (`restart = "on-failure"`, marked block in `config.toml`), waits for `/healthz`, links this machine with no approval step, and opens the browser. Each step prints one line with a tick, or one line with the fix. Everything for a hub is in `~/.klark/hubs/<name>/` (`local` by default; `data/`, a 0600 `credentials.json`, `serve.log`).
+- The admin password is passed to the hub only on its first start; it is kept in the hub's SQLite, so a password changed in the hub stays changed. It is printed on a terminal on the first run only; piped, `--json`, or inside a klark pane it prints `klark hub creds` instead, and `klark hub creds [<name>]` prints it on a terminal outside a pane.
+- Later runs print one line (`already running`) and change nothing. After `klark update`, `klark hub serve` upgrades the hub: it stops it, copies `hub.db` to `data/backup/pre-upgrade-<old>.db`, starts the new one, and rolls back (old binary and `hub.db`) if it does not become healthy. A taken port moves to the next free one; `--lan` binds every interface and warns that it is plain HTTP. An interrupted run is finished by the next one. `klark hub stop-server [<name>]` stops the hub process and keeps its data. (`klark hub stop` still ends the connection.)
+- Releases attach `klarkhub-<os>-<arch>[.exe].gz` and `.sha256` for darwin-arm64, darwin-x64, linux-arm64, linux-x64 and windows-x64. `KLARK_HUB_BINARY=/path/to/klarkhub` skips the download. `klark hub serve` is not available on Windows yet.
+
 ## 0.13.5
 
 ### Added
