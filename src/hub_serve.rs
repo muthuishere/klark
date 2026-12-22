@@ -1164,9 +1164,7 @@ fn serve(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
             .map(|t| has_block(&t, &cx.name, &want))
             .unwrap_or(false);
         if hook_ok && saved.as_ref().is_some_and(|h| h.url == s.url()) {
-            if !crate::hub_cmd::connection_running(&cx.name)
-                && !crate::hub_cmd::other_connection_running(&cx.name)
-            {
+            if !crate::hub_cmd::connection_running(&cx.name) {
                 crate::hub_cmd::start_background(&cx.name, true);
             }
             let linked = if crate::hub_cmd::connection_running(&cx.name) {
@@ -1438,22 +1436,28 @@ fn serve(o: &ServeOptions, rep: &mut Report) -> Result<Value, String> {
     prune_binaries(&cx.root, &cx.version);
 
     // 7. link this machine
-    let linked;
-    if crate::hub_cmd::other_connection_running(&cx.name) {
-        linked = false;
-        rep.warn(
-            "link",
-            "This machine",
-            &format!(
-                "saved, but you are connected to another hub: klark hub connect {}",
-                cx.name
-            ),
-        );
+    // In addition to any other connection (a team hub): those keep running, and the default hub
+    // stays as it was (Hubs::add only sets one when there was none).
+    let others = crate::hub_cmd::other_connections(&cx.name);
+    crate::hub_cmd::start_background(&cx.name, true);
+    let linked = true;
+    let also = if others.is_empty() {
+        String::new()
     } else {
-        crate::hub_cmd::start_background(&cx.name, true);
-        linked = true;
-        rep.ok("link", "This machine", "linked, no approval needed");
-    }
+        format!(" (also connected to {})", others.join(", "))
+    };
+    rep.ok(
+        "link",
+        "This machine",
+        &format!(
+            "linked{also}{}",
+            if others.is_empty() {
+                ", no approval needed"
+            } else {
+                ""
+            }
+        ),
+    );
     if mode == "upgrade" {
         rep.ok("upgrade", "Upgraded", &format!("hub is now {}", cx.version));
     }

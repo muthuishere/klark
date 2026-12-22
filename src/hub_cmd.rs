@@ -19,7 +19,9 @@ use serde_json::{json, Value};
 const USAGE: &str =
     "usage: klark hub connect [--url http://host[:port]] [--as <name>] [<name>] [--agents a,b]
                          [--token <machine-token> | --token-stdin] [--no-browser] [--foreground]
-       klark hub stop                   ends the connection (alias: disconnect)
+       klark hub stop [<name>]          ends the connection to <name>; with no name, ends all of them
+                                        (alias: disconnect). Connections are per hub: a machine can be
+                                        linked to several hubs at once, and connecting one leaves the others.
        klark hub ls | use <name> | rm <name> | status [<name>]
        klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
                                         a hub on this machine in one line (see `klark hub serve --help`)
@@ -477,11 +479,14 @@ fn connect(o: ConnectOptions) {
             }
         }
     };
-    // The hub you connect to is the default from now on.
-    let make_default = hubs.default.as_deref() != Some(name.as_str());
-    if hubs.hubs.get(&name) != Some(&hub) || make_default {
+    // The default hub stays as it is (it is only set when there was none): connections to
+    // several hubs run side by side, and `klark hub use <name>` picks the default for msg/offer.
+    let new_default = hubs
+        .default
+        .as_ref()
+        .is_none_or(|d| !hubs.hubs.contains_key(d));
+    if hubs.hubs.get(&name) != Some(&hub) || new_default {
         hubs.add(&name, hub.clone());
-        hubs.default = Some(name.clone());
         hubs.save_to(&path).unwrap_or_else(|e| fail(e));
         eprintln!(
             "klark hub: saved {name} ({}) in {}",
@@ -561,12 +566,8 @@ fn kill_pid(pid: i32) -> bool {
 /// Run the connection detached from this terminal: closing the tab or Ctrl-C no longer
 /// drops the machine off the hub. The child reads the saved token, so none is on its argv.
 fn background(name: &str, agents: &[String], quiet: bool) {
-    // One hub at a time: connecting here ends any other background connection.
-    for other in Hubs::load().hubs.keys() {
-        if stop_background(other) && other != name {
-            eprintln!("klark hub: disconnected from {other}");
-        }
-    }
+    // Connections are per hub: only a previous connection to this same hub is replaced.
+    stop_background(name);
     let log_path = Hubs::path().with_file_name(format!("hub-{name}.log"));
     let log = std::fs::OpenOptions::new()
         .create(true)
@@ -615,13 +616,15 @@ pub(crate) fn connection_running(name: &str) -> bool {
     pid_is_hub_connect(pid)
 }
 
-/// Whether a background connection to a hub other than `name` is alive (a connection ends
-/// the others, so `klark hub serve` leaves it alone).
-pub(crate) fn other_connection_running(name: &str) -> bool {
+/// The saved hubs other than `name` that this machine is connected to right now. Connections are
+/// independent: a machine can be linked to several hubs at once.
+pub(crate) fn other_connections(name: &str) -> Vec<String> {
     Hubs::load()
         .hubs
         .keys()
-        .any(|other| other != name && connection_running(other))
+        .filter(|other| other.as_str() != name && connection_running(other))
+        .cloned()
+        .collect()
 }
 
 /// Connect `name` in the background without a message (`klark hub serve`).
@@ -665,7 +668,11 @@ fn reachable(url: &str) -> String {
 }
 
 /// `klark hub ls` rows; never tokens.
-pub fn ls_rows(hubs: &Hubs, reach: impl Fn(&str) -> String) -> Vec<String> {
+pub fn ls_rows(
+    hubs: &Hubs,
+    reach: impl Fn(&str) -> String,
+    linked: impl Fn(&str) -> bool,
+) -> Vec<String> {
     hubs.hubs
         .iter()
         .map(|(name, h)| {
@@ -675,10 +682,11 @@ pub fn ls_rows(hubs: &Hubs, reach: impl Fn(&str) -> String) -> Vec<String> {
                 " "
             };
             format!(
-                "{mark} {name}\t{}\tmachine {}\t{}",
+                "{mark} {name}\t{}\tmachine {}\t{}\t{}",
                 h.url,
                 h.machine,
-                reach(&h.url)
+                reach(&h.url),
+                if linked(name) { "linked" } else { "not linked" }
             )
         })
         .collect()
@@ -690,30 +698,57 @@ fn ls() {
         println!("no saved hubs (run `klark hub connect --url http://host:port`)");
         return;
     }
-    for row in ls_rows(&hubs, reachable) {
+    for row in ls_rows(&hubs, reachable, |n| {
+        let ws = hubs
+            .hubs
+            .get(n)
+            .and_then(|h| agent_url(&h.url).ok())
+            .unwrap_or_default();
+        expose_running(&ws, n)
+    }) {
         println!("{row}");
     }
 }
 
 fn status(name: Option<&str>) {
-    let Some((name, h)) = Hubs::load().get(name) else {
+    let all = Hubs::load();
+    // A name shows that hub; with none, every saved hub, each with its own link state.
+    let names: Vec<String> = match name {
+        Some(n) => vec![n.to_string()],
+        None => all.hubs.keys().cloned().collect(),
+    };
+    if names.is_empty() {
         println!("hub:     none (run `klark hub connect --url http://host:port`)");
         return;
-    };
-    println!("hub:     {name} {} ({})", h.url, reachable(&h.url));
-    println!("machine: {}", h.machine);
-    let ws = agent_url(&h.url).unwrap_or_default();
-    println!(
-        "linked:  {}",
-        if expose_running(&ws, &name) {
-            "yes (klark expose is running)"
-        } else {
-            "no (run `klark hub connect`)"
+    }
+    for (i, n) in names.iter().enumerate() {
+        let Some(h) = all.hubs.get(n) else {
+            fail(format!("no saved hub named {n} (see `klark hub ls`)"));
+        };
+        if i > 0 {
+            println!();
         }
-    );
+        let mark = if all.default.as_deref() == Some(n.as_str()) {
+            " (default)"
+        } else {
+            ""
+        };
+        println!("hub:     {n}{mark} {} ({})", h.url, reachable(&h.url));
+        println!("machine: {}", h.machine);
+        let ws = agent_url(&h.url).unwrap_or_default();
+        println!(
+            "linked:  {}",
+            if expose_running(&ws, n) {
+                "yes (klark expose is running)"
+            } else {
+                "no (run `klark hub connect`)"
+            }
+        );
+    }
 }
 
-/// Whether a `klark expose` / `klark hub connect` for this hub runs here.
+/// Whether a `klark expose` / `klark hub connect` for THIS hub runs here (the background
+/// connection's pid file, or a foreground one whose command line names this hub).
 #[cfg(windows)]
 fn expose_running(_ws: &str, name: &str) -> bool {
     connection_running(name)
@@ -721,6 +756,11 @@ fn expose_running(_ws: &str, name: &str) -> bool {
 
 #[cfg(unix)]
 fn expose_running(ws: &str, name: &str) -> bool {
+    connection_running(name) || expose_ps_match(ws, name)
+}
+
+#[cfg(unix)]
+fn expose_ps_match(ws: &str, name: &str) -> bool {
     let Ok(out) = Command::new("ps")
         .args(["-ax", "-o", "pid=,command="])
         .output()
@@ -731,10 +771,11 @@ fn expose_running(ws: &str, name: &str) -> bool {
     String::from_utf8_lossy(&out.stdout).lines().any(|l| {
         let l = l.trim_start();
         let (pid, cmd) = l.split_once(' ').unwrap_or((l, ""));
+        let words: Vec<&str> = cmd.split_whitespace().collect();
         pid != me
             && cmd.contains("klark")
-            && (cmd.contains(" hub connect") || cmd.contains(name) || cmd.contains(ws))
-            && (cmd.contains(" hub connect") || cmd.contains(" expose "))
+            && ((cmd.contains(" hub connect") && words.contains(&name))
+                || (cmd.contains(" expose ") && words.contains(&ws)))
     })
 }
 
@@ -808,8 +849,9 @@ mod tests {
         h.add("a", hub("http://a:1"));
         h.add("b", hub("http://b:1"));
         assert_eq!(h.default.as_deref(), Some("a"), "first hub is the default");
-        let rows = ls_rows(&h, |_| "reachable".into());
-        assert_eq!(rows[0], "* a\thttp://a:1\tmachine box\treachable");
+        let rows = ls_rows(&h, |_| "reachable".into(), |n| n == "a");
+        assert_eq!(rows[0], "* a\thttp://a:1\tmachine box\treachable\tlinked");
+        assert!(rows[1].ends_with("\tnot linked"));
         assert!(rows[1].starts_with("  b\t"));
         assert!(rows.iter().all(|r| !r.contains("secret-token")));
         h.use_default("b").unwrap();

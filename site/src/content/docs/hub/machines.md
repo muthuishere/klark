@@ -21,16 +21,19 @@ Then the connection **runs in the background**, detached from your terminal. Clo
 tab does not drop the machine off the hub. It logs to `~/.config/klark/hub-<name>.log`.
 Add `--foreground` to keep it in the terminal instead (`ctrl+c` ends it).
 
-- **The hub becomes the default hub.** The first hub you save is the default; `klark msg` and
-  `klark offer` use it.
-- **One hub connection at a time.** Connecting to a hub ends any other background connection.
+- **The default hub stays as it was.** The first hub you save is the default; `klark msg` and
+  `klark offer` use it. `klark hub use <name>` changes it. Connecting another hub never changes it.
+- **A machine can be linked to several hubs at once.** Each hub has its own background connection
+  (`hub-<name>.pid` and `.log`), so connecting hub B leaves hub A connected, for example a team
+  hub plus the one `klark hub serve` runs on this machine. Each hub lists the machine and its panes on its own.
 - Codes expire after 10 minutes. Any signed-in user may approve. They are recorded
   as the machine's owner, and only they or an admin can re-key a machine of that name.
 
 ```sh
-klark hub stop        # end the connection (alias: disconnect)
-klark hub ls          # saved hubs; tokens are never printed
-klark hub status      # URL, reachable?, machine name, is a link running?
+klark hub stop lab    # end the connection to "lab" only (alias: disconnect)
+klark hub stop        # with no name, end every connection
+klark hub ls          # saved hubs, each with linked / not linked; tokens are never printed
+klark hub status      # every hub: URL, reachable?, machine name, is its link running?
 ```
 
 To check it worked, open the hub: the machine's agents appear in the sidebar.

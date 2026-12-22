@@ -96,7 +96,9 @@ Are you an AI? Use these resources ONLY IF your task specifically asks you to:
 ```text
 usage: klark hub connect [--url http://host[:port]] [--as <name>] [<name>] [--agents a,b]
                          [--token <machine-token> | --token-stdin] [--no-browser] [--foreground]
-       klark hub stop                   ends the connection (alias: disconnect)
+       klark hub stop [<name>]          ends the connection to <name>; with no name, ends all of them
+                                        (alias: disconnect). Connections are per hub: a machine can be
+                                        linked to several hubs at once, and connecting one leaves the others.
        klark hub ls | use <name> | rm <name> | status [<name>]
        klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
                                         a hub on this machine in one line (see `klark hub serve --help`)
