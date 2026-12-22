@@ -21,6 +21,9 @@ const USAGE: &str =
                          [--token <machine-token> | --token-stdin] [--no-browser] [--foreground]
        klark hub stop                   ends the connection (alias: disconnect)
        klark hub ls | use <name> | rm <name> | status [<name>]
+       klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
+                                        a hub on this machine in one line (see `klark hub serve --help`)
+       klark hub creds [<name>] | stop-server [<name>]
        connect --url adds (or refreshes) a hub: approve this machine in the browser and the hub
        issues its token. With a <name>, connects to that saved hub; with nothing, the default.
        Saved in <config dir>/hubs.json (0600). --token / --token-stdin / KLARK_HUB_TOKEN skip the
@@ -372,6 +375,13 @@ pub fn run(args: &[String]) -> ! {
                 })
             })
         }),
+        Some("serve") if rest.iter().any(|a| a == "-h" || a == "--help") => {
+            println!("{}", crate::hub_serve::USAGE);
+            std::process::exit(0);
+        }
+        Some("serve") => crate::hub_serve::run(rest),
+        Some("creds") => crate::hub_serve::creds(rest),
+        Some("stop-server") => crate::hub_serve::stop_server(rest),
         Some("status") if rest.len() <= 1 => Ok(status(rest.first().map(String::as_str))),
         Some("-h" | "--help") => {
             println!("{USAGE}");
@@ -478,7 +488,7 @@ fn connect(o: ConnectOptions) {
         );
     }
     if !o.foreground {
-        background(&name, &o.agents);
+        background(&name, &o.agents, false);
         return;
     }
     match expose_args(&hub, &o.agents) {
@@ -515,7 +525,7 @@ fn stop_background(name: &str) -> bool {
 
 /// Run the connection detached from this terminal: closing the tab or Ctrl-C no longer
 /// drops the machine off the hub. The child reads the saved token, so none is on its argv.
-fn background(name: &str, agents: &[String]) {
+fn background(name: &str, agents: &[String], quiet: bool) {
     // One hub at a time: connecting here ends any other background connection.
     for other in Hubs::load().hubs.keys() {
         if stop_background(other) && other != name {
@@ -544,11 +554,42 @@ fn background(name: &str, agents: &[String]) {
     }
     let child = cmd.spawn().unwrap_or_else(|e| fail(e.to_string()));
     let _ = std::fs::write(pid_path(name), child.id().to_string());
-    eprintln!(
-        "klark hub: connected in the background (pid {}, log {}); stop with `klark hub stop`",
-        child.id(),
-        log_path.display()
-    );
+    if !quiet {
+        eprintln!(
+            "klark hub: connected in the background (pid {}, log {}); stop with `klark hub stop`",
+            child.id(),
+            log_path.display()
+        );
+    }
+}
+
+/// Whether the background connection to `name` is alive.
+pub(crate) fn connection_running(name: &str) -> bool {
+    let Some(pid) = std::fs::read_to_string(pid_path(name))
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok())
+    else {
+        return false;
+    };
+    Command::new("ps")
+        .args(["-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("klark hub connect"))
+        .unwrap_or(false)
+}
+
+/// Whether a background connection to a hub other than `name` is alive (a connection ends
+/// the others, so `klark hub serve` leaves it alone).
+pub(crate) fn other_connection_running(name: &str) -> bool {
+    Hubs::load()
+        .hubs
+        .keys()
+        .any(|other| other != name && connection_running(other))
+}
+
+/// Connect `name` in the background without a message (`klark hub serve`).
+pub(crate) fn start_background(name: &str, quiet: bool) {
+    background(name, &[], quiet);
 }
 
 fn disconnect(name: Option<&str>) {

@@ -33,6 +33,7 @@ mod feed_worker;
 mod hooks;
 mod housekeeping;
 mod hub_cmd;
+mod hub_serve;
 mod msg_cmd;
 mod limit_handler;
 mod msg_queue;
