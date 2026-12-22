@@ -60,7 +60,7 @@ npm i -g klark       # or run it once: npx klark
 The `klark` package installs the native binary for your machine from an optional dependency
 (`@muthuishere/klark-<os>-<cpu>`), so do not install with `--no-optional`. The install script swaps a
 small Node launcher for the native binary, so each call skips Node's startup. If your npm blocks
-install scripts (npm 12 does until you allow them), `klark` still works through the launcher. Update with `npm i -g klark@latest`: `klark update` does not change an
+install scripts (npm 12 does by default), the launcher swaps itself for the native binary on its first run instead; only where that folder isn't writable does each call go through Node. Update with `npm i -g klark@latest`: `klark update` does not change an
 npm install.
 
 ## Download from the latest GitHub release

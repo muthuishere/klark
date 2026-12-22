@@ -1,4 +1,4 @@
-// Postinstall: replace bin/klark (a Node shim) with the native binary so every klark
+// Postinstall (and the shim's first run): replace bin/klark (a Node shim) with the native binary so every klark
 // call skips Node startup. Best effort and safe to run twice: on any failure the shim stays
 // and keeps working.
 "use strict";
@@ -46,8 +46,18 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (_) {
-  // Keep the shim; it still works.
+// Also called by the shim on its first run: npm 12 blocks install scripts by default, so this
+// is often the path that swaps the native binary in.
+function replaceShim() {
+  try {
+    main();
+  } catch (_) {
+    // Keep the shim; it still works.
+  }
+}
+
+module.exports = { replaceShim };
+
+if (require.main === module) {
+  replaceShim();
 }
