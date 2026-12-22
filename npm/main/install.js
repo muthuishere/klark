@@ -1,0 +1,63 @@
+// Postinstall (and the shim's first run): replace bin/klark (a Node shim) with the native binary so every klark
+// call skips Node startup. Best effort and safe to run twice: on any failure the shim stays
+// and keeps working.
+"use strict";
+const fs = require("fs");
+const path = require("path");
+
+const PLATFORMS = {
+  "darwin arm64": "@muthuishere/klark-darwin-arm64",
+  "darwin x64": "@muthuishere/klark-darwin-x64",
+  "linux arm64": "@muthuishere/klark-linux-arm64",
+  "linux x64": "@muthuishere/klark-linux-x64",
+};
+
+function isShim(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(2);
+    fs.readSync(fd, buf, 0, 2, 0);
+    return buf.toString() === "#!";
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function main() {
+  const pkg = PLATFORMS[process.platform + " " + process.arch];
+  if (!pkg) return;
+  const source = path.join(path.dirname(require.resolve(pkg + "/package.json")), "bin", "klark");
+  const target = path.join(__dirname, "bin", "klark");
+  if (!fs.existsSync(source) || !fs.existsSync(target)) return;
+  if (!isShim(target)) return; // already the native binary
+  const temp = target + ".tmp-" + process.pid;
+  try {
+    try {
+      fs.linkSync(source, temp);
+    } catch (_) {
+      fs.copyFileSync(source, temp);
+    }
+    fs.chmodSync(temp, 0o755);
+    fs.renameSync(temp, target);
+  } finally {
+    try {
+      fs.unlinkSync(temp);
+    } catch (_) {}
+  }
+}
+
+// Also called by the shim on its first run: npm 12 blocks install scripts by default, so this
+// is often the path that swaps the native binary in.
+function replaceShim() {
+  try {
+    main();
+  } catch (_) {
+    // Keep the shim; it still works.
+  }
+}
+
+module.exports = { replaceShim };
+
+if (require.main === module) {
+  replaceShim();
+}

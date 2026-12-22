@@ -56,6 +56,14 @@ Prebuilt binary (Linux and macOS, x86_64 and arm64; no Rust or Zig needed):
 curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh | sh
 ```
 
+Or with npm (installs the same binary through a per-platform package; macOS and Linux):
+
+```bash
+npm i -g klark          # or try it once: npx klark
+```
+
+Update an npm install with `npm i -g klark@latest`; `klark update` steps aside for it, as for Homebrew.
+
 Or build from source:
 
 ```bash
@@ -73,6 +81,8 @@ klark update            # check, show, install; running sessions are handed to t
 klark update --check    # only report (exit 0 up to date, 10 update available)
 klark update --yes      # no prompts
 ```
+
+npm installs update with `npm i -g klark@latest` (`klark update` and the background installer leave them alone, as for Homebrew); there is no live handoff for those.
 
 Live handoff keeps every pane and agent running; reconnect clients with `klark` afterwards. A
 server too old to hand off is never stopped for you: `klark update` lists it with the command to
