@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// Fallback launcher. The postinstall (install.js) normally replaces this file with the
+// native klark binary so each call skips Node startup. This runs when scripts were
+// disabled (--ignore-scripts, pnpm) or the replacement failed.
+"use strict";
+const { spawnSync } = require("child_process");
+const path = require("path");
+
+const PLATFORMS = {
+  "darwin arm64": "@muthuishere/klark-darwin-arm64",
+  "darwin x64": "@muthuishere/klark-darwin-x64",
+  "linux arm64": "@muthuishere/klark-linux-arm64",
+  "linux x64": "@muthuishere/klark-linux-x64",
+};
+const INSTALL_SH = "curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh | sh";
+
+function fail(message) {
+  console.error("klark: " + message);
+  console.error("Install the binary directly instead: " + INSTALL_SH);
+  process.exit(1);
+}
+
+const pkg = PLATFORMS[process.platform + " " + process.arch];
+if (!pkg) {
+  fail("no prebuilt binary for " + process.platform + "/" + process.arch + ".");
+}
+
+let binary;
+try {
+  binary = path.join(path.dirname(require.resolve(pkg + "/package.json")), "bin", "klark");
+} catch (_) {
+  fail(
+    pkg + " is not installed. It is an optional dependency, so it is missing when npm ran with " +
+      "--no-optional / --omit=optional. Reinstall with optional dependencies enabled."
+  );
+}
+
+const result = spawnSync(binary, process.argv.slice(2), { stdio: "inherit" });
+if (result.error) {
+  fail("could not run " + binary + ": " + result.error.message);
+}
+if (result.signal) {
+  process.kill(process.pid, result.signal);
+  // Not reached when the signal terminates us; keep a conventional code otherwise.
+  process.exit(128);
+}
+process.exit(result.status === null ? 1 : result.status);

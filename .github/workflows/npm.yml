@@ -5,6 +5,19 @@
 # If that version is already on npm it says so and succeeds.
 # One-time setup on npmjs.com (package settings, Trusted publishing):
 #   GitHub Actions, repo muthuishere/klark, workflow npm.yml, environment npm.
+#
+# The "klark" job publishes the whole binary: four platform packages
+# (@muthuishere/klark-darwin-arm64, -darwin-x64, -linux-arm64, -linux-x64) and then the
+# main package "klark" (so `npm i -g klark` / `npx klark` work). It waits for the release
+# assets that klark.yml builds on the same tag, then runs scripts/npm_pack_klark.sh.
+# ONE-TIME owner setup for it: the FIVE package names above each need the same Trusted
+# publishing config as hub-ui (GitHub Actions, repo muthuishere/klark, workflow npm.yml,
+# environment npm). Unsure whether npmjs.com lets you configure that before a package exists
+# (the setting lives on the package's settings page; the docs only say a new configuration
+# must complete its first publish within 2 days). Safe order: publish the first release once
+# by hand with your own login (scripts/npm_pack_klark.sh <version>, then `npm publish
+# --access public <tarball>` for the four platform tarballs, then klark), then add the
+# trusted publisher on each of the five packages; later tags publish from CI.
 name: npm
 on:
   push:
@@ -66,3 +79,80 @@ jobs:
             exit 0
           fi
           exit 1
+
+  klark:
+    runs-on: ubuntu-latest
+    environment: npm
+    timeout-minutes: 90
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: npm >= 11.5 (trusted publishing)
+        run: npm install -g npm@latest && npm --version
+      - name: Version from the tag
+        run: echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - name: Already on npm?
+        id: check
+        run: |
+          # "klark" is published last, so if it is there, all five are.
+          if npm view "klark@$VERSION" version >/dev/null 2>&1; then
+            echo "::notice title=npm::klark@$VERSION is already published; nothing to do"
+            echo "published=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Wait for the release binaries
+        if: steps.check.outputs.published != 'yes'
+        run: |
+          # klark.yml builds the binaries on this tag and creates the release with all of them.
+          want="klark-macos-aarch64 klark-macos-x86_64 klark-linux-aarch64 klark-linux-x86_64"
+          deadline=$(( $(date +%s) + 3600 ))
+          while :; do
+            have="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null || true)"
+            missing=""
+            for a in $want; do
+              for f in "$a" "$a.sha256"; do
+                grep -qx "$f" <<<"$have" || missing="$missing $f"
+              done
+            done
+            [ -z "$missing" ] && break
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error title=npm::release $TAG still lacks:$missing after 60 minutes"
+              exit 1
+            fi
+            echo "waiting for release $TAG assets, missing:$missing"
+            sleep 30
+          done
+      - name: Pack
+        if: steps.check.outputs.published != 'yes'
+        run: scripts/npm_pack_klark.sh "$VERSION" --out "$RUNNER_TEMP/npm-out" | tee "$RUNNER_TEMP/tarballs.txt"
+      - name: Publish (platform packages first, then klark)
+        if: steps.check.outputs.published != 'yes'
+        run: |
+          while read -r tarball; do
+            [ -n "$tarball" ] || continue
+            echo "::group::publish $tarball"
+            # npm view can lag for minutes after a publish; npm's own refusal is the reliable signal.
+            if npm publish "$tarball" --access public --provenance > publish.log 2>&1; then
+              cat publish.log
+            else
+              cat publish.log
+              if grep -q "cannot publish over the previously published" publish.log; then
+                echo "::notice title=npm::$(basename "$tarball") is already published; skipping"
+              else
+                echo "::endgroup::"
+                exit 1
+              fi
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/tarballs.txt"

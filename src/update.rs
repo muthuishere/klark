@@ -30,6 +30,7 @@ const KLARK_UPDATE_COMMAND: &str = "klark update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade klark";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade klark";
 const NIX_UPDATE_COMMAND: &str = "update through Nix";
+const NPM_UPDATE_COMMAND: &str = "npm i -g klark@latest";
 const MISE_INSTALLS_DIR_ENV: &str = "MISE_INSTALLS_DIR";
 const FAKE_UPDATE_VERSION_ENV: &str = "KLARK_FAKE_UPDATE_VERSION";
 const FAKE_UPDATE_NOTES_VERSION_ENV: &str = "KLARK_FAKE_UPDATE_NOTES_VERSION";
@@ -1862,6 +1863,8 @@ pub(crate) fn update_install_command() -> &'static str {
         MISE_UPDATE_COMMAND
     } else if is_nix_managed_install() {
         NIX_UPDATE_COMMAND
+    } else if is_npm_managed_install() {
+        NPM_UPDATE_COMMAND
     } else {
         KLARK_UPDATE_COMMAND
     }
@@ -1882,6 +1885,9 @@ pub(crate) fn update_install_instruction(install_command: &str) -> String {
         NIX_UPDATE_COMMAND => {
             "detach, update through Nix, then run Klark again to reconnect".to_string()
         }
+        NPM_UPDATE_COMMAND => {
+            "detach, run `npm i -g klark@latest`, then run Klark again to reconnect".to_string()
+        }
         command => format!("detach, run `{command}`, then run Klark again to reconnect"),
     }
 }
@@ -1900,6 +1906,14 @@ fn is_nix_managed_install() -> bool {
     };
 
     is_nix_store_exe_path_following_links(&current_exe)
+}
+
+fn is_npm_managed_install() -> bool {
+    let Ok(current_exe) = env::current_exe() else {
+        return false;
+    };
+
+    is_npm_managed_exe_path_following_links(&current_exe)
 }
 
 fn is_mise_managed_install() -> bool {
@@ -1926,6 +1940,8 @@ pub(crate) fn package_manager_channel_update_guidance_for_current_install() -> O
         Some("Use `mise upgrade klark` to update mise installs.")
     } else if is_nix_managed_install() {
         Some("Update through Nix to update Nix-managed Klark installs.")
+    } else if is_npm_managed_install() {
+        Some("Use `npm i -g klark@latest` to update npm installs.")
     } else {
         None
     }
@@ -1942,6 +1958,10 @@ fn preview_channel_rejection_for_exe_path(path: &Path) -> Option<&'static str> {
         )
     } else if is_nix_store_exe_path_following_links(path) {
         Some("preview channel is only available for direct Klark installs; Nix installs update through Nix")
+    } else if is_npm_managed_exe_path_following_links(path) {
+        Some(
+            "preview channel is only available for direct Klark installs; npm installs update through `npm i -g klark@latest`",
+        )
     } else {
         None
     }
@@ -1952,6 +1972,7 @@ pub(crate) fn is_package_manager_managed_exe_path(path: &Path) -> bool {
     is_homebrew_managed_exe_path_following_links(path)
         || is_mise_managed_exe_path_following_links(path)
         || is_nix_store_exe_path_following_links(path)
+        || is_npm_managed_exe_path_following_links(path)
 }
 
 #[cfg(not(unix))]
@@ -1966,6 +1987,15 @@ fn is_homebrew_managed_exe_path_following_links(path: &Path) -> bool {
 
     path.canonicalize()
         .is_ok_and(|path| is_homebrew_managed_exe_path(&path))
+}
+
+fn is_npm_managed_exe_path_following_links(path: &Path) -> bool {
+    if is_npm_managed_exe_path(path) {
+        return true;
+    }
+
+    path.canonicalize()
+        .is_ok_and(|path| is_npm_managed_exe_path(&path))
 }
 
 fn is_nix_store_exe_path_following_links(path: &Path) -> bool {
@@ -2049,6 +2079,41 @@ fn paths_match(left: &Path, right: &Path) -> bool {
         return false;
     };
     left == right
+}
+
+/// An npm install (global or local): the binary is a package's `bin/klark` inside a
+/// `node_modules` directory, either the main `klark` package (after its postinstall) or a
+/// platform package `@muthuishere/klark-<os>-<cpu>`. pnpm's nested layout ends the same way.
+fn is_npm_managed_exe_path(path: &Path) -> bool {
+    if path.file_name().is_none_or(|name| name != "klark") {
+        return false;
+    }
+    let Some(bin_dir) = path.parent() else {
+        return false;
+    };
+    if bin_dir.file_name().is_none_or(|name| name != "bin") {
+        return false;
+    }
+    let Some(package_dir) = bin_dir.parent() else {
+        return false;
+    };
+    let Some(package) = package_dir.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Some(parent) = package_dir.parent() else {
+        return false;
+    };
+    let parent_name = parent.file_name().and_then(|name| name.to_str());
+    if package == "klark" {
+        return parent_name == Some("node_modules");
+    }
+    if parent_name != Some("@muthuishere") || !package.starts_with("klark-") {
+        return false;
+    }
+    parent
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .is_some_and(|name| name == "node_modules")
 }
 
 fn is_homebrew_managed_exe_path(path: &Path) -> bool {
@@ -2141,6 +2206,17 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
         return Err(
             "self-update is disabled for Nix installs; update with `nix profile upgrade` or update the flake input that provides Klark".into(),
         );
+    }
+
+    if is_npm_managed_install() {
+        if channel == UpdateChannel::Preview {
+            return Err(
+                "self-update is disabled for npm installs; preview is only available for direct Klark installs".into(),
+            );
+        }
+        return Err(format!(
+            "self-update is disabled for npm installs; run `{NPM_UPDATE_COMMAND}`"
+        ));
     }
 
     #[cfg(not(windows))]
@@ -2571,7 +2647,11 @@ fn maybe_auto_install(version: &str) {
         tracing::info!(version, "auto-update: auto_install is off, notice only");
         return;
     }
-    if is_homebrew_managed_install() || is_nix_managed_install() || is_mise_managed_install() {
+    if is_homebrew_managed_install()
+        || is_nix_managed_install()
+        || is_mise_managed_install()
+        || is_npm_managed_install()
+    {
         tracing::info!(version, "auto-update: package-manager install, notice only");
         return;
     }
@@ -2753,6 +2833,11 @@ pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
 
     if is_mise_managed_install() && configured_channel == UpdateChannel::Preview {
         crate::logging::update_check_failed("preview channel is not available for mise installs");
+        return;
+    }
+
+    if is_npm_managed_install() && configured_channel == UpdateChannel::Preview {
+        crate::logging::update_check_failed("preview channel is not available for npm installs");
         return;
     }
 
@@ -3291,6 +3376,49 @@ mod tests {
         let path = Path::new("/opt/homebrew/opt/klark/bin/klark");
 
         assert!(!is_homebrew_managed_exe_path(path));
+    }
+
+    #[test]
+    fn npm_global_and_local_package_paths_are_detected() {
+        for path in [
+            "/usr/local/lib/node_modules/klark/bin/klark",
+            "/usr/local/lib/node_modules/@muthuishere/klark-darwin-arm64/bin/klark",
+            "/home/me/.nvm/versions/node/v24/lib/node_modules/@muthuishere/klark-linux-x64/bin/klark",
+            "/proj/node_modules/klark/bin/klark",
+            "/proj/node_modules/.pnpm/@muthuishere+klark-linux-x64@0.13.4/node_modules/@muthuishere/klark-linux-x64/bin/klark",
+        ] {
+            assert!(is_npm_managed_exe_path(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn non_npm_paths_are_not_detected() {
+        for path in [
+            "/home/me/.local/bin/klark",
+            "/proj/node_modules_backup/klark/bin/klark",
+            "/proj/my_node_modules/klark/bin/klark",
+            "/proj/node_modules/other/bin/klark",
+            "/proj/node_modules/klark/bin/other",
+            "/proj/node_modules/klark/klark",
+            "/proj/node_modules/@other/klark-linux-x64/bin/klark",
+            "/proj/node_modules/@muthuishere/other/bin/klark",
+            "/proj/node_modules/.bin/klark",
+            "/proj/node_modules/klark/lib/klark",
+            "/proj/klark/bin/klark",
+        ] {
+            assert!(!is_npm_managed_exe_path(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn npm_install_gets_npm_update_guidance() {
+        let path = Path::new("/usr/local/lib/node_modules/klark/bin/klark");
+        assert!(preview_channel_rejection_for_exe_path(path)
+            .is_some_and(|message| message.contains("npm")));
+        assert_eq!(
+            update_install_instruction(NPM_UPDATE_COMMAND),
+            "detach, run `npm i -g klark@latest`, then run Klark again to reconnect"
+        );
     }
 
     #[test]

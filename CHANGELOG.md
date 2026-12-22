@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `npm i -g klark` (and `npx klark`) installs the real klark binary on macOS and Linux (arm64 and x64). The `klark` package depends on one of `@muthuishere/klark-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, which carries the release binary; a postinstall swaps the launcher for the native binary when it can, and the Node launcher keeps working when scripts are off. The npm workflow publishes all five at each release tag once the binaries exist; `scripts/npm_pack_klark.sh <version>` builds the tarballs by hand.
+- `klark update` and the background installer step aside for an npm install (a `klark` binary inside `node_modules`), as for Homebrew: `klark update` says to run `npm i -g klark@latest`, the preview channel is refused, and the update notice names the same command.
+
 ## 0.13.4
 
 ### Added

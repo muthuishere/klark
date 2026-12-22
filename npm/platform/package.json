@@ -1,0 +1,24 @@
+{
+  "name": "@muthuishere/klark-__SUFFIX__",
+  "version": "__VERSION__",
+  "description": "The klark binary for __OS__ __CPU__. Install `klark` instead of this package.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muthuishere/klark.git"
+  },
+  "homepage": "https://github.com/muthuishere/klark#readme",
+  "os": [
+    "__OS__"
+  ],
+  "cpu": [
+    "__CPU__"
+  ],
+  "files": [
+    "bin/klark",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

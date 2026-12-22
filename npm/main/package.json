@@ -1,0 +1,42 @@
+{
+  "name": "klark",
+  "version": "__VERSION__",
+  "description": "Klark: a terminal multiplexer for coding agents. Installs the native klark binary for your platform.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muthuishere/klark.git"
+  },
+  "homepage": "https://github.com/muthuishere/klark#readme",
+  "bugs": {
+    "url": "https://github.com/muthuishere/klark/issues"
+  },
+  "keywords": [
+    "terminal",
+    "multiplexer",
+    "coding-agents",
+    "tmux",
+    "claude",
+    "codex"
+  ],
+  "bin": {
+    "klark": "bin/klark"
+  },
+  "scripts": {
+    "postinstall": "node install.js"
+  },
+  "files": [
+    "bin/klark",
+    "install.js",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "optionalDependencies": {
+    "@muthuishere/klark-darwin-arm64": "__VERSION__",
+    "@muthuishere/klark-darwin-x64": "__VERSION__",
+    "@muthuishere/klark-linux-arm64": "__VERSION__",
+    "@muthuishere/klark-linux-x64": "__VERSION__"
+  }
+}
