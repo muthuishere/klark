@@ -1,10 +1,9 @@
 //! Screen Recording and Accessibility grants of klark itself.
 //!
 //! macOS judges a process by its *responsible* process, so a check made by a
-//! klark command answers for whoever is responsible for that command: the
-//! terminal app, or an agent such as Claude Code that takes responsibility for
-//! its own children, even inside a klark pane. The answer for klark comes from a
-//! short-lived child running this same binary that is made responsible for
+//! klark command answers for whoever is responsible for that command: klark in
+//! a klark pane, the terminal app anywhere else. The answer for klark comes from
+//! a short-lived child running this same binary that is made responsible for
 //! itself: to macOS that child is klark, as the klark server is. A fresh child
 //! per check also avoids the answer CoreGraphics caches for a process's life.
 

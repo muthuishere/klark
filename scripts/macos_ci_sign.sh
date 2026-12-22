@@ -37,6 +37,15 @@ keychain_password="$(openssl rand -hex 24)"
 security create-keychain -p "$keychain_password" "$keychain"
 security set-keychain-settings -t 3600 -u "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
+# codesign finds the certificate's intermediate only through the search list, so add the
+# keychain in front of what is there; delete-keychain takes it off again.
+search_list=("$keychain")
+while IFS= read -r entry; do
+  entry="${entry#"${entry%%[![:space:]]*}"}"
+  entry="${entry#\"}"
+  [[ -z "$entry" ]] || search_list+=("${entry%\"}")
+done < <(security list-keychains -d user)
+security list-keychains -d user -s "${search_list[@]}"
 
 printf %s "$KLARK_SIGN_P12_BASE64" | base64 -D >"$work/cert.p12"
 security import "$work/cert.p12" -k "$keychain" -f pkcs12 \

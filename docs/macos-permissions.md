@@ -53,8 +53,8 @@ minutes without a page load, a button press or a changed switch, or when the che
 in a row. Over SSH it prints the text form.
 
 The check runs a short-lived klark that is its own responsible process, so the answer is about
-klark wherever you run the command. A plain check would answer for the terminal app, or, inside
-a pane, for an agent that is responsible for its own children (Claude Code is).
+klark wherever you run the command. Outside a klark pane, a plain check would answer for the
+terminal app instead.
 
 ## Check a binary
 
@@ -93,8 +93,9 @@ The current certificate expires on 2027-02-01. Released binaries stay valid, bec
 signatures are timestamped, but new releases need a new certificate from then on. A new one from
 the same team keeps users' grants.
 
-`scripts/klark.entitlements` lets programs in panes send Apple Events (`osascript`) under the
-hardened runtime.
+`scripts/klark.entitlements` keeps the microphone, camera, contacts, calendar, location, photos
+and Apple Events available to programs in panes. Without them the hardened runtime denies those
+without asking.
 
 ## Local builds
 
