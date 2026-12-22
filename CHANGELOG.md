@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `npm i -g klark` works on Windows (x64, and Windows on ARM through the same x64 exe): a fifth platform package `@muthuishere/klark-win32-x64` carries `klark.exe` with the pinned modern ConPTY (`conpty\`) and the third-party notices next to it, and the launcher starts `klark.exe` from it. On Windows the launcher always runs through Node (npm's `klark.cmd`), so nothing is swapped in; `install.cmd` still starts faster.
+- Releases build `klark-windows-x86_64.exe` and `klark-windows-x86_64.zip` (klark.exe plus the ConPTY, as `install.cmd` prefers) in CI again, each with a `.sha256`, and `latest.json` lists `windows-x86_64`.
+- `klark update` and the background installer step aside for an npm install on Windows too (`node_modules\@muthuishere\klark-win32-x64\bin\klark.exe`), as on macOS and Linux.
+
 ## 0.13.5
 
 ### Added

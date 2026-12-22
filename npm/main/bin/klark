@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Fallback launcher. The postinstall (install.js) normally replaces this file with the
-// native klark binary so each call skips Node startup. When scripts were blocked (npm 12's
-// default, --ignore-scripts, pnpm), this shim does the same replacement on its first run, so
+// Fallback launcher. On macOS and Linux the postinstall (install.js) normally replaces this file
+// with the native klark binary so each call skips Node startup. When scripts were blocked (npm
+// 12's default, --ignore-scripts, pnpm), this shim does the same replacement on its first run, so
 // only that one call pays for Node. If the folder isn't writable it keeps launching the binary.
+// On Windows npm's klark.cmd always runs this file with Node, so nothing is replaced there: the
+// shim just starts klark.exe from the win32 platform package (next to its conpty\ folder).
 "use strict";
 const { spawnSync } = require("child_process");
 const path = require("path");
@@ -12,8 +14,14 @@ const PLATFORMS = {
   "darwin x64": "@muthuishere/klark-darwin-x64",
   "linux arm64": "@muthuishere/klark-linux-arm64",
   "linux x64": "@muthuishere/klark-linux-x64",
+  // The x64 exe also runs on Windows on ARM.
+  "win32 x64": "@muthuishere/klark-win32-x64",
+  "win32 arm64": "@muthuishere/klark-win32-x64",
 };
-const INSTALL_SH = "curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh | sh";
+const WINDOWS = process.platform === "win32";
+const INSTALL_SH = WINDOWS
+  ? 'curl -fsSL https://muthuishere.github.io/klark/install.cmd -o "%TEMP%\\klark-install.cmd" && "%TEMP%\\klark-install.cmd"'
+  : "curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh | sh";
 
 function fail(message) {
   console.error("klark: " + message);
@@ -28,7 +36,7 @@ if (!pkg) {
 
 let binary;
 try {
-  binary = path.join(path.dirname(require.resolve(pkg + "/package.json")), "bin", "klark");
+  binary = path.join(path.dirname(require.resolve(pkg + "/package.json")), "bin", WINDOWS ? "klark.exe" : "klark");
 } catch (_) {
   fail(
     pkg + " is not installed. It is an optional dependency, so it is missing when npm ran with " +
@@ -36,9 +44,11 @@ try {
   );
 }
 
-try {
-  require("../install.js").replaceShim();
-} catch (_) {}
+if (!WINDOWS) {
+  try {
+    require("../install.js").replaceShim();
+  } catch (_) {}
+}
 
 const result = spawnSync(binary, process.argv.slice(2), { stdio: "inherit" });
 if (result.error) {

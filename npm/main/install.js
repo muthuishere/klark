@@ -11,6 +11,8 @@ const PLATFORMS = {
   "linux arm64": "@muthuishere/klark-linux-arm64",
   "linux x64": "@muthuishere/klark-linux-x64",
 };
+// Windows: npm's klark.cmd runs the Node launcher, so there is nothing to swap (and the running
+// exe could not be replaced anyway). bin/klark stays the launcher and starts klark.exe.
 
 function isShim(file) {
   const fd = fs.openSync(file, "r");
@@ -24,6 +26,7 @@ function isShim(file) {
 }
 
 function main() {
+  if (process.platform === "win32") return;
   const pkg = PLATFORMS[process.platform + " " + process.arch];
   if (!pkg) return;
   const source = path.join(path.dirname(require.resolve(pkg + "/package.json")), "bin", "klark");
