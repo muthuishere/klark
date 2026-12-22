@@ -8,8 +8,8 @@ npm i -g klark      # or: npx klark
 klark --version
 ```
 
-On Windows the npm launcher always runs through Node (about 0.1 s per call); the native
-installer (`install.cmd`) starts faster. Update with `npm i -g klark@latest`. `klark update` is disabled for npm installs.
+On Windows the npm launcher always runs through Node, so each call pays Node's startup; the native
+installer (`install.cmd`) runs `klark.exe` directly. Update with `npm i -g klark@latest`. `klark update` is disabled for npm installs.
 
 The binary comes from an optional dependency (`@muthuishere/klark-<os>-<cpu>`); do not
 install with `--no-optional`. Without npm, use
