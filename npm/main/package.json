@@ -22,9 +22,6 @@
   "bin": {
     "klark": "bin/klark"
   },
-  "scripts": {
-    "postinstall": "node install.js"
-  },
   "files": [
     "bin/klark",
     "install.js",
