@@ -2094,7 +2094,8 @@ fn is_npm_managed_exe_path(path: &Path) -> bool {
     let [.., node_modules, scope_or_package, package, bin_dir, file_name] = parts.as_slice() else {
         return false;
     };
-    if !(*file_name == "klark" || file_name.eq_ignore_ascii_case("klark.exe")) || *bin_dir != "bin" {
+    if !(*file_name == "klark" || file_name.eq_ignore_ascii_case("klark.exe")) || *bin_dir != "bin"
+    {
         return false;
     }
     if *package == "klark" {
