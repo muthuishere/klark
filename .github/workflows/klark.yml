@@ -107,7 +107,7 @@ jobs:
         run: cargo build --release --locked
       - name: Package
         run: |
-          mkdir out stage
+          mkdir out
           cp target/release/klark.exe out/klark-windows-x86_64.exe
           python scripts/package_windows_conpty.py stage --package "$RUNNER_TEMP/conpty.nupkg" --klark-exe target/release/klark.exe --output-dir stage
           python scripts/package_windows_conpty.py archive --stage-dir stage --output out/klark-windows-x86_64.zip
