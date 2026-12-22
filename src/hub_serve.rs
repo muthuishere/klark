@@ -42,7 +42,7 @@ pub const USAGE: &str = "usage: klark hub serve [<name>] [--port 7470] [--lan] [
        klark hub creds [<name>]          the admin password (on a terminal only)
        klark hub stop-server [<name>]    stops the hub process, keeps its data (serve starts it again)
        serve installs the hub the first time (downloads klarkhub for this klark version), runs it as
-       a klark start hook, links this machine and opens the browser. Later runs reuse it, and after a
+       a klark start hook, links this machine and opens the browser (set BROWSER to choose which). Later runs reuse it, and after a
        klark update they upgrade it (hub.db is backed up first). <name> defaults to local; the files
        are in ~/.klark/hubs/<name>/. KLARK_HUB_BINARY=/path/to/klarkhub skips the download.";
 
@@ -634,8 +634,21 @@ fn no_display() -> bool {
         && std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty())
 }
 
+/// The program that opens the browser: $BROWSER (a program path, not split) when set and non-empty.
+fn browser_override() -> Option<std::ffi::OsString> {
+    browser_from(std::env::var_os("BROWSER"))
+}
+
+fn browser_from(v: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    v.filter(|v| !v.is_empty())
+}
+
 fn open_browser(url: &str) {
-    let mut cmd = if cfg!(target_os = "macos") {
+    let mut cmd = if let Some(b) = browser_override() {
+        let mut c = Command::new(b);
+        c.arg(url);
+        c
+    } else if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
         c.arg(url);
         c
@@ -1617,6 +1630,15 @@ pub fn stop_server(args: &[String]) -> ! {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn browser_variable_is_used_only_when_non_empty() {
+        use std::ffi::OsString;
+        assert_eq!(super::browser_from(None), None);
+        assert_eq!(super::browser_from(Some(OsString::new())), None);
+        let p = OsString::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
+        assert_eq!(super::browser_from(Some(p.clone())), Some(p));
+    }
+
     use super::*;
 
     fn s(v: &[&str]) -> Vec<String> {

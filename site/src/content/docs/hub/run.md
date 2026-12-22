@@ -69,6 +69,8 @@ klark hub serve
   `klark hub stop-server [name]` stops the hub and keeps its data; `klark hub stop` still ends this
   machine's connection. An interrupted run is finished by running the command again. Colour is used
   only on a terminal and `NO_COLOR` turns it off.
+- **Browser.** Set `BROWSER` to a program (a full path is fine, spaces included) to choose the
+  browser: it is run with the URL as its only argument.
 - **Offline or testing:** `KLARK_HUB_BINARY=/path/to/klarkhub klark hub serve` uses that binary
   instead of downloading.
 
