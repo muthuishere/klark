@@ -1029,7 +1029,34 @@ impl Ctx {
     }
 }
 
+/// Windows: CreateProcess hands a child every inheritable handle, so a hub process started
+/// by serve (the hooks supervisor, the hub connection) would keep this process's stdout pipe
+/// open, and whoever reads `klark hub serve` output (a script, an agent) would wait for EOF
+/// forever. Mark our own std handles non-inheritable; children that need them get duplicates.
+#[cfg(windows)]
+fn keep_std_handles_home() {
+    use windows_sys::Win32::Foundation::{
+        SetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: GetStdHandle has no preconditions; a null or invalid handle just makes
+        // SetHandleInformation fail, which is ignored.
+        unsafe {
+            let h = GetStdHandle(which);
+            if !h.is_null() && h != INVALID_HANDLE_VALUE {
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+#[cfg(not(windows))]
+fn keep_std_handles_home() {}
+
 pub fn run(args: &[String]) -> ! {
+    keep_std_handles_home();
     let o = match parse_serve(args) {
         Ok(o) => o,
         Err(e) => {
@@ -1514,6 +1541,7 @@ fn name_or_exit(args: &[String]) -> String {
 
 /// `klark hub open [<name>]`: the browser, signed in as admin through a one-time link.
 pub fn open(args: &[String]) -> ! {
+    keep_std_handles_home();
     let name = name_or_exit(args);
     let cx = Ctx::new(&name).unwrap_or_else(|e| die(&e));
     let Some(st) = cx.load_state() else {
@@ -1572,6 +1600,7 @@ pub fn creds(args: &[String]) -> ! {
 }
 
 pub fn stop_server(args: &[String]) -> ! {
+    keep_std_handles_home();
     let name = name_or_exit(args);
     if !crate::hooks::is_running() {
         println!("klark hub: the hooks supervisor is not running, so {name:?} is not running");

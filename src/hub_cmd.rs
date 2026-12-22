@@ -588,12 +588,12 @@ fn background(name: &str, agents: &[String], quiet: bool) {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    // Windows: detached from this console, and the caller's own stdout/stderr pipes are not
+    // inherited (a script reading `klark hub serve` output would wait for EOF forever).
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: outlives this terminal
-        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
-    }
+    let child =
+        crate::platform::spawn_detached_feed(&mut cmd).unwrap_or_else(|e| fail(e.to_string()));
+    #[cfg(not(windows))]
     let child = cmd.spawn().unwrap_or_else(|e| fail(e.to_string()));
     let _ = std::fs::write(pid_path(name), child.id().to_string());
     if !quiet {
