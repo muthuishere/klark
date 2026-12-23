@@ -14,9 +14,10 @@ use std::time::{Duration, Instant};
 use crate::platform::{self, PrivacyGrants, PrivacyPermission};
 
 const PAGE: &str = include_str!("doctor/page.html");
-const PERMISSIONS: [PrivacyPermission; 2] = [
+const PERMISSIONS: [PrivacyPermission; 3] = [
     PrivacyPermission::ScreenRecording,
     PrivacyPermission::Accessibility,
+    PrivacyPermission::FullDiskAccess,
 ];
 /// Internal: klark runs itself with these to be judged as klark (see
 /// `platform::macos::privacy`).
@@ -27,9 +28,10 @@ const MAX_REQUEST_BYTES: usize = 8 * 1024;
 const USAGE: &str = "\
 klark doctor [--json] [--no-browser]
 
-Checks that klark itself has Screen Recording and Accessibility on macOS. Programs in klark
-panes are judged by klark's permissions, not by your terminal app's. When one is missing,
-opens a local page with a button to the right System Settings list, and waits until it is on.
+Checks that klark itself has Screen Recording, Accessibility and Full Disk Access on macOS.
+Programs in klark panes are judged by klark's permissions, not by your terminal app's. When one
+is missing, opens a local page with a button to the right System Settings list, and waits until
+it is on. klark points here once after an update or a new build that is missing one.
 
   --json        print the result as JSON; never opens the page
   --no-browser  print what is missing and how to fix it; never opens the page
@@ -40,6 +42,7 @@ fn id(permission: PrivacyPermission) -> &'static str {
     match permission {
         PrivacyPermission::ScreenRecording => "screen-recording",
         PrivacyPermission::Accessibility => "accessibility",
+        PrivacyPermission::FullDiskAccess => "full-disk-access",
     }
 }
 
@@ -47,6 +50,7 @@ fn name(permission: PrivacyPermission) -> &'static str {
     match permission {
         PrivacyPermission::ScreenRecording => "Screen Recording",
         PrivacyPermission::Accessibility => "Accessibility",
+        PrivacyPermission::FullDiskAccess => "Full Disk Access",
     }
 }
 
@@ -57,6 +61,9 @@ fn purpose(permission: PrivacyPermission) -> &'static str {
         }
         PrivacyPermission::Accessibility => {
             "Moving windows, clicking and typing from programs in klark panes."
+        }
+        PrivacyPermission::FullDiskAccess => {
+            "Files in Documents, Desktop, Downloads and other apps' folders, without a question for each."
         }
     }
 }
@@ -69,6 +76,7 @@ fn granted(grants: PrivacyGrants, permission: PrivacyPermission) -> bool {
     match permission {
         PrivacyPermission::ScreenRecording => grants.screen_recording,
         PrivacyPermission::Accessibility => grants.accessibility,
+        PrivacyPermission::FullDiskAccess => grants.full_disk_access,
     }
 }
 
@@ -76,13 +84,20 @@ fn all_granted(grants: PrivacyGrants) -> bool {
     PERMISSIONS.into_iter().all(|p| granted(grants, p))
 }
 
-fn missing_names(grants: PrivacyGrants) -> String {
+fn missing(grants: PrivacyGrants) -> impl Iterator<Item = PrivacyPermission> {
     PERMISSIONS
         .into_iter()
-        .filter(|p| !granted(grants, *p))
-        .map(name)
-        .collect::<Vec<_>>()
-        .join(" and ")
+        .filter(move |p| !granted(grants, *p))
+}
+
+fn missing_names(grants: PrivacyGrants) -> String {
+    missing(grants).map(name).collect::<Vec<_>>().join(", ")
+}
+
+/// How many permissions the klark binary at `exe` is missing; 0 off macOS.
+pub(crate) fn missing_count(exe: &Path) -> io::Result<usize> {
+    let grants = platform::klark_privacy_grants(exe, &[COMMAND, PROBE_FLAG])?;
+    Ok(grants.map_or(0, |grants| missing(grants).count()))
 }
 
 pub(crate) fn run(args: &[String]) -> io::Result<i32> {

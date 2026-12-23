@@ -2348,6 +2348,8 @@ async fn run_client_loop(
                         let shell = state.shell.as_mut().expect("checked shell mode");
                         let mut outcome = shell.tick_selection_autoscroll(now);
                         outcome.actions.extend(shell.tick_auto_integrations());
+                        outcome.repaint |=
+                            shell.tick_permission_notice(crate::permissions::take_notice);
                         for expired in expired_endpoints {
                             if !shell.endpoint_is_active(&expired.endpoint_id) {
                                 continue;

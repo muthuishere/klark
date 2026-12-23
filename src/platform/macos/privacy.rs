@@ -1,4 +1,4 @@
-//! Screen Recording and Accessibility grants of klark itself.
+//! Screen Recording, Accessibility and Full Disk Access grants of klark itself.
 //!
 //! macOS judges a process by its *responsible* process, so a check made by a
 //! klark command answers for whoever is responsible for that command: klark in
@@ -21,6 +21,7 @@ use crate::platform::{PrivacyGrants, PrivacyPermission};
 const PROBE_BASE: i32 = 64;
 const SCREEN_BIT: i32 = 1;
 const ACCESSIBILITY_BIT: i32 = 2;
+const FULL_DISK_BIT: i32 = 4;
 const CHILD_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -90,22 +91,28 @@ pub(crate) fn privacy_probe_exit_code() -> i32 {
             ax_is_process_trusted(),
         )
     };
+    encode_probe(PrivacyGrants {
+        screen_recording: screen,
+        accessibility: accessibility != 0,
+        full_disk_access: crate::permissions::has_full_disk_access() != Some(false),
+    })
+}
+
+fn encode_probe(grants: PrivacyGrants) -> i32 {
     PROBE_BASE
-        + if screen { SCREEN_BIT } else { 0 }
-        + if accessibility != 0 {
-            ACCESSIBILITY_BIT
-        } else {
-            0
-        }
+        + i32::from(grants.screen_recording) * SCREEN_BIT
+        + i32::from(grants.accessibility) * ACCESSIBILITY_BIT
+        + i32::from(grants.full_disk_access) * FULL_DISK_BIT
 }
 
 fn decode_probe(code: i32) -> Option<PrivacyGrants> {
     let bits = code - PROBE_BASE;
-    (0..=SCREEN_BIT | ACCESSIBILITY_BIT)
+    (0..=SCREEN_BIT | ACCESSIBILITY_BIT | FULL_DISK_BIT)
         .contains(&bits)
         .then_some(PrivacyGrants {
             screen_recording: bits & SCREEN_BIT != 0,
             accessibility: bits & ACCESSIBILITY_BIT != 0,
+            full_disk_access: bits & FULL_DISK_BIT != 0,
         })
 }
 
@@ -143,6 +150,8 @@ pub(crate) fn request_privacy_permission(permission: PrivacyPermission) {
                 }
             }
         }
+        // macOS has no way to ask for it.
+        PrivacyPermission::FullDiskAccess => {}
     }
 }
 
@@ -278,6 +287,7 @@ pub(crate) fn open_privacy_settings(permission: PrivacyPermission) -> io::Result
     let pane = match permission {
         PrivacyPermission::ScreenRecording => "Privacy_ScreenCapture",
         PrivacyPermission::Accessibility => "Privacy_Accessibility",
+        PrivacyPermission::FullDiskAccess => "Privacy_AllFiles",
     };
     let status = std::process::Command::new("/usr/bin/open")
         .arg(format!(
@@ -297,21 +307,16 @@ mod tests {
 
     #[test]
     fn probe_codes_round_trip_and_other_exits_are_not_answers() {
-        for screen_recording in [false, true] {
-            for accessibility in [false, true] {
-                let code = PROBE_BASE
-                    + if screen_recording { SCREEN_BIT } else { 0 }
-                    + if accessibility { ACCESSIBILITY_BIT } else { 0 };
-                assert_eq!(
-                    decode_probe(code),
-                    Some(PrivacyGrants {
-                        screen_recording,
-                        accessibility
-                    })
-                );
-            }
+        for bits in 0..8 {
+            let grants = PrivacyGrants {
+                screen_recording: bits & 1 != 0,
+                accessibility: bits & 2 != 0,
+                full_disk_access: bits & 4 != 0,
+            };
+            assert_eq!(encode_probe(grants), PROBE_BASE + bits);
+            assert_eq!(decode_probe(PROBE_BASE + bits), Some(grants));
         }
-        for code in [0, 1, 2, 63, 68, 101, 127] {
+        for code in [0, 1, 2, 63, 72, 101, 127] {
             assert_eq!(decode_probe(code), None, "{code}");
         }
         assert!(decode_probe(privacy_probe_exit_code()).is_some());

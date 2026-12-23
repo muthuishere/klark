@@ -3,10 +3,15 @@
 ## Unreleased
 
 ### Added
-- `klark doctor` checks that klark itself has Screen Recording and Accessibility on macOS: programs in klark panes are judged by klark's permissions, not the terminal app's. All good is one line. Otherwise it names the binary to add and opens a local page with a button per missing permission, turns each card green once its switch is on, and ends by itself when all are on, after 4 minutes without activity, or when the check keeps failing. `--no-browser` and `--json` print only; exit 1 means something is missing.
+- `klark doctor` checks that klark itself has Screen Recording, Accessibility and Full Disk Access on macOS: programs in klark panes are judged by klark's permissions, not the terminal app's. All good is one line. Otherwise it names the binary to add and opens a local page with a button per missing permission, turns each card green once its switch is on, and ends by itself when all are on, after 4 minutes without activity, or when the check keeps failing. `--no-browser` and `--json` print only; exit 1 means something is missing.
+- The first start of a new klark build on macOS, release or local, runs the same check and shows one notice pointing to `klark doctor` when something is missing. `klark setup permissions --never` turns it off.
 
 ### Changed
 - macOS release binaries are signed with a Developer ID certificate as `com.muthuishere.klark`, with the hardened runtime, and notarized, so permissions given to klark survive updates. Moving to the first signed release asks once more: remove the old klark entries in System Settings and grant again. Local builds use the same identifier (was `dev.klark.klark`).
+
+### Fixed
+- The macOS reminder about missing Full Disk Access is shown when you open klark. The server set it as a toast before any client was attached, so it never appeared.
+- Local macOS release builds (`cargo build --release`) keep their Developer ID signature; cargo's strip replaced it with an ad-hoc one, so every build asked for permissions again. A signature that fails now fails the build (`KLARK_DEV_SIGN=0` builds without one).
 
 ## 0.13.5
 

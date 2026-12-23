@@ -152,9 +152,9 @@ fn doctor_command() -> Command {
     Command::new("doctor")
         .about("Check klark's own macOS permissions and help switch them on")
         .long_about(
-            "Check that klark itself has Screen Recording and Accessibility on macOS. Programs in \
-             klark panes are judged by klark's permissions, not by your terminal app's. When one \
-             is missing, opens a local page with a button to the right System Settings list, \
+            "Check that klark itself has Screen Recording, Accessibility and Full Disk Access on \
+             macOS. Programs in klark panes are judged by klark's permissions, not by your \
+             terminal app's. When one is missing, opens a local page with a button to the right System Settings list, \
              waits until it is on, and stops by itself after 4 minutes without activity. Exits \
              with 1 when something is missing.",
         )

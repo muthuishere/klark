@@ -585,12 +585,15 @@ pub use linux::*;
 pub(crate) enum PrivacyPermission {
     ScreenRecording,
     Accessibility,
+    FullDiskAccess,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PrivacyGrants {
     pub(crate) screen_recording: bool,
     pub(crate) accessibility: bool,
+    /// Also true when it cannot be told.
+    pub(crate) full_disk_access: bool,
 }
 
 /// None: this system has no such permissions.

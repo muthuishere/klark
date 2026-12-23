@@ -6,10 +6,12 @@ use super::*;
 const NONE: PrivacyGrants = PrivacyGrants {
     screen_recording: false,
     accessibility: false,
+    full_disk_access: false,
 };
 const ALL: PrivacyGrants = PrivacyGrants {
     screen_recording: true,
     accessibility: true,
+    full_disk_access: true,
 };
 const QUICK: Timing = Timing {
     recheck: Duration::from_millis(20),
@@ -62,7 +64,11 @@ fn page_button_and_grants_then_the_server_ends() {
                 0 => NONE,
                 1 => PrivacyGrants {
                     screen_recording: true,
-                    accessibility: false,
+                    ..NONE
+                },
+                2 => PrivacyGrants {
+                    full_disk_access: false,
+                    ..ALL
                 },
                 _ => ALL,
             })
@@ -77,9 +83,10 @@ fn page_button_and_grants_then_the_server_ends() {
             assert!(page.contains("/x/&lt;klark&gt;"));
             assert!(page.contains("data-id=\"screen-recording\""));
             assert!(page.contains("data-id=\"accessibility\""));
+            assert!(page.contains("data-id=\"full-disk-access\""));
             let state = request(address, "GET", "/secret/state");
             assert!(state.contains("\"all_granted\":false"), "{state}");
-            for permission in ["screen-recording", "accessibility"] {
+            for permission in ["screen-recording", "accessibility", "full-disk-access"] {
                 let path = format!("/secret/open/{permission}");
                 assert!(request(address, "POST", &path).starts_with("HTTP/1.1 200"));
             }
@@ -98,7 +105,8 @@ fn page_button_and_grants_then_the_server_ends() {
         *opened.borrow(),
         [
             PrivacyPermission::ScreenRecording,
-            PrivacyPermission::Accessibility
+            PrivacyPermission::Accessibility,
+            PrivacyPermission::FullDiskAccess
         ]
     );
 }
@@ -187,17 +195,20 @@ fn only_the_page_itself_reaches_the_buttons() {
 
 #[test]
 fn messages_name_what_is_missing() {
-    assert_eq!(missing_names(NONE), "Screen Recording and Accessibility");
+    assert_eq!(
+        missing_names(NONE),
+        "Screen Recording, Accessibility, Full Disk Access"
+    );
     assert_eq!(
         missing_names(PrivacyGrants {
-            screen_recording: true,
-            accessibility: false
+            accessibility: false,
+            ..ALL
         }),
         "Accessibility"
     );
     assert_eq!(
         all_good(),
-        "klark doctor: all good (Screen Recording, Accessibility)"
+        "klark doctor: all good (Screen Recording, Accessibility, Full Disk Access)"
     );
     assert_eq!(Timing::DEFAULT.idle, Duration::from_secs(240));
 }

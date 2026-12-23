@@ -21,21 +21,22 @@
    It is tied to the binary's path as well: switch on the klark you run.
 3. **One install path.** The installer always writes `~/.local/bin/klark` (or `INSTALL_DIR`).
 4. **Asked once, at first start.** The server checks for Full Disk Access when it starts.
-   Without it, klark shows "allow klark once" and `klark setup permissions` opens
+   Without it, klark says so when you open it; `klark setup permissions` opens
    System Settings at Full Disk Access, shows the binary in Finder to drag into the
    list, and waits until it is switched on. One switch covers every folder prompt.
    `klark setup permissions --never` stops the reminder.
 
-5. **Checked on demand.** `klark doctor` covers the two permissions macOS never asks for
-   again once they are missing: Screen Recording and Accessibility (next section).
+5. **Checked on every new build.** The first start of a new klark binary, release or local
+   build, checks Screen Recording, Accessibility and Full Disk Access. If one is missing, klark
+   says so once when you open it and points to `klark doctor` (next section), which you can also
+   run at any time. `klark setup permissions --never` stops this too.
 
 Linux has no such prompts. Windows has no folder prompts.
 
 **Once, when moving to the first signed release:** macOS sees a new app, because earlier
 releases were ad-hoc signed and local builds were signed as `dev.klark.klark`. In System
 Settings, remove the old klark entries (select, then **–**) and grant again; `klark doctor`
-leads through two of them, `klark setup permissions` through Full Disk Access. Later updates
-keep the grants.
+leads through all three. Later updates keep the grants.
 
 ## klark doctor
 
@@ -47,7 +48,8 @@ klark doctor --json         # for scripts and agents; exit 0 all good, 1 somethi
 
 The page is served on 127.0.0.1 by the command itself, under a random address. It names the
 binary to add and has one button per missing permission. The button has klark ask macOS, which
-puts klark in the list, and opens that list in System Settings. klark checks again every 2
+puts klark in the list, and opens that list in System Settings. macOS has no such request for Full
+Disk Access: if klark is not in that list, add it with **+**. klark checks again every 2
 seconds, and a card turns green when its switch is on. The command ends when everything is on, after 4
 minutes without a page load, a button press or a changed switch, or when the check fails 3 times
 in a row. Over SSH it prints the text form.
@@ -102,7 +104,9 @@ without asking.
 Every macOS build is signed at link time as `com.muthuishere.klark` with the Developer ID
 in the keychain (`scripts/macos_link.sh`, set as the linker in `.cargo/config.toml`).
 Debug, release and test builds therefore share the release's identity, and one Full
-Disk Access switch covers them all, with no new "klark" entry per build.
+Disk Access switch covers them all, with no new "klark" entry per build. The script also strips
+release builds, because cargo's own strip would run after it and undo the signature. If the
+certificate is there but signing fails, so does the build; `KLARK_DEV_SIGN=0` builds without it.
 
 Without a signing identity (CI, other machines) the build keeps the linker's ad-hoc
 signature, as before. `KLARK_DEV_SIGN=0` skips signing; `KLARK_SIGN_IDENTITY` picks
