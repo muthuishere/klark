@@ -1,4 +1,4 @@
-import { forwardRef, useRef, useImperativeHandle, useEffect, useState, useCallback, memo, createContext, useContext, useMemo, useLayoutEffect, useId } from "react";
+import { forwardRef, useRef, useImperativeHandle, useEffect, useState, useCallback, createContext, useContext, useLayoutEffect, memo, useMemo, useId } from "react";
 import { jsx, jsxs, Fragment } from "react/jsx-runtime";
 function backoff(attempt, min = 1e3, max = 3e4) {
   return Math.min(max, min * 2 ** attempt);
@@ -227,6 +227,94 @@ function verb(tool) {
     default:
       return [tool, "call"];
   }
+}
+const OP_VERB = {
+  run: ["Ran", "command"],
+  read: ["Read", "file"],
+  edit: ["Edited", "file"],
+  write: ["Wrote", "file"],
+  search: ["Searched", "pattern"],
+  fetch: ["Fetched", "page"],
+  todo: ["Updated todos", "call"],
+  agent: ["Ran", "agent"]
+};
+const callName = (c) => {
+  var _a, _b;
+  return ((_a = c.use) == null ? void 0 : _a.tool) ?? ((_b = c.result) == null ? void 0 : _b.tool) ?? "Tool";
+};
+function callVerb(c) {
+  var _a, _b;
+  const op = (_a = c.use) == null ? void 0 : _a.op;
+  if (op && op !== "other" && OP_VERB[op]) return OP_VERB[op];
+  if (op === "other") return [((_b = c.use) == null ? void 0 : _b.label) || callName(c), "call"];
+  return verb(callName(c));
+}
+function opIcon(op) {
+  switch (op) {
+    case "run":
+      return "$";
+    case "read":
+      return "◉";
+    case "edit":
+    case "write":
+      return "✎";
+    case "search":
+      return "⌕";
+    case "fetch":
+      return "↗";
+    case "todo":
+      return "☰";
+    case "agent":
+      return "◆";
+    default:
+      return "•";
+  }
+}
+function formatGroups(groups, thinking) {
+  const parts = [...groups.values()].map(({ v, n, count }) => {
+    if (v === n || n === "call") return count === 1 ? v : `${v} ×${count}`;
+    const plural = n.endsWith("y") ? n.slice(0, -1) + "ies" : n + "s";
+    return `${v} ${count} ${count === 1 ? n : plural}`;
+  });
+  if (thinking > 0) parts.push("thought");
+  return parts.join(" · ");
+}
+function groupPhrase(calls) {
+  var _a;
+  const groups = /* @__PURE__ */ new Map();
+  const files = /* @__PURE__ */ new Map();
+  let thinking = 0;
+  for (const c of calls) {
+    if (c.kind === "thinking") {
+      thinking++;
+      continue;
+    }
+    const [v, n] = callVerb(c);
+    const k = v + "|" + n;
+    const g = groups.get(k) ?? { v, n, count: 0 };
+    groups.set(k, g);
+    const d = (_a = c.use) == null ? void 0 : _a.diff;
+    if (d == null ? void 0 : d.files.length) {
+      const s2 = files.get(k) ?? /* @__PURE__ */ new Set();
+      d.files.forEach((f) => s2.add(f.path));
+      files.set(k, s2);
+      g.count = s2.size;
+    } else g.count++;
+  }
+  return formatGroups(groups, thinking);
+}
+function diffTotals(calls) {
+  var _a, _b;
+  let added = 0, removed = 0;
+  for (const c of calls) for (const f of ((_b = (_a = c.use) == null ? void 0 : _a.diff) == null ? void 0 : _b.files) ?? []) {
+    added += f.added;
+    removed += f.removed;
+  }
+  return { added, removed };
+}
+function relPath(p, cwd) {
+  if (cwd && p.startsWith(cwd.replace(/\/$/, "") + "/")) return p.slice(cwd.replace(/\/$/, "").length + 1);
+  return p;
 }
 function toolIcon(tool) {
   switch (verb(tool)[0]) {
@@ -689,7 +777,7 @@ function useChat(transport, machine, agent, frames = false, term) {
 const OpenCtx = createContext({ has: () => false, set: () => {
 } });
 const FileHrefCtx = createContext(null);
-const fmt = (t) => t ? new Date(t).toLocaleString() : void 0;
+const CwdCtx = createContext(void 0);
 function Details({ k, defaultOpen, className, children }) {
   const o = useContext(OpenCtx);
   const open = o.has("x:" + k) ? o.has(k) : !!defaultOpen;
@@ -701,30 +789,193 @@ function Details({ k, defaultOpen, className, children }) {
     }
   }, children: children(open) });
 }
+const fmt$1 = (t) => t ? new Date(t).toLocaleString() : void 0;
+function Capped({ id, max, children }) {
+  const o = useContext(OpenCtx);
+  const ref = useRef(null);
+  const [over, setOver] = useState(false);
+  const [, bump] = useState(0);
+  const full = o.has("m:" + id);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) setOver(el.scrollHeight > max + 6);
+  });
+  return /* @__PURE__ */ jsxs("div", { className: "capwrap", children: [
+    /* @__PURE__ */ jsx("div", { ref, className: "capped" + (full ? " full" : over ? " fade" : ""), style: full ? void 0 : { maxHeight: max }, children }),
+    (over || full) && /* @__PURE__ */ jsx("button", { type: "button", className: "more", onClick: () => {
+      o.set("m:" + id, !full);
+      bump((n) => n + 1);
+    }, children: full ? "Show less" : "Show all" })
+  ] });
+}
+function PathText({ p, cls = "arg", link }) {
+  const cwd = useContext(CwdCtx);
+  const fileHref = useContext(FileHrefCtx);
+  const shown = relPath(p, cwd);
+  if (link && fileHref && p.startsWith("/")) return /* @__PURE__ */ jsx("a", { className: cls + " fpath", href: fileHref(p), title: p, children: shown });
+  return /* @__PURE__ */ jsx("span", { className: cls, title: p, children: shown });
+}
+const KIND = { created: "new", modified: "edit", deleted: "deleted", moved: "moved" };
+function DiffFileView({ f, id }) {
+  var _a;
+  const cwd = useContext(CwdCtx);
+  return /* @__PURE__ */ jsxs("div", { className: "dfile", children: [
+    /* @__PURE__ */ jsxs("div", { className: "df-head", children: [
+      /* @__PURE__ */ jsx("span", { className: "df-kind " + f.kind, children: KIND[f.kind] ?? f.kind }),
+      /* @__PURE__ */ jsxs("span", { className: "df-path", title: f.path, children: [
+        f.from ? relPath(f.from, cwd) + " → " : "",
+        relPath(f.path, cwd)
+      ] }),
+      /* @__PURE__ */ jsxs("span", { className: "df-stat", children: [
+        /* @__PURE__ */ jsxs("span", { className: "add", children: [
+          "+",
+          f.added
+        ] }),
+        " ",
+        /* @__PURE__ */ jsxs("span", { className: "del", children: [
+          "−",
+          f.removed
+        ] })
+      ] })
+    ] }),
+    !!((_a = f.lines) == null ? void 0 : _a.length) && /* @__PURE__ */ jsx(Capped, { id, max: 420, children: /* @__PURE__ */ jsxs("div", { className: "dlines", role: "table", children: [
+      f.lines.map((l, i) => {
+        const t = l[0], body = l.slice(1);
+        if (t === "@") return /* @__PURE__ */ jsxs("div", { className: "dl hunk", children: [
+          /* @__PURE__ */ jsx("span", { className: "g", children: "⋯" }),
+          /* @__PURE__ */ jsx("span", { className: "c", children: body })
+        ] }, i);
+        return /* @__PURE__ */ jsxs("div", { className: "dl " + (t === "+" ? "add" : t === "-" ? "del" : "ctx"), children: [
+          /* @__PURE__ */ jsx("span", { className: "g", children: t === "+" ? "+" : t === "-" ? "−" : "" }),
+          /* @__PURE__ */ jsx("span", { className: "c", children: body || " " })
+        ] }, i);
+      }),
+      !!f.more && /* @__PURE__ */ jsxs("div", { className: "dl hunk", children: [
+        /* @__PURE__ */ jsx("span", { className: "g", children: "⋯" }),
+        /* @__PURE__ */ jsxs("span", { className: "c", children: [
+          f.more,
+          " more lines"
+        ] })
+      ] })
+    ] }) })
+  ] });
+}
+function DiffView({ diff, id }) {
+  return /* @__PURE__ */ jsxs("div", { className: "diff", children: [
+    diff.truncated && /* @__PURE__ */ jsx("div", { className: "note warn", children: "Truncated: the machine cut this change short, so what is shown may be incomplete." }),
+    diff.files.map((f, i) => /* @__PURE__ */ jsx(DiffFileView, { f, id: id + ":" + i }, i)),
+    !!diff.more && /* @__PURE__ */ jsxs("div", { className: "note", children: [
+      diff.more,
+      " more files not shown"
+    ] })
+  ] });
+}
+function TodoList({ todos }) {
+  return /* @__PURE__ */ jsx("ul", { className: "todos", children: todos.map((t, i) => /* @__PURE__ */ jsxs("li", { className: "td " + t.status, children: [
+    /* @__PURE__ */ jsx("span", { className: "box", "aria-hidden": "true", children: t.status === "completed" ? "☑" : t.status === "in_progress" ? "▣" : "☐" }),
+    /* @__PURE__ */ jsx("span", { className: "txt", children: t.content })
+  ] }, i)) });
+}
+function KV({ args }) {
+  return /* @__PURE__ */ jsx("dl", { className: "kv", children: args.map((a, i) => /* @__PURE__ */ jsxs("div", { className: "kvr", children: [
+    /* @__PURE__ */ jsx("dt", { children: a.k }),
+    /* @__PURE__ */ jsx("dd", { children: a.v })
+  ] }, i)) });
+}
+const stateOf = (c) => {
+  var _a;
+  const failed = ((_a = c.result) == null ? void 0 : _a.ok) === false;
+  return !c.result ? /* @__PURE__ */ jsx("span", { className: "state", children: "…" }) : failed ? /* @__PURE__ */ jsx("span", { className: "state bad", "aria-label": "failed", children: "✗" }) : c.result.ok ? /* @__PURE__ */ jsx("span", { className: "state ok", "aria-label": "done", children: "✓" }) : null;
+};
+function OpCall({ c }) {
+  var _a, _b, _c, _d, _e;
+  const u = c.use;
+  const op = u.op;
+  const [v] = callVerb(c);
+  const failed = ((_a = c.result) == null ? void 0 : _a.ok) === false;
+  const key = "t:" + c.key;
+  const files = ((_b = u.diff) == null ? void 0 : _b.files) ?? [];
+  const added = files.reduce((n, f) => n + f.added, 0);
+  const removed = files.reduce((n, f) => n + f.removed, 0);
+  const done = ((_c = u.todos) == null ? void 0 : _c.filter((t) => t.status === "completed").length) ?? 0;
+  const pathArg = (op === "read" || op === "edit" || op === "write") && (u.path || ((_d = files[0]) == null ? void 0 : _d.path));
+  const quiet = (op === "edit" || op === "write") && !!u.diff && ((_e = c.result) == null ? void 0 : _e.ok) !== false;
+  const arg = op === "run" ? u.summary || u.command || "" : u.summary ?? "";
+  return /* @__PURE__ */ jsx(Details, { k: key, className: "tool op-" + op + (failed ? " failed" : "") + (op === "other" && /^(Waited|Read output|Stopped shell)$/.test(u.label ?? "") ? " quiet" : ""), defaultOpen: op === "todo", children: () => {
+    var _a2, _b2, _c2, _d2, _e2, _f, _g, _h, _i, _j, _k, _l;
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsxs("summary", { title: fmt$1(u.time ?? ((_a2 = c.result) == null ? void 0 : _a2.time)), children: [
+        /* @__PURE__ */ jsx("span", { className: "ico", children: opIcon(op) }),
+        /* @__PURE__ */ jsx("span", { className: "t", children: v }),
+        pathArg ? /* @__PURE__ */ jsx(PathText, { p: pathArg, link: op === "read" }) : arg ? /* @__PURE__ */ jsx("span", { className: "arg" + (op === "run" ? " cmdline" : ""), title: arg, children: arg }) : /* @__PURE__ */ jsx("span", { className: "arg" }),
+        files.length > 0 && /* @__PURE__ */ jsxs("span", { className: "stat", children: [
+          /* @__PURE__ */ jsxs("span", { className: "add", children: [
+            "+",
+            added
+          ] }),
+          " ",
+          /* @__PURE__ */ jsxs("span", { className: "del", children: [
+            "−",
+            removed
+          ] })
+        ] }),
+        op === "todo" && !!((_b2 = u.todos) == null ? void 0 : _b2.length) && /* @__PURE__ */ jsxs("span", { className: "stat plain", children: [
+          done,
+          "/",
+          u.todos.length
+        ] }),
+        u.truncated && !u.diff && /* @__PURE__ */ jsx("span", { className: "stat plain", title: "the machine cut this input short", children: "truncated" }),
+        stateOf(c)
+      ] }),
+      /* @__PURE__ */ jsxs("div", { className: "tb", children: [
+        op === "run" && !!u.command && /* @__PURE__ */ jsxs("pre", { className: "cmd", children: [
+          /* @__PURE__ */ jsx("span", { className: "prompt", children: "$" }),
+          " ",
+          u.command
+        ] }),
+        (op === "edit" || op === "write") && (u.diff ? /* @__PURE__ */ jsx(DiffView, { diff: u.diff, id: c.key }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+          !!pathArg && /* @__PURE__ */ jsx("div", { className: "pathline", children: /* @__PURE__ */ jsx(PathText, { p: pathArg }) }),
+          !!((_c2 = u.args) == null ? void 0 : _c2.length) && /* @__PURE__ */ jsx(KV, { args: u.args }),
+          u.input && /* @__PURE__ */ jsx(Capped, { id: c.key + ":in", max: 200, children: /* @__PURE__ */ jsx("pre", { className: "plain", children: u.input }) })
+        ] })),
+        op === "todo" && (((_d2 = u.todos) == null ? void 0 : _d2.length) ? /* @__PURE__ */ jsx(TodoList, { todos: u.todos }) : u.input ? /* @__PURE__ */ jsx(Capped, { id: c.key + ":in", max: 200, children: /* @__PURE__ */ jsx("pre", { className: "plain", children: u.input }) }) : null),
+        (op === "read" || op === "search" || op === "fetch" || op === "agent" || op === "other") && !!((_e2 = u.args) == null ? void 0 : _e2.length) && /* @__PURE__ */ jsx(KV, { args: u.args }),
+        op !== "todo" && !quiet && ((_f = c.result) == null ? void 0 : _f.html) && /* @__PURE__ */ jsx(Capped, { id: c.key + ":out", max: 240, children: /* @__PURE__ */ jsx("pre", { className: "out", dangerouslySetInnerHTML: { __html: c.result.html } }) }),
+        op !== "todo" && !quiet && !((_g = c.result) == null ? void 0 : _g.html) && !!((_h = c.result) == null ? void 0 : _h.text) && /* @__PURE__ */ jsx(Capped, { id: c.key + ":out", max: op === "run" ? 240 : 200, children: /* @__PURE__ */ jsx("pre", { className: "plain result" + (failed ? " bad" : ""), children: c.result.text }) }),
+        !u.diff && !((_i = u.args) == null ? void 0 : _i.length) && !u.command && !((_j = u.todos) == null ? void 0 : _j.length) && !((_k = c.result) == null ? void 0 : _k.text) && !((_l = c.result) == null ? void 0 : _l.html) && u.input && /* @__PURE__ */ jsx(Capped, { id: c.key + ":in", max: 200, children: /* @__PURE__ */ jsx("pre", { className: "plain", children: u.input }) })
+      ] })
+    ] });
+  } });
+}
+const fmt = (t) => t ? new Date(t).toLocaleString() : void 0;
 function Html({ html, cls }) {
   return /* @__PURE__ */ jsx("div", { className: cls, dangerouslySetInnerHTML: { __html: html ?? "" } });
 }
 function Call({ c }) {
-  var _a, _b, _c, _d;
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
   const fileHref = useContext(FileHrefCtx);
   if (c.kind === "thinking") {
-    return /* @__PURE__ */ jsx(Details, { k: "t:" + c.key, className: "tool", children: () => {
+    const first = (((_a = c.use) == null ? void 0 : _a.text) ?? "").split("\n").find((l) => l.trim()) ?? "";
+    return /* @__PURE__ */ jsx(Details, { k: "t:" + c.key, className: "tool think", children: () => {
       var _a2;
       return /* @__PURE__ */ jsxs(Fragment, { children: [
         /* @__PURE__ */ jsxs("summary", { children: [
           /* @__PURE__ */ jsx("span", { className: "ico", children: "✦" }),
-          /* @__PURE__ */ jsx("span", { className: "t", children: "Thought" })
+          /* @__PURE__ */ jsx("span", { className: "t", children: "Thought" }),
+          /* @__PURE__ */ jsx("span", { className: "arg", children: first.replace(/^\*+|\*+$/g, "") })
         ] }),
         /* @__PURE__ */ jsx("pre", { className: "tool-body", children: (_a2 = c.use) == null ? void 0 : _a2.text })
       ] });
     } });
   }
-  const name = ((_a = c.use) == null ? void 0 : _a.tool) ?? ((_b = c.result) == null ? void 0 : _b.tool) ?? "Tool";
-  const arg = ((_c = c.use) == null ? void 0 : _c.summary) ?? "";
-  const [v, noun] = verb(name);
+  if ((_b = c.use) == null ? void 0 : _b.op) return /* @__PURE__ */ jsx(OpCall, { c });
+  const name = ((_c = c.use) == null ? void 0 : _c.tool) ?? ((_d = c.result) == null ? void 0 : _d.tool) ?? "Tool";
+  const orphan = !c.use && !((_e = c.result) == null ? void 0 : _e.tool);
+  const arg = ((_f = c.use) == null ? void 0 : _f.summary) ?? (orphan ? ((_h = (((_g = c.result) == null ? void 0 : _g.text) ?? "").split("\n").find((l) => l.trim())) == null ? void 0 : _h.slice(0, 120)) ?? "" : "");
+  const [v, noun] = orphan ? ["Result", ""] : verb(name);
   const isFile = noun === "file" && arg.startsWith("/") && !!fileHref;
-  const failed = ((_d = c.result) == null ? void 0 : _d.ok) === false;
-  return /* @__PURE__ */ jsx(Details, { k: "t:" + c.key, className: "tool" + (failed ? " failed" : ""), children: () => {
+  const failed = ((_i = c.result) == null ? void 0 : _i.ok) === false;
+  return /* @__PURE__ */ jsx(Details, { k: "t:" + c.key, className: "tool" + (failed ? " failed" : "") + (orphan ? " quiet" : ""), children: () => {
     var _a2, _b2, _c2, _d2;
     return /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsxs("summary", { title: fmt(((_a2 = c.use) == null ? void 0 : _a2.time) ?? ((_b2 = c.result) == null ? void 0 : _b2.time)), children: [
@@ -746,7 +997,7 @@ function ChatRowImpl({ row }) {
   const first = row.items[0];
   switch (row.kind) {
     case "user":
-      return /* @__PURE__ */ jsx("div", { className: "msg user", "data-id": row.key, title: fmt(first.time), children: /* @__PURE__ */ jsx("div", { className: "bubble", children: first.text ?? stripTags(first.html) }) });
+      return /* @__PURE__ */ jsx("div", { className: "msg user", "data-id": row.key, title: fmt(first.time), children: /* @__PURE__ */ jsx("div", { className: "bubble" + (first.op === "slash" ? " slash" : ""), children: first.text ?? stripTags(first.html) }) });
     case "text":
       return /* @__PURE__ */ jsx("div", { className: "msg asst", "data-id": row.key, title: fmt(first.time), children: /* @__PURE__ */ jsx(Body, { item: first }) });
     case "block": {
@@ -770,10 +1021,14 @@ function ChatRowImpl({ row }) {
       const calls = pairCalls(row.items);
       if (calls.length === 1) return /* @__PURE__ */ jsx("div", { "data-id": row.key, children: /* @__PURE__ */ jsx(Call, { c: calls[0] }) });
       const tools = calls.filter((c) => c.kind === "tool");
-      const label = phrase(tools.map((c) => {
+      const label = tools.some((c) => {
+        var _a;
+        return (_a = c.use) == null ? void 0 : _a.op;
+      }) ? groupPhrase(calls) : phrase(tools.map((c) => {
         var _a, _b;
         return ((_a = c.use) == null ? void 0 : _a.tool) ?? ((_b = c.result) == null ? void 0 : _b.tool) ?? "Tool";
       }), calls.length - tools.length);
+      const dt = diffTotals(calls);
       const bad = tools.some((c) => {
         var _a;
         return ((_a = c.result) == null ? void 0 : _a.ok) === false;
@@ -787,6 +1042,17 @@ function ChatRowImpl({ row }) {
         /* @__PURE__ */ jsxs("summary", { children: [
           /* @__PURE__ */ jsx("span", { className: "ico", children: "⋯" }),
           /* @__PURE__ */ jsx("span", { className: "t", children: label }),
+          (dt.added > 0 || dt.removed > 0) && /* @__PURE__ */ jsxs("span", { className: "stat", children: [
+            /* @__PURE__ */ jsxs("span", { className: "add", children: [
+              "+",
+              dt.added
+            ] }),
+            " ",
+            /* @__PURE__ */ jsxs("span", { className: "del", children: [
+              "−",
+              dt.removed
+            ] })
+          ] }),
           bad ? /* @__PURE__ */ jsx("span", { className: "state bad", "aria-label": "failed", children: "✗" }) : pending ? /* @__PURE__ */ jsx("span", { className: "state", children: "…" }) : ok ? /* @__PURE__ */ jsx("span", { className: "state ok", "aria-label": "done", children: "✓" }) : null
         ] }),
         /* @__PURE__ */ jsx("div", { className: "tool-list", children: calls.map((c) => /* @__PURE__ */ jsx(Call, { c }, c.key)) })
@@ -1053,7 +1319,7 @@ function VirtualListInner({ items, getKey, render, estimate = 90, overscan = 900
 }
 const VirtualList = forwardRef(VirtualListInner);
 const keyOf = (r) => r.key;
-const ChatView = forwardRef(function ChatView2({ items, loading, error, blocked, status, offline, onKeys, fileHref, onNavigate, searchOpen, onSearchClose, footer, className = "" }, ref) {
+const ChatView = forwardRef(function ChatView2({ items, loading, error, blocked, status, offline, onKeys, fileHref, cwd, onNavigate, searchOpen, onSearchClose, footer, className = "" }, ref) {
   const list = useRef(null);
   const rows = useMemo(() => buildRows(items), [items]);
   const [pinned, setPinned] = useState(true);
@@ -1095,6 +1361,11 @@ const ChatView = forwardRef(function ChatView2({ items, loading, error, blocked,
       return;
     }
     const a = t.closest("a[href]");
+    if (a && a.target !== "_blank" && /^https?:/i.test(a.getAttribute("href") ?? "") && a.origin !== window.location.origin && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+      e.preventDefault();
+      window.open(a.href, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (!a || !onNavigate || a.target === "_blank" || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     if (onNavigate(a.href, a)) e.preventDefault();
   };
@@ -1128,7 +1399,7 @@ const ChatView = forwardRef(function ChatView2({ items, loading, error, blocked,
       /* @__PURE__ */ jsx("button", { type: "button", className: "icon", "aria-label": "Previous match", onClick: () => jump(-1), children: "↑" }),
       /* @__PURE__ */ jsx("button", { type: "button", className: "icon", "aria-label": "Next match", onClick: () => jump(1), children: "↓" })
     ] }),
-    /* @__PURE__ */ jsx(FileHrefCtx.Provider, { value: fileHref ?? null, children: /* @__PURE__ */ jsx(OpenCtx.Provider, { value: openCtx, children: /* @__PURE__ */ jsx(VirtualList, { ref: list, items: rows, getKey: keyOf, onPinnedChange: setPinned, header, render: (r) => /* @__PURE__ */ jsx(ChatRow, { row: r }) }) }) }),
+    /* @__PURE__ */ jsx(FileHrefCtx.Provider, { value: fileHref ?? null, children: /* @__PURE__ */ jsx(CwdCtx.Provider, { value: cwd, children: /* @__PURE__ */ jsx(OpenCtx.Provider, { value: openCtx, children: /* @__PURE__ */ jsx(VirtualList, { ref: list, items: rows, getKey: keyOf, onPinnedChange: setPinned, header, render: (r) => /* @__PURE__ */ jsx(ChatRow, { row: r }) }) }) }) }),
     footer,
     blocked && !offline && onKeys && /* @__PURE__ */ jsx(ChoiceBar, { blocked, onKeys: async (keys) => {
       var _a;
@@ -1338,7 +1609,7 @@ const sessionDrafts = webStorage(() => sessionStorage, "klark:");
 function readerClass(agent) {
   if (!agent) return "shell";
   const k = agentKey(agent);
-  return k === "claude" ? "claude" : k === "opencode" ? "opencode" : k === "agy" ? "agy" : k === "other" ? "generic" : "devin";
+  return k === "claude" ? "claude" : k === "opencode" ? "opencode" : k === "codex" ? "codex" : k === "agy" ? "agy" : k === "other" ? "generic" : "devin";
 }
 function sizeLabel(n) {
   if (n < 1024) return `${n} B`;
@@ -1463,6 +1734,7 @@ function HubPane({
               status,
               offline,
               fileHref,
+              cwd: info ? paneCwd(info) : void 0,
               onNavigate,
               searchOpen,
               onSearchClose: () => setSearchOpen(false),
@@ -1628,13 +1900,21 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
     const agent = paneAgent(r.pane);
     const cur = (current == null ? void 0 : current.machine) === r.machineId && (current == null ? void 0 : current.pane) === r.pane.pane_id;
     if (recentRow) pre = [items.filter((i) => i.machine.online).length > 1 ? r.machineName : "", r.session, r.workspace].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ");
-    const compact = !!ws || recentRow;
+    const compact = !!ws || recentRow || ws === void 0 && !!pre;
+    const nMachines = items.filter((i) => i.machine.online).length;
+    const title = displayName(r.pane);
+    const subParts = ws || recentRow ? [] : [
+      agent && !title.toLowerCase().includes(agent.toLowerCase()) ? agent.toLowerCase() : "",
+      nMachines > 1 ? r.machineName : "",
+      r.session && r.session !== folderName(paneCwd(r.pane)) && r.session !== title && r.session !== r.machineName ? r.session : ""
+    ].filter(Boolean);
+    const sub = renderSubtitle ? renderSubtitle(r) : subParts.join(" · ");
     const tip = ws ? [pre, pre ? ws.branch : "", agent == null ? void 0 : agent.toLowerCase(), st === "blocked" ? "needs you" : "", paneCwd(r.pane)].filter(Boolean).join(" · ") : paneCwd(r.pane);
     return /* @__PURE__ */ jsxs(
       "a",
       {
         href: hrefFor == null ? void 0 : hrefFor(r.machineId, r.pane.pane_id),
-        className: "ent" + (compact ? " c" : "") + (cur ? " cur" : ""),
+        className: "ent" + (compact ? " c" : "") + (cur ? " cur" : "") + (depth ? " nest" : ""),
         title: tip,
         style: depth ? { marginLeft: depth * 12 } : void 0,
         onClick: click(r.machineId, r.pane.pane_id),
@@ -1643,23 +1923,11 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
           /* @__PURE__ */ jsx("span", { className: "dot dot-" + (st || "none"), "aria-hidden": "true" }),
           /* @__PURE__ */ jsx("span", { className: "badge-a", "data-agent": agentKey(agent), "aria-hidden": "true", children: agentIcon(agent) }),
           /* @__PURE__ */ jsxs("span", { className: "ent-title", children: [
-            tl && /* @__PURE__ */ jsx("span", { className: "tl", "aria-hidden": "true", children: tl }),
             compact && pre && /* @__PURE__ */ jsx("span", { className: "ws-pre", children: /* @__PURE__ */ jsx(Hl, { text: pre, words }) }),
             /* @__PURE__ */ jsx(Hl, { text: displayName(r.pane), words })
           ] }),
-          ws && pre ? /* @__PURE__ */ jsx(GitBadge, { ahead: ws.ahead, behind: ws.behind }) : /* @__PURE__ */ jsx("span", { className: "ent-time", children: st === "blocked" ? "!" : "" }),
-          !compact && /* @__PURE__ */ jsxs("span", { className: "ent-sub", children: [
-            st === "blocked" && /* @__PURE__ */ jsx("b", { className: "needs", children: "needs you · " }),
-            renderSubtitle ? renderSubtitle(r) : /* @__PURE__ */ jsxs(Fragment, { children: [
-              agent && /* @__PURE__ */ jsxs(Fragment, { children: [
-                /* @__PURE__ */ jsx("b", { className: "kind", children: agent.toLowerCase() }),
-                " · "
-              ] }),
-              r.machineName,
-              " · ",
-              r.session
-            ] })
-          ] })
+          st === "blocked" ? /* @__PURE__ */ jsx("span", { className: "ent-time needs", children: "needs you" }) : ws && pre ? /* @__PURE__ */ jsx(GitBadge, { ahead: ws.ahead, behind: ws.behind }) : /* @__PURE__ */ jsx("span", { className: "ent-time" }),
+          !compact && sub && /* @__PURE__ */ jsx("span", { className: "ent-sub", children: sub })
         ]
       },
       (recentRow ? "r:" : "") + r.machineId + "/" + r.pane.pane_id
@@ -1671,8 +1939,7 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
     const k = `w:${mid}/${w.id}`;
     const open = !folded.has(k);
     return /* @__PURE__ */ jsxs("div", { className: "ws", children: [
-      /* @__PURE__ */ jsxs("button", { type: "button", className: "proj-head ws-head" + (w.linked ? " linked" : ""), style: { paddingLeft: 8 + depth * 12 }, "aria-expanded": open, onClick: () => fold(k), title: [...ctx, w.label, w.branch].filter(Boolean).join(" · "), children: [
-        linked && /* @__PURE__ */ jsx("span", { className: "tl", "aria-hidden": "true", children: "└─" }),
+      /* @__PURE__ */ jsxs("button", { type: "button", className: "proj-head ws-head" + (w.linked ? " linked" : "") + (depth ? " nest" : ""), style: { paddingLeft: 8 + depth * 12 }, "aria-expanded": open, onClick: () => fold(k), title: [...ctx, w.label, w.branch].filter(Boolean).join(" · "), children: [
         /* @__PURE__ */ jsx("span", { className: "chev", children: open ? "▾" : "▸" }),
         ctx.length > 0 && /* @__PURE__ */ jsx("span", { className: "ws-pre", children: ctx.join(" · ") }),
         /* @__PURE__ */ jsx("span", { className: "proj-name", children: /* @__PURE__ */ jsx(Hl, { text: w.label, words }) }),
@@ -1716,7 +1983,7 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
             const sk = `s:${s2.key}`;
             const sHead = m.sessions.length > 1 && s2.workspaces.length > 1;
             const sopen = !sHead || !folded.has(sk);
-            const ctx = [...showMachines && chain ? [m.name] : [], ...!sHead && sessionCount > 1 ? [s2.name] : []];
+            const ctx = [...showMachines && chain ? [m.name] : [], ...!sHead && sessionCount > 1 && s2.name !== "default" ? [s2.name] : []];
             return /* @__PURE__ */ jsxs("div", { className: "sess", children: [
               sHead && /* @__PURE__ */ jsxs("button", { type: "button", className: "proj-head sess-head", style: { paddingLeft: 8 + base * 12 }, "aria-expanded": sopen, onClick: () => fold(sk), children: [
                 /* @__PURE__ */ jsx("span", { className: "chev", children: sopen ? "▾" : "▸" }),
@@ -1730,6 +1997,7 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
       }),
       tab === "all" && groups.map((g) => {
         const open = !folded.has(g.key);
+        if (g.rows.length === 1 && !renderGroupExtra) return /* @__PURE__ */ jsx("section", { className: "proj single", children: entry(g.rows[0], "", 0, void 0, g.name) }, g.key);
         return /* @__PURE__ */ jsxs("section", { className: "proj", children: [
           /* @__PURE__ */ jsxs("button", { type: "button", className: "proj-head", title: g.path, "aria-expanded": open, onClick: () => fold(g.key), children: [
             /* @__PURE__ */ jsx("span", { className: "chev", children: open ? "▾" : "▸" }),
@@ -1737,7 +2005,7 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
             /* @__PURE__ */ jsx("span", { className: "proj-n", children: g.rows.length }),
             renderGroupExtra == null ? void 0 : renderGroupExtra(g)
           ] }),
-          open && g.rows.map((r, ri) => entry(r, ri === g.rows.length - 1 ? "└─" : "├─", 0))
+          open && g.rows.map((r) => entry(r, "", 0))
         ] }, g.key);
       }),
       tab === "all" && filter && groups.length === 0 && hier.machines.length === 0 && /* @__PURE__ */ jsx("p", { className: "empty pad", children: "No match." }),
@@ -1768,6 +2036,7 @@ export {
   ChatView,
   ChoiceBar,
   Composer,
+  CwdCtx,
   FileHrefCtx,
   HubPane,
   IconBack,
@@ -1790,13 +2059,16 @@ export {
   backoff,
   buildHierarchy,
   buildRows,
+  callVerb,
   choiceKeys,
   computeWindow,
   connectSSE,
   decodeBase64,
   defaultStorage,
+  diffTotals,
   displayName,
   folderName,
+  groupPhrase,
   groupRows,
   hasHierarchy,
   highlight,
@@ -1808,6 +2080,7 @@ export {
   memoryStorage,
   mergeItems,
   offsets,
+  opIcon,
   pairCalls,
   paneAgent,
   paneCwd,
@@ -1817,6 +2090,7 @@ export {
   phrase,
   plainWorkspaceLabel,
   recentKey,
+  relPath,
   rowScore,
   serializeRecent,
   slashMatches,

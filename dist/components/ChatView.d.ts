@@ -13,6 +13,8 @@ export interface ChatViewProps {
     onKeys?: (keys: string[]) => Promise<unknown> | void;
     /** Links of file paths in tool rows (server-rendered paths come linked already). */
     fileHref?: (path: string, line?: number) => string;
+    /** The pane's folder: file paths under it are shown relative in tool rows. */
+    cwd?: string;
     /**
      * A plain left click on a link inside the chat (file paths, `a.fpath`). Return true to say it was handled
      * (the browser's navigation is then prevented).
