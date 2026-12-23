@@ -1058,6 +1058,10 @@ pub fn forget_served(name: &str) -> Result<Option<Vec<String>>, String> {
         "removed the {} hook from config.toml",
         hook_name(name)
     ));
+    // The running server holds the old hook list until it reloads; no server running is fine.
+    if klark_cmd(&["server", "reload-config"]).0 {
+        out.push("reloaded the running server's config".to_string());
+    }
     if let Ok(root) = hubs_root() {
         let dir = root.join(name);
         if dir.exists() {
