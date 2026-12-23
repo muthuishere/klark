@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### Changed
+- The `klark` npm package has no install script any more, so npm 11.17+ shows no allow-scripts warning (and npm 12 has nothing to block). On macOS and Linux the launcher swaps itself for the native binary on its first run, as it already did when scripts were blocked.
+
 ### Added
+- `npm i -g klark` works on Windows (x64, and Windows on ARM through the same x64 exe): a fifth platform package `@muthuishere/klark-win32-x64` carries `klark.exe` with the pinned modern ConPTY (`conpty\`) and the third-party notices next to it, and the launcher starts `klark.exe` from it. On Windows the launcher always runs through Node (npm's `klark.cmd`), so nothing is swapped in; `install.cmd` still starts faster.
+- Releases build `klark-windows-x86_64.exe` and `klark-windows-x86_64.zip` (klark.exe plus the ConPTY, as `install.cmd` prefers) in CI again, each with a `.sha256`, and `latest.json` lists `windows-x86_64`.
+- `klark update` and the background installer step aside for an npm install on Windows too (`node_modules\@muthuishere\klark-win32-x64\bin\klark.exe`), as on macOS and Linux.
 - `klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]` runs a klark hub on this machine in one line, on macOS, Linux and Windows, with no Docker. The first run downloads the `klarkhub` that matches this klark's version from the GitHub release into `~/.klark/hubs/bin/` (checking its sha256; klark itself stays light, the hub is not bundled), creates a random admin password and a machine token, runs the hub as a supervised klark start hook (`restart = "on-failure"`, a marked block in `config.toml` that runs the hidden `klark hub _run <name>`), waits for `/healthz`, links this machine with no approval step, and opens the browser signed in. Each step prints one aligned line with a tick, or one line with the fix; colour only on a terminal (`NO_COLOR` respected). Everything for a hub is in `~/.klark/hubs/<name>/` (`local` by default).
 - The admin password is passed to the hub only on its first start; the hub keeps it in its SQLite, so a password changed in the hub stays changed. It is printed when stdout is a terminal (also inside a klark pane); piped, with `--json` or in a non-terminal shell, `serve` and `klark hub creds [<name>]` print a hint instead.
 - One-time local sign-in: `klark hub open [<name>]` (and `serve`) write `data/login-once` (0600, 60 s) and open `/login/once?code=…`. The hub signs the browser in as admin only if the code matches that file (constant-time compare) and has not expired, deletes the file, and redirects to `/`.

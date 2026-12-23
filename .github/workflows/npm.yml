@@ -6,18 +6,18 @@
 # One-time setup on npmjs.com (package settings, Trusted publishing):
 #   GitHub Actions, repo muthuishere/klark, workflow npm.yml, environment npm.
 #
-# The "klark" job publishes the whole binary: four platform packages
-# (@muthuishere/klark-darwin-arm64, -darwin-x64, -linux-arm64, -linux-x64) and then the
+# The "klark" job publishes the whole binary: five platform packages
+# (@muthuishere/klark-darwin-arm64, -darwin-x64, -linux-arm64, -linux-x64, -win32-x64) and then the
 # main package "klark" (so `npm i -g klark` / `npx klark` work). It waits for the release
 # assets that klark.yml builds on the same tag, then runs scripts/npm_pack_klark.sh.
-# ONE-TIME owner setup for it: the FIVE package names above each need the same Trusted
+# ONE-TIME owner setup for it: the SIX package names above each need the same Trusted
 # publishing config as hub-ui (GitHub Actions, repo muthuishere/klark, workflow npm.yml,
 # environment npm). Unsure whether npmjs.com lets you configure that before a package exists
 # (the setting lives on the package's settings page; the docs only say a new configuration
 # must complete its first publish within 2 days). Safe order: publish the first release once
 # by hand with your own login (scripts/npm_pack_klark.sh <version>, then `npm publish
-# --access public <tarball>` for the four platform tarballs, then klark), then add the
-# trusted publisher on each of the five packages; later tags publish from CI.
+# --access public <tarball>` for the five platform tarballs, then klark), then add the
+# trusted publisher on each of the six packages; later tags publish from CI.
 name: npm
 on:
   push:
@@ -106,7 +106,7 @@ jobs:
       - name: Already on npm?
         id: check
         run: |
-          # "klark" is published last, so if it is there, all five are.
+          # "klark" is published last, so if it is there, all six are.
           if npm view "klark@$VERSION" version >/dev/null 2>&1; then
             echo "::notice title=npm::klark@$VERSION is already published; nothing to do"
             echo "published=yes" >> "$GITHUB_OUTPUT"
@@ -115,7 +115,7 @@ jobs:
         if: steps.check.outputs.published != 'yes'
         run: |
           # klark.yml builds the binaries on this tag and creates the release with all of them.
-          want="klark-macos-aarch64 klark-macos-x86_64 klark-linux-aarch64 klark-linux-x86_64"
+          want="klark-macos-aarch64 klark-macos-x86_64 klark-linux-aarch64 klark-linux-x86_64 klark-windows-x86_64.zip"
           deadline=$(( $(date +%s) + 3600 ))
           while :; do
             have="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null || true)"
