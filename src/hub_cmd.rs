@@ -19,8 +19,13 @@ use serde_json::{json, Value};
 const USAGE: &str =
     "usage: klark hub connect [--url http://host[:port]] [--as <name>] [<name>] [--agents a,b]
                          [--token <machine-token> | --token-stdin] [--no-browser] [--foreground]
-       klark hub stop                   ends the connection (alias: disconnect)
+       klark hub stop [<name>]          ends the connection to <name>; with no name, ends all of them
+                                        (alias: disconnect). Connections are per hub: a machine can be
+                                        linked to several hubs at once, and connecting one leaves the others.
        klark hub ls | use <name> | rm <name> | status [<name>]
+       klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
+                                        a hub on this machine in one line (see `klark hub serve --help`)
+       klark hub open [<name>] | creds [<name>] | stop-server [<name>]
        connect --url adds (or refreshes) a hub: approve this machine in the browser and the hub
        issues its token. With a <name>, connects to that saved hub; with nothing, the default.
        Saved in <config dir>/hubs.json (0600). --token / --token-stdin / KLARK_HUB_TOKEN skip the
@@ -365,13 +370,30 @@ pub fn run(args: &[String]) -> ! {
             one_name(rest).map(|n| edit(|h| h.use_default(&n).map(|_| format!("default hub: {n}"))))
         }
         Some("rm") => one_name(rest).map(|n| {
-            edit(|h| {
-                h.remove(&n).map(|note| match note {
-                    Some(note) => format!("removed {n}; {note}"),
-                    None => format!("removed {n}"),
-                })
-            })
+            // A hub that `klark hub serve` made: stop it and drop its hook first.
+            let served = crate::hub_serve::forget_served(&n).unwrap_or_else(|e| fail(e));
+            let saved = Hubs::load().hubs.contains_key(&n);
+            if served.is_none() || saved {
+                edit(|h| {
+                    h.remove(&n).map(|note| match note {
+                        Some(note) => format!("removed {n}; {note}"),
+                        None => format!("removed {n}"),
+                    })
+                });
+            }
+            for line in served.unwrap_or_default() {
+                println!("klark hub: {line}");
+            }
         }),
+        Some("serve") if rest.iter().any(|a| a == "-h" || a == "--help") => {
+            println!("{}", crate::hub_serve::USAGE);
+            std::process::exit(0);
+        }
+        Some("serve") => crate::hub_serve::run(rest),
+        Some("creds") => crate::hub_serve::creds(rest),
+        Some("open") => crate::hub_serve::open(rest),
+        Some("_run") => crate::hub_serve::run_hub(rest),
+        Some("stop-server") => crate::hub_serve::stop_server(rest),
         Some("status") if rest.len() <= 1 => Ok(status(rest.first().map(String::as_str))),
         Some("-h" | "--help") => {
             println!("{USAGE}");
@@ -465,11 +487,14 @@ fn connect(o: ConnectOptions) {
             }
         }
     };
-    // The hub you connect to is the default from now on.
-    let make_default = hubs.default.as_deref() != Some(name.as_str());
-    if hubs.hubs.get(&name) != Some(&hub) || make_default {
+    // The default hub stays as it is (it is only set when there was none): connections to
+    // several hubs run side by side, and `klark hub use <name>` picks the default for msg/offer.
+    let new_default = hubs
+        .default
+        .as_ref()
+        .is_none_or(|d| !hubs.hubs.contains_key(d));
+    if hubs.hubs.get(&name) != Some(&hub) || new_default {
         hubs.add(&name, hub.clone());
-        hubs.default = Some(name.clone());
         hubs.save_to(&path).unwrap_or_else(|e| fail(e));
         eprintln!(
             "klark hub: saved {name} ({}) in {}",
@@ -478,7 +503,7 @@ fn connect(o: ConnectOptions) {
         );
     }
     if !o.foreground {
-        background(&name, &o.agents);
+        background(&name, &o.agents, false);
         return;
     }
     match expose_args(&hub, &o.agents) {
@@ -502,26 +527,55 @@ fn stop_background(name: &str) -> bool {
     };
     let _ = std::fs::remove_file(&path);
     // Only a klark process: the pid may have been reused since.
-    let ours = Command::new("ps")
+    pid_is_hub_connect(pid) && kill_pid(pid)
+}
+
+/// Whether `pid` is a `klark hub connect` (unix: its command line; Windows: a klark.exe image).
+#[cfg(unix)]
+fn pid_is_hub_connect(pid: i32) -> bool {
+    Command::new("ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).contains("klark hub connect"))
-        .unwrap_or(false);
-    ours && Command::new("kill")
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn pid_is_hub_connect(pid: i32) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .to_ascii_lowercase()
+                .contains("klark")
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn kill_pid(pid: i32) -> bool {
+    Command::new("kill")
         .arg(pid.to_string())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+fn kill_pid(pid: i32) -> bool {
+    Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
 }
 
 /// Run the connection detached from this terminal: closing the tab or Ctrl-C no longer
 /// drops the machine off the hub. The child reads the saved token, so none is on its argv.
-fn background(name: &str, agents: &[String]) {
-    // One hub at a time: connecting here ends any other background connection.
-    for other in Hubs::load().hubs.keys() {
-        if stop_background(other) && other != name {
-            eprintln!("klark hub: disconnected from {other}");
-        }
-    }
+fn background(name: &str, agents: &[String], quiet: bool) {
+    // Connections are per hub: only a previous connection to this same hub is replaced.
+    stop_background(name);
     let log_path = Hubs::path().with_file_name(format!("hub-{name}.log"));
     let log = std::fs::OpenOptions::new()
         .create(true)
@@ -542,13 +596,48 @@ fn background(name: &str, agents: &[String]) {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    // Windows: detached from this console, and the caller's own stdout/stderr pipes are not
+    // inherited (a script reading `klark hub serve` output would wait for EOF forever).
+    #[cfg(windows)]
+    let child =
+        crate::platform::spawn_detached_feed(&mut cmd).unwrap_or_else(|e| fail(e.to_string()));
+    #[cfg(not(windows))]
     let child = cmd.spawn().unwrap_or_else(|e| fail(e.to_string()));
     let _ = std::fs::write(pid_path(name), child.id().to_string());
-    eprintln!(
-        "klark hub: connected in the background (pid {}, log {}); stop with `klark hub stop`",
-        child.id(),
-        log_path.display()
-    );
+    if !quiet {
+        eprintln!(
+            "klark hub: connected in the background (pid {}, log {}); stop with `klark hub stop`",
+            child.id(),
+            log_path.display()
+        );
+    }
+}
+
+/// Whether the background connection to `name` is alive.
+pub(crate) fn connection_running(name: &str) -> bool {
+    let Some(pid) = std::fs::read_to_string(pid_path(name))
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok())
+    else {
+        return false;
+    };
+    pid_is_hub_connect(pid)
+}
+
+/// The saved hubs other than `name` that this machine is connected to right now. Connections are
+/// independent: a machine can be linked to several hubs at once.
+pub(crate) fn other_connections(name: &str) -> Vec<String> {
+    Hubs::load()
+        .hubs
+        .keys()
+        .filter(|other| other.as_str() != name && connection_running(other))
+        .cloned()
+        .collect()
+}
+
+/// Connect `name` in the background without a message (`klark hub serve`).
+pub(crate) fn start_background(name: &str, quiet: bool) {
+    background(name, &[], quiet);
 }
 
 fn disconnect(name: Option<&str>) {
@@ -587,7 +676,11 @@ fn reachable(url: &str) -> String {
 }
 
 /// `klark hub ls` rows; never tokens.
-pub fn ls_rows(hubs: &Hubs, reach: impl Fn(&str) -> String) -> Vec<String> {
+pub fn ls_rows(
+    hubs: &Hubs,
+    reach: impl Fn(&str) -> String,
+    linked: impl Fn(&str) -> bool,
+) -> Vec<String> {
     hubs.hubs
         .iter()
         .map(|(name, h)| {
@@ -597,10 +690,11 @@ pub fn ls_rows(hubs: &Hubs, reach: impl Fn(&str) -> String) -> Vec<String> {
                 " "
             };
             format!(
-                "{mark} {name}\t{}\tmachine {}\t{}",
+                "{mark} {name}\t{}\tmachine {}\t{}\t{}",
                 h.url,
                 h.machine,
-                reach(&h.url)
+                reach(&h.url),
+                if linked(name) { "linked" } else { "not linked" }
             )
         })
         .collect()
@@ -612,31 +706,69 @@ fn ls() {
         println!("no saved hubs (run `klark hub connect --url http://host:port`)");
         return;
     }
-    for row in ls_rows(&hubs, reachable) {
+    for row in ls_rows(&hubs, reachable, |n| {
+        let ws = hubs
+            .hubs
+            .get(n)
+            .and_then(|h| agent_url(&h.url).ok())
+            .unwrap_or_default();
+        expose_running(&ws, n)
+    }) {
         println!("{row}");
     }
 }
 
 fn status(name: Option<&str>) {
-    let Some((name, h)) = Hubs::load().get(name) else {
+    let all = Hubs::load();
+    // A name shows that hub; with none, every saved hub, each with its own link state.
+    let names: Vec<String> = match name {
+        Some(n) => vec![n.to_string()],
+        None => all.hubs.keys().cloned().collect(),
+    };
+    if names.is_empty() {
         println!("hub:     none (run `klark hub connect --url http://host:port`)");
         return;
-    };
-    println!("hub:     {name} {} ({})", h.url, reachable(&h.url));
-    println!("machine: {}", h.machine);
-    let ws = agent_url(&h.url).unwrap_or_default();
-    println!(
-        "linked:  {}",
-        if expose_running(&ws, &name) {
-            "yes (klark expose is running)"
-        } else {
-            "no (run `klark hub connect`)"
+    }
+    for (i, n) in names.iter().enumerate() {
+        let Some(h) = all.hubs.get(n) else {
+            fail(format!("no saved hub named {n} (see `klark hub ls`)"));
+        };
+        if i > 0 {
+            println!();
         }
-    );
+        let mark = if all.default.as_deref() == Some(n.as_str()) {
+            " (default)"
+        } else {
+            ""
+        };
+        println!("hub:     {n}{mark} {} ({})", h.url, reachable(&h.url));
+        println!("machine: {}", h.machine);
+        let ws = agent_url(&h.url).unwrap_or_default();
+        println!(
+            "linked:  {}",
+            if expose_running(&ws, n) {
+                "yes (klark expose is running)"
+            } else {
+                "no (run `klark hub connect`)"
+            }
+        );
+    }
 }
 
-/// Whether a `klark expose` / `klark hub connect` for this hub runs here.
+/// Whether a `klark expose` / `klark hub connect` for THIS hub runs here (the background
+/// connection's pid file, or a foreground one whose command line names this hub).
+#[cfg(windows)]
+fn expose_running(_ws: &str, name: &str) -> bool {
+    connection_running(name)
+}
+
+#[cfg(unix)]
 fn expose_running(ws: &str, name: &str) -> bool {
+    connection_running(name) || expose_ps_match(ws, name)
+}
+
+#[cfg(unix)]
+fn expose_ps_match(ws: &str, name: &str) -> bool {
     let Ok(out) = Command::new("ps")
         .args(["-ax", "-o", "pid=,command="])
         .output()
@@ -647,10 +779,11 @@ fn expose_running(ws: &str, name: &str) -> bool {
     String::from_utf8_lossy(&out.stdout).lines().any(|l| {
         let l = l.trim_start();
         let (pid, cmd) = l.split_once(' ').unwrap_or((l, ""));
+        let words: Vec<&str> = cmd.split_whitespace().collect();
         pid != me
             && cmd.contains("klark")
-            && (cmd.contains(" hub connect") || cmd.contains(name) || cmd.contains(ws))
-            && (cmd.contains(" hub connect") || cmd.contains(" expose "))
+            && ((cmd.contains(" hub connect") && words.contains(&name))
+                || (cmd.contains(" expose ") && words.contains(&ws)))
     })
 }
 
@@ -724,8 +857,9 @@ mod tests {
         h.add("a", hub("http://a:1"));
         h.add("b", hub("http://b:1"));
         assert_eq!(h.default.as_deref(), Some("a"), "first hub is the default");
-        let rows = ls_rows(&h, |_| "reachable".into());
-        assert_eq!(rows[0], "* a\thttp://a:1\tmachine box\treachable");
+        let rows = ls_rows(&h, |_| "reachable".into(), |n| n == "a");
+        assert_eq!(rows[0], "* a\thttp://a:1\tmachine box\treachable\tlinked");
+        assert!(rows[1].ends_with("\tnot linked"));
         assert!(rows[1].starts_with("  b\t"));
         assert!(rows.iter().all(|r| !r.contains("secret-token")));
         h.use_default("b").unwrap();

@@ -12,6 +12,71 @@ deploy it once, then link any number of machines to it.
 - Run **exactly one replica**. SQLite is a local file.
 - Machines dial out to the hub. Nothing listens on the machines.
 
+## One line: klark hub serve
+
+On macOS, Linux or Windows with klark, no Docker is needed:
+
+```sh
+klark hub serve
+```
+
+```text
+  klark hub  · local · 0.13.5 ·  installing
+
+  ✓ Hub binary     klarkhub 0.13.5 downloaded, checksum ok
+  ✓ Credentials    admin password and this machine's token created
+  ✓ Supervised     klark hook klarkhub-local, restarts on failure
+  ✓ Started        healthy in 1 s
+  ✓ Admin          sign-in verified
+  ✓ This machine   linked, no approval needed
+
+  ╭─────────────────────────────────────────────╮
+  │  Open      http://127.0.0.1:7470            │
+  │  Sign in   admin                            │
+  │  Password  xxxxx-xxxxx-xxxxx-xxxxx-xxxxx    │
+  ╰─────────────────────────────────────────────╯
+  later: klark hub open  ·  klark hub creds
+
+  opening your browser, signed in as admin
+```
+
+- **Light by design.** klark does not carry the hub. The first run downloads the `klarkhub` for
+  klark's own version (about 6 MB, checked against its sha256) into `~/.klark/hubs/bin/`; the
+  current and the previous version are kept.
+- **Runs in the background.** The hub is a klark start hook (a marked block in `config.toml`,
+  restart on failure) that runs `klark hub _run <name>`, so it survives closing the terminal and
+  starts again with klark's hooks, the same on every platform. See
+  [hooks](https://github.com/muthuishere/klark/blob/master/docs/hooks.md). If the hooks supervisor
+  was not running, `serve` starts it, and it starts every hook in `config.toml`.
+- **Credentials.** The first run makes a random admin password and passes it to the hub once; the
+  hub keeps it (hashed) in its own SQLite, so a password you change in the hub stays changed. The
+  password is printed when stdout is a terminal. Piped, with `--json`, or in an agent's non-terminal
+  shell, `serve` and `klark hub creds` print a hint instead of the value. A copy is in
+  `~/.klark/hubs/local/credentials.json` (0600 on macOS and Linux; on Windows it is in your user
+  profile). This machine's token goes straight into `hubs.json`, so the machine is linked with no
+  approval step.
+- **Signed in for you.** `serve` (on a terminal) and `klark hub open [name]` write a one-time code
+  to `data/login-once` (0600, valid 60 s) and open `/login/once?code=…`. The hub checks the code
+  against that file in constant time, signs the browser in as admin, deletes the file and redirects
+  to `/`. A second use, a wrong code or an expired one gets a 403. Only someone who can write the
+  hub's data folder can use it, also with `--lan`.
+- **Later runs.** `klark hub serve` prints one line and changes nothing. After `klark update` it
+  upgrades the hub: `hub.db` is copied to `data/backup/pre-upgrade-<old>.db`, the new hub starts, and
+  if it is not healthy the old binary and database come back.
+- **Options.** `--port 7470` (the next free port is used when it is taken), `--lan` (bind every
+  interface; plain HTTP, put TLS in front), `--no-browser`, `--json` (the steps as data, never the
+  password), and a name: `klark hub serve lab` keeps its files in `~/.klark/hubs/lab/`.
+  `klark hub stop-server [name]` stops the hub and keeps its data; `klark hub stop` still ends this
+  machine's connection. `klark hub rm <name>` forgets the hub: it stops the hub, removes its hook block from `config.toml` and its saved entry, and keeps the folder (`~/.klark/hubs/<name>/`: data, credentials, backups), printing where it is. Delete that folder yourself to remove the data.
+  An interrupted run is finished by running the command again. Colour is used
+  only on a terminal and `NO_COLOR` turns it off.
+- **Browser.** Set `BROWSER` to a program (a full path is fine, spaces included) to choose the
+  browser: it is run with the URL as its only argument.
+- **Offline or testing:** `KLARK_HUB_BINARY=/path/to/klarkhub klark hub serve` uses that binary
+  instead of downloading.
+
+For a server, a container, or more than one replica, use one of the options below.
+
 ## Start the hub
 
 Pick one. All three end at the same place: a hub on port 7470 that you open in a browser.

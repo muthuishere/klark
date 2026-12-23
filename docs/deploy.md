@@ -4,6 +4,27 @@ The hub is one container, image `klarkhub`, serving plain HTTP on port 7470
 with all state in `/data` (`hub.db`, `session.key`, backups). Run exactly
 one replica: SQLite is a local file.
 
+## Local hub in one command
+
+For this machine (macOS, Linux or Windows, no Docker), with klark installed:
+
+```sh
+klark hub serve
+```
+
+The first run downloads the `klarkhub` for klark's version into `~/.klark/hubs/bin/` (sha256 checked), makes a random admin password and a machine token, runs the hub as a klark start hook (a marked block in `config.toml`, restart on failure), links this machine and opens the browser signed in as admin. A later run prints one line.
+
+```sh
+klark hub open                  # browser, signed in as admin
+klark hub creds                 # the first-run password (terminal only)
+klark hub stop-server           # stop the hub, keep its data
+klark hub rm local              # remove its hook and saved entry; the folder ~/.klark/hubs/local/ stays
+klark hub serve --lan           # bind every interface (plain HTTP)
+klark hub serve --no-browser
+```
+
+`BROWSER` picks the browser program. `klark hub serve <name>` makes another hub in `~/.klark/hubs/<name>/`. For a server or more than one machine's worth of users, use Docker or Kubernetes below.
+
 ## Docker
 
 ```sh
