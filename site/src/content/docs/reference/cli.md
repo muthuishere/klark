@@ -21,7 +21,7 @@ Usage: klark [options]
        klark session attach <name>
        klark completion zsh
        klark expose --hub <url> --token <token>
-       klark hub <connect|ls|use|rm|status>   (connect this machine to a klarkhub)
+       klark hub <serve|connect|ls|use|rm|status|creds|stop-server>   (run a hub here, or connect to one)
        klark msg <whoami|ls|send|reply|log|name|login|status> ...
        klark feed <add|list|show|set|stop|start|leave|agent|batch|logs> ...
        klark channel set <stable|preview>
@@ -97,8 +97,13 @@ Are you an AI? Use these resources ONLY IF your task specifically asks you to:
 ```text
 usage: klark hub connect [--url http://host[:port]] [--as <name>] [<name>] [--agents a,b]
                          [--token <machine-token> | --token-stdin] [--no-browser] [--foreground]
-       klark hub stop                   ends the connection (alias: disconnect)
+       klark hub stop [<name>]          ends the connection to <name>; with no name, ends all of them
+                                        (alias: disconnect). Connections are per hub: a machine can be
+                                        linked to several hubs at once, and connecting one leaves the others.
        klark hub ls | use <name> | rm <name> | status [<name>]
+       klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
+                                        a hub on this machine in one line (see `klark hub serve --help`)
+       klark hub open [<name>] | creds [<name>] | stop-server [<name>]
        connect --url adds (or refreshes) a hub: approve this machine in the browser and the hub
        issues its token. With a <name>, connects to that saved hub; with nothing, the default.
        Saved in <config dir>/hubs.json (0600). --token / --token-stdin / KLARK_HUB_TOKEN skip the

@@ -26,6 +26,8 @@ use serde_json::{json, Value};
 
 mod devin;
 mod opencode;
+#[cfg(test)]
+mod real_dump;
 
 pub const DEFAULT_LIMIT: usize = 200;
 pub const MAX_LIMIT: usize = 1000;

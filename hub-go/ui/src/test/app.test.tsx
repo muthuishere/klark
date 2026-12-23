@@ -36,7 +36,7 @@ describe('the app against the mock hub', () => {
     mount('/m/macbook/p/p1');
     expect(await screen.findByRole('heading', { name: 'hub rewrite' })).toBeInTheDocument();
     const nav = await screen.findByRole('navigation', { name: 'Panes' });
-    expect(await within(nav).findByText('klark')).toBeInTheDocument(); // folder group
+    expect((await within(nav).findAllByText('klark')).length).toBeGreaterThan(0); // the macbook's workspace (modern tree) and the build-box's folder group
     expect(await screen.findByText('Fix the failing test, then run it again.')).toBeInTheDocument();
     expect(screen.getByText(/Where this stands/)).toBeInTheDocument();
     expect(screen.getByLabelText('Message')).toBeInTheDocument();

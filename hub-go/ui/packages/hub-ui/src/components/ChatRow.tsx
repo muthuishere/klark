@@ -1,22 +1,11 @@
-import { createContext, memo, useContext, type ReactNode } from 'react';
-import { pairCalls, phrase, toolIcon, verb, type ChatRowModel, type ToolCall } from '../chat';
+import { memo, useContext, type ReactNode } from 'react';
+import { diffTotals, groupPhrase, pairCalls, phrase, toolIcon, verb, type ChatRowModel, type ToolCall } from '../chat';
+import { CwdCtx, Details, FileHrefCtx, OpenCtx } from './ctx';
+import { OpCall } from './toolviews';
 
-/** Which <details> are open, kept outside the rows so a row scrolled out of the window and back keeps its state. */
-export const OpenCtx = createContext<{ has: (k: string) => boolean; set: (k: string, open: boolean) => void }>({ has: () => false, set: () => {} });
-/** How a tool row links a file path (e.g. transport.fileUrl bound to the pane); without it the path is plain text. */
-export const FileHrefCtx = createContext<((path: string, line?: number) => string) | null>(null);
+export { CwdCtx, FileHrefCtx, OpenCtx };
 
 const fmt = (t?: string) => (t ? new Date(t).toLocaleString() : undefined);
-
-function Details({ k, defaultOpen, className, children }: { k: string; defaultOpen?: boolean; className?: string; children: (open: boolean) => ReactNode }) {
-  const o = useContext(OpenCtx);
-  const open = o.has('x:' + k) ? o.has(k) : !!defaultOpen;
-  return (
-    <details className={className} open={open} onToggle={(e) => { const v = (e.currentTarget as HTMLDetailsElement).open; if (v !== open) { o.set('x:' + k, true); o.set(k, v); } }}>
-      {children(open)}
-    </details>
-  );
-}
 
 function Html({ html, cls }: { html?: string; cls: string }) {
   // The hub renders markdown / ANSI to escaped HTML on the server (Markdig-equivalent pipeline); nothing here is user-supplied raw HTML.
@@ -26,19 +15,23 @@ function Html({ html, cls }: { html?: string; cls: string }) {
 function Call({ c }: { c: ToolCall }) {
   const fileHref = useContext(FileHrefCtx);
   if (c.kind === 'thinking') {
+    const first = (c.use?.text ?? '').split('\n').find((l) => l.trim()) ?? '';
     return (
-      <Details k={'t:' + c.key} className="tool">
-        {() => (<><summary><span className="ico">✦</span><span className="t">Thought</span></summary><pre className="tool-body">{c.use?.text}</pre></>)}
+      <Details k={'t:' + c.key} className="tool think">
+        {() => (<><summary><span className="ico">✦</span><span className="t">Thought</span><span className="arg">{first.replace(/^\*+|\*+$/g, '')}</span></summary><pre className="tool-body">{c.use?.text}</pre></>)}
       </Details>
     );
   }
+  if (c.use?.op) return <OpCall c={c} />;
   const name = c.use?.tool ?? c.result?.tool ?? 'Tool';
-  const arg = c.use?.summary ?? '';
-  const [v, noun] = verb(name);
+  // A result whose call was not loaded (the call is on an earlier page) has no name: show its first line, quietly.
+  const orphan = !c.use && !c.result?.tool;
+  const arg = c.use?.summary ?? (orphan ? (c.result?.text ?? '').split('\n').find((l) => l.trim())?.slice(0, 120) ?? '' : '');
+  const [v, noun] = orphan ? ['Result', ''] : verb(name);
   const isFile = noun === 'file' && arg.startsWith('/') && !!fileHref;
   const failed = c.result?.ok === false;
   return (
-    <Details k={'t:' + c.key} className={'tool' + (failed ? ' failed' : '')}>
+    <Details k={'t:' + c.key} className={'tool' + (failed ? ' failed' : '') + (orphan ? ' quiet' : '')}>
       {() => (
         <>
           <summary title={fmt(c.use?.time ?? c.result?.time)}>
@@ -65,7 +58,7 @@ function ChatRowImpl({ row }: { row: ChatRowModel }) {
   const first = row.items[0];
   switch (row.kind) {
     case 'user':
-      return <div className="msg user" data-id={row.key} title={fmt(first.time)}><div className="bubble">{first.text ?? stripTags(first.html)}</div></div>;
+      return <div className="msg user" data-id={row.key} title={fmt(first.time)}><div className={'bubble' + (first.op === 'slash' ? ' slash' : '')}>{first.text ?? stripTags(first.html)}</div></div>;
     case 'text':
       return <div className="msg asst" data-id={row.key} title={fmt(first.time)}><Body item={first} /></div>;
     case 'block': {
@@ -87,7 +80,8 @@ function ChatRowImpl({ row }: { row: ChatRowModel }) {
       const calls = pairCalls(row.items);
       if (calls.length === 1) return <div data-id={row.key}><Call c={calls[0]} /></div>;
       const tools = calls.filter((c) => c.kind === 'tool');
-      const label = phrase(tools.map((c) => c.use?.tool ?? c.result?.tool ?? 'Tool'), calls.length - tools.length);
+      const label = tools.some((c) => c.use?.op) ? groupPhrase(calls) : phrase(tools.map((c) => c.use?.tool ?? c.result?.tool ?? 'Tool'), calls.length - tools.length);
+      const dt = diffTotals(calls);
       const bad = tools.some((c) => c.result?.ok === false);
       const pending = tools.some((c) => !c.result);
       const ok = tools.length > 0 && tools.every((c) => c.result?.ok === true);
@@ -95,7 +89,7 @@ function ChatRowImpl({ row }: { row: ChatRowModel }) {
         <Details k={'g:' + row.key} className="tools">
           {() => (
             <>
-              <summary><span className="ico">⋯</span><span className="t">{label}</span>{bad ? <span className="state bad" aria-label="failed">✗</span> : pending ? <span className="state">…</span> : ok ? <span className="state ok" aria-label="done">✓</span> : null}</summary>
+              <summary><span className="ico">⋯</span><span className="t">{label}</span>{(dt.added > 0 || dt.removed > 0) && <span className="stat"><span className="add">+{dt.added}</span> <span className="del">−{dt.removed}</span></span>}{bad ? <span className="state bad" aria-label="failed">✗</span> : pending ? <span className="state">…</span> : ok ? <span className="state ok" aria-label="done">✓</span> : null}</summary>
               <div className="tool-list">{calls.map((c) => <Call key={c.key} c={c} />)}</div>
             </>
           )}

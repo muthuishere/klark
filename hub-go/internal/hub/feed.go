@@ -400,7 +400,7 @@ func (f *Feed) apply(raw json.RawMessage) {
 	n := len(list)
 	oldCount := len(list)
 	for _, o := range res.Items {
-		it := chat.ToItem(o, n)
+		it := chat.ToItemFor(res.Agent, o, n)
 		n++
 		if it == nil || seen[it.ID] {
 			continue

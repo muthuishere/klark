@@ -5,7 +5,17 @@ export type ItemKind = 'text' | 'user' | 'tool_use' | 'tool_result' | 'thinking'
 export interface ChatItem {
   id: string; role?: string; kind: ItemKind | string; html?: string; text?: string; time?: string;
   tool?: string; summary?: string; input?: string; ok?: boolean; toolUseId?: string; lines?: number;
+  /** Structured view of a tool call, built by the hub from the call's input (all optional; an older hub sends none and the row is drawn plain). */
+  op?: ToolOp | 'slash' | string; label?: string; command?: string; path?: string; lang?: string;
+  diff?: Diff; todos?: Todo[]; args?: Arg[]; truncated?: boolean;
 }
+/** The canonical operation of a tool call, from the hub's per-agent tool table ("slash" marks a slash-command line of the user). */
+export type ToolOp = 'run' | 'read' | 'edit' | 'write' | 'search' | 'fetch' | 'todo' | 'agent' | 'other';
+/** Diff lines are prefixed: "+" added, "-" removed, " " context, "@" a hunk header or a "N unchanged lines" marker. */
+export interface DiffFile { path: string; kind: 'created' | 'modified' | 'deleted' | 'moved' | string; from?: string; added: number; removed: number; lines?: string[]; more?: number }
+export interface Diff { files: DiffFile[]; truncated?: boolean; more?: number }
+export interface Todo { content: string; status: 'pending' | 'in_progress' | 'completed' | string }
+export interface Arg { k: string; v: string }
 /** A file the agent offered for download. */
 export interface Offer { id: string; name: string; size?: number; mime?: string; url: string }
 export interface Choice { key: string; label: string }

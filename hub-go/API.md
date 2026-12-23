@@ -100,11 +100,28 @@ Errors from the machine link: offline `503`, no answer `504`, the machine's own 
 ### Chat rows
 
 `rows: [{id, role, kind, html?, text?, time?, tool?, summary?, input?, ok?, toolUseId?, lines?}]`
-- `role` user | assistant | tool; `kind` text | tool_use | tool_result | thinking | command | output.
+- `role` user | assistant | tool; `kind` text | tool_use | tool_result | thinking | command | output. Fields below `time` are all optional.
 - `html` is server-rendered and safe: assistant markdown (raw HTML dropped, only http/https/mailto links, images become alt text;
   code blocks are `<pre><code class="language-x">`) or ANSI command output (`<pre class="ansi">`, colours as classes `af0..15`,
   `ab0..15`, `a-b a-d a-i a-u`, or inline `rgb()`); file paths are links `<a class="fpath" href="m/{machine}/f?pane=&path=#L12">`
   (relative to the base tag). `text` is the plain text. `lines` is the line count of `output` rows. `time` is RFC 3339.
+- Tool rows (`tool_use`) may also carry a structured view, built by the hub from the call's whole input BEFORE the `input` text is
+  capped at 4000 characters (all optional; a client that does not know them draws the plain row from `tool`/`summary`/`input`):
+  - `op`: the canonical operation from the hub's per-agent tool table (`chat/tools.go`): `run` | `read` | `edit` | `write` | `search` |
+    `fetch` | `todo` | `agent` | `other`. On a user row, `op: "slash"` marks a slash command line (`/model opus`). `label`: display name of an
+    `other` tool ("Read output", "Skill", or the tool's own name).
+  - `command`: the shell command line (run; up to 2000 characters). `path`: the file (read, edit, write), full path. `lang`: highlight
+    language hint from the extension.
+  - `diff`: `{files:[{path, kind: created|modified|deleted|moved, from?, added, removed, lines?: [..], more?}], truncated?, more?}` for
+    edit, write and patch calls, built from `old_string`/`new_string` (Edit, MultiEdit), `content` (Write: all added) or patch text
+    (`*** Begin Patch` and unified diffs). A line's first character is its type: `+` added, `-` removed, space context, `@` a hunk header or an
+    "N unchanged lines" marker. At most 400 lines per file (`more` = lines left out), 40 files, 2000 lines in all. `truncated` is set when
+    the machine cut the input short (`… [N bytes truncated]`), so the diff may be incomplete.
+  - `todos`: `[{content, status: pending|in_progress|completed}]`. `args`: the remaining input as `[{k, v}]` rows (read, search, fetch, agent, other).
+    `truncated`: the input was cut short by the machine.
+  - A `tool_result` whose text has ANSI colours also has `html` (colours as classes, as for `output` rows) and a plain `text`.
+  - Assistant code blocks in `html` are `<div class="codeblk"><div class="code-head"><span>lang</span><button class="copy">Copy</button></div><pre><code class="hljs language-x" data-lang="x">…</code></pre></div>`,
+    highlighted on the server with `hljs-*` classes (go, js/ts, python, rust, shell, sql, json, yaml/toml, css, html/xml, diff, C-like).
 - `source` is `jsonl` (the machine's structured transcript; rows are immutable) or `screen` (read off the screen; the last row can grow).
   `reader` is claude | devin | codex | agy | generic for screens. `blocked` is `{question, options:[{label,send,enter}]}` when the agent waits for an answer.
 

@@ -26,3 +26,5 @@ __pycache__/
 
 # hub-go local dev data (hub.db, session.key)
 /hub-go/data/
+# hub-go/ui mock: real transcript dumps (private conversations)
+/hub-go/ui/mock/real/

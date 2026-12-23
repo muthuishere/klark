@@ -89,6 +89,27 @@ server too old to hand off is never stopped for you: `klark update` lists it wit
 restart it yourself. By default a background check also installs a new release and hands the
 sessions off by itself (`[update] auto_install`).
 
+## Run a hub in one command
+
+Install klark (the installer above, or `npm i -g klark`), then:
+
+```bash
+klark hub serve
+```
+
+No Docker. It works on macOS, Linux and Windows. The first run downloads the matching `klarkhub` (checked against its sha256), creates an admin password and a machine token, starts the hub in the background as a klark hook, links this machine, and opens your browser signed in as admin. It prints the address, `admin` and the password (only on a terminal). The second run prints one line and changes nothing.
+
+```bash
+klark hub open          # the browser again, signed in as admin
+klark hub creds         # the first-run admin password (on a terminal)
+klark hub stop-server   # stop the hub; its data is kept
+klark hub rm local      # forget the hub: removes its hook, keeps ~/.klark/hubs/local/ and says so
+klark hub serve --lan   # reachable from other machines (plain HTTP: put TLS in front)
+klark hub serve --no-browser   # do not open a browser
+```
+
+A name (`klark hub serve lab`) keeps a second hub in `~/.klark/hubs/lab/`; `--port` picks the port (default 7470). Set `BROWSER` to choose the browser program. Details: [run the hub](site/src/content/docs/hub/run.md). For a server, a container or Kubernetes, use the next section.
+
 ## Hub in two steps
 
 The hub is klarkhub: a Go API with the React UI embedded, one container on port 7470 ([hub-go/README.md](hub-go/README.md),

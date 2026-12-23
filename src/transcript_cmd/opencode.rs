@@ -18,8 +18,9 @@ use serde_json::{json, Value};
 
 use super::{take_newest, truncate, Group, Page, Query, MAX_LIMIT, TOOL_RESULT_CAP};
 
-/// Tool-call inputs longer than this (as JSON) are sent as a truncated string.
-const INPUT_CAP: usize = 1024;
+/// Tool-call inputs longer than this (as JSON) are sent as a truncated string. Roomy on purpose: the hub builds
+/// diffs from the input, and a cut patch can only be shown as "truncated".
+const INPUT_CAP: usize = 32 * 1024;
 
 /// OpenCode's store, honouring XDG_DATA_HOME.
 pub fn db_path() -> Option<PathBuf> {
@@ -435,7 +436,7 @@ CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message (session_
         let c = Connection::open(&p).unwrap();
         c.execute_batch(SCHEMA).unwrap();
         c.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
-        let big = "x".repeat(10_000);
+        let big = "x".repeat(100_000);
         let t = 1_795_768_096_336i64;
         let rows: Vec<(i64, &str, Value)> = vec![
             (
@@ -579,9 +580,11 @@ CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message (session_
         assert_eq!(it[9]["text"], "a\nb");
         assert_eq!(it[9]["ok"], true);
         assert_eq!(it[10]["text"], "Error: Insufficient balance.");
-        // a long write keeps its path and cuts its content
+        // a long write keeps its path and cuts its content (to a quarter of INPUT_CAP, with the marker the hub reads)
         assert_eq!(it[7]["input"]["path"], "/w/big.txt");
-        assert!(it[7]["input"]["content"].as_str().unwrap().len() < 400);
+        let content = it[7]["input"]["content"].as_str().unwrap();
+        assert!(content.len() < INPUT_CAP / 4 + 100);
+        assert!(content.ends_with("bytes truncated]"));
         // the failed assistant entry (seq 10) does not repeat the idle error
         assert_eq!(all.matches("Insufficient balance").count(), 1);
     }

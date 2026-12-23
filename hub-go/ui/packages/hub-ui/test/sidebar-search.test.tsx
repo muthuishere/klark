@@ -49,7 +49,7 @@ describe('Sidebar search UI', () => {
 
 describe('Sidebar tabs: stable order, persisted state', () => {
   const items: MachineTree[] = [{ machine: { id: 'm', name: 'mac', online: true }, tree: { panes: rows.map((r) => r.pane) } }];
-  const order = () => [...document.querySelectorAll('.side-list .ent-title')].map((e) => e.textContent!.replace(/^[└├]─/, ''));
+  const order = () => [...document.querySelectorAll('.side-list .ent-title')].map((e) => e.textContent!.replace(e.querySelector('.ws-pre')?.textContent ?? '', ''));
   const seed = () => { const store = memoryStorage(); store.set('recent', 'm/beta\t200\nm/gamma\t100'); return store; };
   it('clicking a row in All or in Recent reorders neither list', async () => {
     const store = seed();

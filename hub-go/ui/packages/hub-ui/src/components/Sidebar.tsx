@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyEvent, type MouseEvent, type ReactNode } from 'react';
-import { agentIcon, agentKey, buildHierarchy, displayName, groupRows, hasHierarchy, highlight, paneAgent, paneCwd, paneStatus, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, workspaceLabel, type Group, type Row, type WsNode } from '../panes';
+import { agentIcon, agentKey, buildHierarchy, displayName, folderName, groupRows, hasHierarchy, highlight, paneAgent, paneCwd, paneStatus, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, workspaceLabel, type Group, type Row, type WsNode } from '../panes';
 import { defaultStorage, type Storage } from '../storage';
 import type { MachineTree } from '../types';
 
@@ -134,28 +134,28 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
     const cur = current?.machine === r.machineId && current?.pane === r.pane.pane_id;
     // A Recent row is one compact line too, with the muted ancestor path in front.
     if (recentRow) pre = [items.filter((i) => i.machine.online).length > 1 ? r.machineName : '', r.session, r.workspace].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ');
-    const compact = !!ws || recentRow;
+    const compact = !!ws || recentRow || ws === undefined && !!pre;
+    const nMachines = items.filter((i) => i.machine.online).length;
+    const title = displayName(r.pane);
+    // Legacy second line: only what neither the group header (folder) nor the title already says.
+    const subParts = ws || recentRow ? [] : [
+      agent && !title.toLowerCase().includes(agent.toLowerCase()) ? agent.toLowerCase() : '',
+      nMachines > 1 ? r.machineName : '',
+      r.session && r.session !== folderName(paneCwd(r.pane)) && r.session !== title && r.session !== r.machineName ? r.session : '',
+    ].filter(Boolean);
+    const sub = renderSubtitle ? renderSubtitle(r) : subParts.join(' · ');
     const tip = ws ? [pre, pre ? ws.branch : '', agent?.toLowerCase(), st === 'blocked' ? 'needs you' : '', paneCwd(r.pane)].filter(Boolean).join(' · ') : paneCwd(r.pane);
     return (
-      <a key={(recentRow ? 'r:' : '') + r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (compact ? ' c' : '') + (cur ? ' cur' : '')} title={tip}
+      <a key={(recentRow ? 'r:' : '') + r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (compact ? ' c' : '') + (cur ? ' cur' : '') + (depth ? ' nest' : '')} title={tip}
         style={depth ? { marginLeft: depth * 12 } : undefined} onClick={click(r.machineId, r.pane.pane_id)} aria-current={cur ? 'page' : undefined}>
         <span className={'dot dot-' + (st || 'none')} aria-hidden="true" />
         <span className="badge-a" data-agent={agentKey(agent)} aria-hidden="true">{agentIcon(agent)}</span>
         <span className="ent-title">
-          {tl && <span className="tl" aria-hidden="true">{tl}</span>}
           {compact && pre && <span className="ws-pre"><Hl text={pre} words={words} /></span>}
           <Hl text={displayName(r.pane)} words={words} />
         </span>
-        {ws && pre ? <GitBadge ahead={ws.ahead} behind={ws.behind} /> : <span className="ent-time">{st === 'blocked' ? '!' : ''}</span>}
-        {!compact && (
-          <span className="ent-sub">
-            {st === 'blocked' && <b className="needs">needs you · </b>}
-            {renderSubtitle ? renderSubtitle(r) : <>
-              {agent && <><b className="kind">{agent.toLowerCase()}</b> · </>}
-              {r.machineName} · {r.session}
-            </>}
-          </span>
-        )}
+        {st === 'blocked' ? <span className="ent-time needs">needs you</span> : ws && pre ? <GitBadge ahead={ws.ahead} behind={ws.behind} /> : <span className="ent-time" />}
+        {!compact && sub && <span className="ent-sub">{sub}</span>}
       </a>
     );
   };
@@ -169,8 +169,8 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
     const open = !folded.has(k);
     return (
       <div className="ws" key={k}>
-        <button type="button" className={'proj-head ws-head' + (w.linked ? ' linked' : '')} style={{ paddingLeft: 8 + depth * 12 }} aria-expanded={open} onClick={() => fold(k)} title={[...ctx, w.label, w.branch].filter(Boolean).join(' · ')}>
-          {linked && <span className="tl" aria-hidden="true">└─</span>}<span className="chev">{open ? '▾' : '▸'}</span>
+        <button type="button" className={'proj-head ws-head' + (w.linked ? ' linked' : '') + (depth ? ' nest' : '')} style={{ paddingLeft: 8 + depth * 12 }} aria-expanded={open} onClick={() => fold(k)} title={[...ctx, w.label, w.branch].filter(Boolean).join(' · ')}>
+          <span className="chev">{open ? '▾' : '▸'}</span>
           {ctx.length > 0 && <span className="ws-pre">{ctx.join(' · ')}</span>}
           <span className="proj-name"><Hl text={w.label} words={words} /></span>
           {w.branch && w.branch !== w.label && <span className="branch"><Hl text={w.branch} words={words} /></span>}
@@ -224,7 +224,7 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
                 const sk = `s:${s.key}`;
                 const sHead = m.sessions.length > 1 && s.workspaces.length > 1;
                 const sopen = !sHead || !folded.has(sk);
-                const ctx = [...(showMachines && chain ? [m.name] : []), ...(!sHead && sessionCount > 1 ? [s.name] : [])];
+                const ctx = [...(showMachines && chain ? [m.name] : []), ...(!sHead && sessionCount > 1 && s.name !== 'default' ? [s.name] : [])];
                 return (
                   <div className="sess" key={sk}>
                     {sHead && (
@@ -241,13 +241,15 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
         })}
         {tab === 'all' && groups.map((g) => {
           const open = !folded.has(g.key);
+          // A folder with one agent is just that row, the folder a muted prefix: no header heavier than the row.
+          if (g.rows.length === 1 && !renderGroupExtra) return <section className="proj single" key={g.key}>{entry(g.rows[0], '', 0, undefined, g.name)}</section>;
           return (
             <section className="proj" key={g.key}>
               <button type="button" className="proj-head" title={g.path} aria-expanded={open} onClick={() => fold(g.key)}>
                 <span className="chev">{open ? '▾' : '▸'}</span><span className="proj-name"><Hl text={g.name} words={words} /></span><span className="proj-n">{g.rows.length}</span>
                 {renderGroupExtra?.(g)}
               </button>
-              {open && g.rows.map((r, ri) => entry(r, ri === g.rows.length - 1 ? '└─' : '├─', 0))}
+              {open && g.rows.map((r) => entry(r, '', 0))}
             </section>
           );
         })}

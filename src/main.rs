@@ -34,6 +34,7 @@ mod feed_worker;
 mod hooks;
 mod housekeeping;
 mod hub_cmd;
+mod hub_serve;
 mod msg_cmd;
 mod limit_handler;
 mod msg_queue;
@@ -882,7 +883,7 @@ fn main() -> io::Result<()> {
         println!("       klark completion zsh");
         println!("       klark expose --hub <url> --token <token>");
         println!(
-            "       klark hub <connect|ls|use|rm|status>   (connect this machine to a klarkhub)"
+            "       klark hub <serve|connect|ls|use|rm|status|creds|stop-server>   (run a hub here, or connect to one)"
         );
         println!("       klark msg <whoami|ls|send|reply|log|name|login|status> ...");
         println!("       klark feed <add|list|show|set|stop|start|leave|agent|batch|logs> ...");
