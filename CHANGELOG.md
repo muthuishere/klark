@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 ### Added
 - `klark doctor` checks that klark itself has Screen Recording, Accessibility and Full Disk Access on macOS: programs in klark panes are judged by klark's permissions, not the terminal app's. All good is one line. Otherwise it names the binary to add and opens a local page with a button per missing permission, turns each card green once its switch is on, and ends by itself when all are on, after 4 minutes without activity, or when the check keeps failing. `--no-browser` and `--json` print only; exit 1 means something is missing.
