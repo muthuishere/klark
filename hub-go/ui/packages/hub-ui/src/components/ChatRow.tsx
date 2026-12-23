@@ -24,12 +24,14 @@ function Call({ c }: { c: ToolCall }) {
   }
   if (c.use?.op) return <OpCall c={c} />;
   const name = c.use?.tool ?? c.result?.tool ?? 'Tool';
-  const arg = c.use?.summary ?? '';
-  const [v, noun] = verb(name);
+  // A result whose call was not loaded (the call is on an earlier page) has no name: show its first line, quietly.
+  const orphan = !c.use && !c.result?.tool;
+  const arg = c.use?.summary ?? (orphan ? (c.result?.text ?? '').split('\n').find((l) => l.trim())?.slice(0, 120) ?? '' : '');
+  const [v, noun] = orphan ? ['Result', ''] : verb(name);
   const isFile = noun === 'file' && arg.startsWith('/') && !!fileHref;
   const failed = c.result?.ok === false;
   return (
-    <Details k={'t:' + c.key} className={'tool' + (failed ? ' failed' : '')}>
+    <Details k={'t:' + c.key} className={'tool' + (failed ? ' failed' : '') + (orphan ? ' quiet' : '')}>
       {() => (
         <>
           <summary title={fmt(c.use?.time ?? c.result?.time)}>

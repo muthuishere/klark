@@ -16,11 +16,31 @@ const readReal = (pane: string): Record<string, unknown> | null => {
   try { return JSON.parse(readFileSync(join(realDir, pane + '.json'), 'utf8')); } catch { return null; }
 };
 const realMachine = () => ({ id: 'real', name: 'real', online: true, version: '0.13.5', protocol: 5, lastSeen: new Date().toISOString() });
-const realTree = () => ({
-  workspaces: [{ workspace_id: 'w1', label: 'real data', number: 1 }],
-  tabs: [{ tab_id: 't1', workspace_id: 'w1', label: 'dumps', number: 1 }],
-  panes: realNames().map((n) => ({ pane_id: n, workspace_id: 'w1', tab_id: 't1', label: n, agent: String(readReal(n)?.agent ?? ''), agent_status: 'idle', cwd: '/real/' + n })),
-});
+// A dump has no cwd of its own: the project folder is the deepest folder holding every absolute path its tool rows touched
+// (at least three levels deep), else /real/<name>. The title is the first user message, shortened, else the dump name.
+type Row = { role?: string; kind?: string; text?: string; path?: string };
+const dumpCwd = (name: string, rows: Row[]): string => {
+  const parts = rows.map((r) => r.path ?? '').filter((p) => p.startsWith('/')).map((p) => p.split('/').slice(0, -1).filter(Boolean));
+  if (!parts.length) return '/real/' + name;
+  let common = parts[0];
+  for (const p of parts) { let i = 0; while (i < common.length && i < p.length && common[i] === p[i]) i++; common = common.slice(0, i); }
+  return common.length >= 3 ? '/' + common.join('/') : '/real/' + name;
+};
+const dumpTitle = (name: string, rows: Row[]): string => {
+  const first = rows.find((r) => r.role === 'user' && r.kind === 'text' && (r.text ?? '').trim());
+  const t = (first?.text ?? '').replace(/^\[[^\]]*\]\s*/, '').split('\n').find((l) => l.trim()) ?? '';
+  return t.length > 48 ? t.slice(0, 47).trimEnd() + '…' : t || name;
+};
+const realTree = () => {
+  const dumps = realNames().map((n) => { const d = readReal(n); const rows = (d?.rows ?? []) as Row[]; return { n, agent: String(d?.agent ?? ''), cwd: dumpCwd(n, rows), title: dumpTitle(n, rows) }; });
+  const cwds = [...new Set(dumps.map((d) => d.cwd))];
+  const ws = (cwd: string) => 'w' + (cwds.indexOf(cwd) + 1);
+  return {
+    workspaces: cwds.map((c, i) => ({ workspace_id: 'w' + (i + 1), label: (/^(repo|proj|src)$/.test(c.split('/').pop() ?? '') ? c.split('/').slice(-2).join('/').replace(/\/(repo|proj|src)$/, '') : c.split('/').pop()) || c, number: i + 1, session: 'default' })),
+    tabs: cwds.map((c, i) => ({ tab_id: 't' + (i + 1), workspace_id: 'w' + (i + 1), label: 'agents', number: 1 })),
+    panes: dumps.map((d) => ({ pane_id: d.n, workspace_id: ws(d.cwd), tab_id: 't' + ws(d.cwd).slice(1), label: d.title, agent: d.agent, agent_status: 'idle', cwd: d.cwd })),
+  };
+};
 
 export function mockApi(): Plugin {
   const users = [{ username: 'alice', displayName: 'Alice', admin: true }, { username: 'bob', displayName: 'Bob', admin: false }];

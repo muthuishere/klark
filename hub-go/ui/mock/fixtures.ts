@@ -7,14 +7,20 @@ export const machines = [
 
 export const trees: Record<string, unknown> = {
   macbook: {
-    workspaces: [{ workspace_id: 'w1', label: 'klark', number: 1 }, { workspace_id: 'w2', label: 'reqsume', number: 2 }],
-    tabs: [{ tab_id: 't1', workspace_id: 'w1', label: 'agents', number: 1 }, { tab_id: 't2', workspace_id: 'w2', label: 'main', number: 1 }],
+    // sends the hierarchy fields (session, branch, worktree_of): the modern tree. 'build-box' below stays legacy-shaped on purpose.
+    workspaces: [
+      { workspace_id: 'w1', label: 'klark', number: 1, session: 'default', branch: 'master', ahead: 2, behind: 0 },
+      { workspace_id: 'w2', label: 'reqsume', number: 2, session: 'default', branch: 'main' },
+      { workspace_id: 'w3', label: 'klark-fix', number: 3, session: 'default', branch: 'fix/sidebar', ahead: 1, behind: 3, worktree_of: 'w1' },
+    ],
+    tabs: [{ tab_id: 't1', workspace_id: 'w1', label: 'agents', number: 1 }, { tab_id: 't2', workspace_id: 'w2', label: 'main', number: 1 }, { tab_id: 't3', workspace_id: 'w3', label: 'agents', number: 1 }],
     panes: [
       { pane_id: 'p1', workspace_id: 'w1', tab_id: 't1', label: 'hub rewrite', agent: 'claude', agent_status: 'working', cwd: '/Users/me/code/klark', focused: true },
       { pane_id: 'p2', workspace_id: 'w1', tab_id: 't1', title: 'zsh', agent: 'devin', agent_status: 'blocked', cwd: '/Users/me/code/klark' },
       { pane_id: 'p3', workspace_id: 'w2', tab_id: 't2', agent: 'codex', agent_status: 'idle', cwd: '/Users/me/code/reqsume' },
       { pane_id: 'p4', workspace_id: 'w2', tab_id: 't2', title: 'zsh', cwd: '/Users/me/code/reqsume' },
       { pane_id: 'p5', workspace_id: 'w1', tab_id: 't1', label: 'long transcript', agent: 'claude', agent_status: 'idle', cwd: '/Users/me/code/klark/docs' },
+      { pane_id: 'p7', workspace_id: 'w3', tab_id: 't3', label: 'sidebar polish', agent: 'opencode', agent_status: 'working', cwd: '/Users/me/code/klark-fix' },
       { pane_id: 'p6', workspace_id: 'w1', tab_id: 't1', label: 'synthetic tools', agent: 'claude', agent_status: 'idle', cwd: '/Users/me/code/klark' },
     ],
   },

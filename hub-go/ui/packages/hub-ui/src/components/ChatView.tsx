@@ -71,6 +71,12 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
       return;
     }
     const a = t.closest<HTMLAnchorElement>('a[href]');
+    // Guard for rows from older hubs: a link to another origin never replaces the chat.
+    if (a && a.target !== '_blank' && /^https?:/i.test(a.getAttribute('href') ?? '') && a.origin !== window.location.origin && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+      e.preventDefault();
+      window.open(a.href, '_blank', 'noopener,noreferrer');
+      return;
+    }
     if (!a || !onNavigate || a.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     if (onNavigate(a.href, a)) e.preventDefault();
   };

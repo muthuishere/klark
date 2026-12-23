@@ -119,7 +119,7 @@ func RenderMarkdown(src string, fromScreen bool) []Segment {
 	var pending bytes.Buffer
 	flush := func() {
 		if pending.Len() > 0 {
-			segs = append(segs, Segment{Type: "html", HTML: pending.String()})
+			segs = append(segs, Segment{Type: "html", HTML: ExternalLinks(pending.String())})
 			pending.Reset()
 		}
 	}

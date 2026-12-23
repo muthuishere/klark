@@ -108,7 +108,7 @@ export function OpCall({ c }: { c: ToolCall }) {
   const quiet = (op === 'edit' || op === 'write') && !!u.diff && c.result?.ok !== false;
   const arg = op === 'run' ? (u.summary || u.command || '') : u.summary ?? '';
   return (
-    <Details k={key} className={'tool op-' + op + (failed ? ' failed' : '')} defaultOpen={op === 'todo'}>
+    <Details k={key} className={'tool op-' + op + (failed ? ' failed' : '') + (op === 'other' && /^(Waited|Read output|Stopped shell)$/.test(u.label ?? '') ? ' quiet' : '')} defaultOpen={op === 'todo'}>
       {() => (
         <>
           <summary title={fmt(u.time ?? c.result?.time)}>

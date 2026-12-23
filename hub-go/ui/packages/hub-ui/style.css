@@ -290,3 +290,23 @@
 :where(.khu) .side-tab { flex: 1; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--muted, #656d76); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
 :where(.khu) .side-tab[aria-selected="true"] { background: var(--hover, #eaeef2); color: var(--fg, #1f2328); }
 @media (max-width: 860px) { :where(.khu) .side { width: 100%; } }
+
+/* Sidebar polish: no box-drawing glyphs; nesting is indentation plus a thin guide line. Quiet group headers, calm selection. */
+:where(.khu) .ent-title .tl, :where(.khu) .ws-head .tl { display: none; }
+:where(.khu) .ent, :where(.khu) .proj-head { position: relative; }
+:where(.khu) .ent.nest::before, :where(.khu) .proj-head.nest::before { content: ''; position: absolute; left: -7px; top: 0; bottom: 0; border-left: 1px solid var(--line, #d0d7de); pointer-events: none; }
+:where(.khu) .proj-head { font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; min-height: 26px; color: var(--muted, #656d76); }
+:where(.khu) .ws-head, :where(.khu) .sess-head, :where(.khu) .machine-head { text-transform: none; letter-spacing: 0; font-size: .8rem; font-weight: 600; }
+:where(.khu) .proj-n { opacity: .55; font-weight: 500; font-variant-numeric: tabular-nums; }
+:where(.khu) .proj { margin-top: 10px; } :where(.khu) .proj.single, :where(.khu) .hier { margin-top: 2px; }
+:where(.khu) .ent { min-height: 44px; padding: 6px 10px; }
+:where(.khu) .ent.c { min-height: 30px; }
+:where(.khu) .ent-title { font-weight: 500; }
+:where(.khu) .ent-sub { font-size: .76rem; }
+:where(.khu) .ent .ent-time.needs { color: var(--blocked, #c2410c); font-weight: 600; font-size: .7rem; white-space: nowrap; }
+:where(.khu) .ent.cur { background: color-mix(in srgb, var(--fg, #1f2328) 7%, transparent); box-shadow: inset 2px 0 0 var(--accent, #1a7f37); }
+:where(.khu) .ent.cur .ent-title { font-weight: 600; }
+:where(.khu) .ent:focus-visible, :where(.khu) .proj-head:focus-visible, :where(.khu) .side-tab:focus-visible { outline: 2px solid var(--accent, #1a7f37); outline-offset: -2px; }
+@media (max-width: 860px) { :where(.khu) .ent, :where(.khu) .ent.c, :where(.khu) .proj-head { min-height: 44px; } }
+:where(.khu) .tool.quiet > summary { opacity: .55; font-size: .92em; }
+:where(.khu) .tool.quiet > summary:hover, :where(.khu) .tool.quiet[open] > summary { opacity: .9; }

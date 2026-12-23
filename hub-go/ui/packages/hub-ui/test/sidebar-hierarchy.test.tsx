@@ -60,8 +60,9 @@ describe('Sidebar hierarchy UI (compact)', () => {
     expect(container.querySelectorAll('.ent .ent-sub')).toHaveLength(0);
     const fix = [...container.querySelectorAll('.ent')].find((e) => e.textContent?.includes('klark-fix'))!;
     expect(fix.textContent).toContain('↓3');
-    expect(fix.querySelector('.tl')).toBeTruthy();
-    expect(container.querySelectorAll('.ent .tl')).toHaveLength(2); // only linked worktrees get tree lines
+    expect(fix.classList.contains('nest')).toBe(true); // nesting is indentation plus a CSS guide line, no box-drawing glyphs
+    expect(container.querySelectorAll('.ent .tl')).toHaveLength(0);
+    expect(container.textContent).not.toMatch(/[└├]─/);
     expect(container.querySelector('.dot-working')).toBeTruthy();
     expect(container.querySelector('.dot-blocked')).toBeTruthy();
     // before: machine + 2 sessions + 2 workspaces + 2 worktrees = 7 headers and 4 agents x 2 lines = 15 rows; now 5
