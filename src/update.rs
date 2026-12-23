@@ -1976,8 +1976,8 @@ pub(crate) fn is_package_manager_managed_exe_path(path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn is_package_manager_managed_exe_path(_path: &Path) -> bool {
-    false
+pub(crate) fn is_package_manager_managed_exe_path(path: &Path) -> bool {
+    is_npm_managed_exe_path_following_links(path)
 }
 
 fn is_homebrew_managed_exe_path_following_links(path: &Path) -> bool {
@@ -2081,39 +2081,30 @@ fn paths_match(left: &Path, right: &Path) -> bool {
     left == right
 }
 
-/// An npm install (global or local): the binary is a package's `bin/klark` inside a
-/// `node_modules` directory, either the main `klark` package (after its postinstall) or a
-/// platform package `@muthuishere/klark-<os>-<cpu>`. pnpm's nested layout ends the same way.
+/// An npm install (global or local): the binary is a package's `bin/klark` (`bin\klark.exe` on
+/// Windows) inside a `node_modules` directory, either the main `klark` package (after its
+/// postinstall) or a platform package `@muthuishere/klark-<os>-<cpu>`. pnpm's nested layout ends
+/// the same way. The path is split on both separators so a Windows path is recognised on any
+/// host; `klark.exe` is matched case-insensitively.
 fn is_npm_managed_exe_path(path: &Path) -> bool {
-    if path.file_name().is_none_or(|name| name != "klark") {
-        return false;
-    }
-    let Some(bin_dir) = path.parent() else {
-        return false;
-    };
-    if bin_dir.file_name().is_none_or(|name| name != "bin") {
-        return false;
-    }
-    let Some(package_dir) = bin_dir.parent() else {
+    let text = path.to_string_lossy();
+    // Padded so a path with few components (`/node_modules/klark/bin/klark`) still matches.
+    let mut parts: Vec<&str> = vec![""];
+    parts.extend(text.split(['/', '\\']).filter(|part| !part.is_empty()));
+    let [.., node_modules, scope_or_package, package, bin_dir, file_name] = parts.as_slice() else {
         return false;
     };
-    let Some(package) = package_dir.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    let Some(parent) = package_dir.parent() else {
-        return false;
-    };
-    let parent_name = parent.file_name().and_then(|name| name.to_str());
-    if package == "klark" {
-        return parent_name == Some("node_modules");
-    }
-    if parent_name != Some("@muthuishere") || !package.starts_with("klark-") {
+    if !(*file_name == "klark" || file_name.eq_ignore_ascii_case("klark.exe")) || *bin_dir != "bin"
+    {
         return false;
     }
-    parent
-        .parent()
-        .and_then(|dir| dir.file_name())
-        .is_some_and(|name| name == "node_modules")
+    if *package == "klark" {
+        // .../node_modules/klark/bin/klark: the arguments are shifted one place left.
+        return *scope_or_package == "node_modules";
+    }
+    *node_modules == "node_modules"
+        && *scope_or_package == "@muthuishere"
+        && package.starts_with("klark-")
 }
 
 fn is_homebrew_managed_exe_path(path: &Path) -> bool {
@@ -3386,8 +3377,39 @@ mod tests {
             "/home/me/.nvm/versions/node/v24/lib/node_modules/@muthuishere/klark-linux-x64/bin/klark",
             "/proj/node_modules/klark/bin/klark",
             "/proj/node_modules/.pnpm/@muthuishere+klark-linux-x64@0.13.4/node_modules/@muthuishere/klark-linux-x64/bin/klark",
+            "/node_modules/klark/bin/klark",
         ] {
             assert!(is_npm_managed_exe_path(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn npm_windows_package_paths_are_detected() {
+        for path in [
+            r"C:\Users\me\AppData\Roaming\npm\node_modules\@muthuishere\klark-win32-x64\bin\klark.exe",
+            r"C:\Users\me\AppData\Roaming\npm\node_modules\@muthuishere\klark-win32-x64\bin\KLARK.EXE",
+            r"\\?\C:\Users\me\npm\node_modules\@muthuishere\klark-win32-x64\bin\klark.exe",
+            r"C:\proj\node_modules\@muthuishere\klark-win32-x64\bin\klark.exe",
+            r"C:\proj\node_modules\.pnpm\@muthuishere+klark-win32-x64@0.13.6\node_modules\@muthuishere\klark-win32-x64\bin\klark.exe",
+            r"C:\Users\me\AppData\Roaming\npm\node_modules\klark\bin\klark",
+            "C:/Users/me/npm/node_modules/@muthuishere/klark-win32-x64/bin/klark.exe",
+        ] {
+            assert!(is_npm_managed_exe_path(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn non_npm_windows_paths_are_not_detected() {
+        for path in [
+            r"C:\Users\me\AppData\Local\klark\bin\klark.exe",
+            r"C:\Users\me\node_modules_backup\klark\bin\klark.exe",
+            r"C:\proj\node_modules\@other\klark-win32-x64\bin\klark.exe",
+            r"C:\proj\node_modules\@muthuishere\klark-win32-x64\klark.exe",
+            r"C:\proj\node_modules\@muthuishere\klark-win32-x64\bin\other.exe",
+            r"C:\proj\node_modules\other\bin\klark.exe",
+            r"C:\proj\klark\bin\klark.exe",
+        ] {
+            assert!(!is_npm_managed_exe_path(Path::new(path)), "{path}");
         }
     }
 

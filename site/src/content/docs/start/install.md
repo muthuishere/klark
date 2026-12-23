@@ -51,17 +51,21 @@ Prefer to read a script before you run it? It is plain text:
 
 ## npm
 
-macOS and Linux, with Node 16 or later:
+macOS, Linux and Windows, with Node 16 or later:
 
 ```sh
 npm i -g klark       # or run it once: npx klark
 ```
 
 The `klark` package installs the native binary for your machine from an optional dependency
-(`@muthuishere/klark-<os>-<cpu>`), so do not install with `--no-optional`. The install script swaps a
-small Node launcher for the native binary, so each call skips Node's startup. If your npm blocks
-install scripts (npm 12 does by default), the launcher swaps itself for the native binary on its first run instead; only where that folder isn't writable does each call go through Node. Update with `npm i -g klark@latest`: `klark update` does not change an
+(`@muthuishere/klark-<os>-<cpu>`), so do not install with `--no-optional`. On macOS and Linux a
+small Node launcher swaps itself for the native binary on its first run, so later calls skip Node's startup (only where that folder isn't writable does each call go through Node). The package has no install script, so npm shows no allow-scripts warning. Update with `npm i -g klark@latest`: `klark update` does not change an
 npm install.
+
+On Windows the package `@muthuishere/klark-win32-x64` carries `klark.exe` with Microsoft's modern ConPTY folder
+beside it (the same files as the `klark-windows-x86_64.zip` release asset), and works on x64 and on Windows on ARM.
+npm's `klark.cmd` always starts Node first, so there is nothing to swap and each call pays Node's startup; the
+`install.cmd` install runs `klark.exe` directly.
 
 ## Download from the latest GitHub release
 
