@@ -408,6 +408,24 @@ pub fn read_page(db: &Path, session: &str, query: Query, limit: usize) -> rusqli
 mod tests {
     use super::*;
 
+    /// Dev helper for the hub chat preview harness (hub-go/ui/scripts/real-dump.sh devin ...): prints what
+    /// "klark transcript --json" would for a Devin pane, from the real store. Ignored; read-only.
+    /// KLARK_DEVIN_SESSION=<id> KLARK_DEVIN_OUT=<file> [KLARK_DEVIN_LIMIT=300] cargo test dump_real_session -- --ignored
+    #[test]
+    #[ignore]
+    fn dump_real_session() {
+        let db = db_path().expect("no home");
+        let sid = std::env::var("KLARK_DEVIN_SESSION").expect("KLARK_DEVIN_SESSION");
+        let out = std::env::var("KLARK_DEVIN_OUT").expect("KLARK_DEVIN_OUT");
+        let limit = std::env::var("KLARK_DEVIN_LIMIT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300);
+        let page = read_page(&db, &sid, Query::Tail, limit).unwrap();
+        let v = json!({"agent":"devin","cursor":page.cursor.to_string(),"items":page.items,"has_more":page.has_more,"source":"db"});
+        std::fs::write(out, serde_json::to_vec(&v).unwrap()).unwrap();
+    }
+
     const SCHEMA: &str = "
 CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT, backend_type TEXT, model TEXT,
   agent_mode TEXT, created_at INTEGER, last_activity_at INTEGER, title TEXT, main_chain_id INTEGER,

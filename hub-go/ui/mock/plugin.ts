@@ -1,9 +1,27 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chatFor, files, machines, messages, trees } from './fixtures';
 
 // A tiny in-memory hub for `npm run dev:mock`: same URLs and shapes as hub-go/API.md, no backend needed.
 // Sign in with alice / pw (admin) or bob / pw. A new chat row arrives over SSE every few seconds on p1.
+// Real-data preview: every mock/real/*.json (a ChatPayload from hub-go/cmd/chatdump, see scripts/real-dump.sh) is a pane of the
+// mock machine "real". Private data, gitignored; re-read on every request, so a re-dump shows after a reload.
+const realDir = join(dirname(fileURLToPath(import.meta.url)), 'real');
+const realNames = () => (existsSync(realDir) ? readdirSync(realDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort() : []);
+const readReal = (pane: string): Record<string, unknown> | null => {
+  if (!realNames().includes(pane)) return null;
+  try { return JSON.parse(readFileSync(join(realDir, pane + '.json'), 'utf8')); } catch { return null; }
+};
+const realMachine = () => ({ id: 'real', name: 'real', online: true, version: '0.13.5', protocol: 5, lastSeen: new Date().toISOString() });
+const realTree = () => ({
+  workspaces: [{ workspace_id: 'w1', label: 'real data', number: 1 }],
+  tabs: [{ tab_id: 't1', workspace_id: 'w1', label: 'dumps', number: 1 }],
+  panes: realNames().map((n) => ({ pane_id: n, workspace_id: 'w1', tab_id: 't1', label: n, agent: String(readReal(n)?.agent ?? ''), agent_status: 'idle', cwd: '/real/' + n })),
+});
+
 export function mockApi(): Plugin {
   const users = [{ username: 'alice', displayName: 'Alice', admin: true }, { username: 'bob', displayName: 'Bob', admin: false }];
   const chats = new Map<string, ReturnType<typeof chatFor>>();
@@ -49,11 +67,12 @@ export function mockApi(): Plugin {
         if (p === '/api/auth/me') return json(res, 200, me);
 
         let m: RegExpExecArray | null;
-        if (p === '/api/machines') return json(res, 200, machines);
-        if ((m = /^\/api\/machines\/([^/]+)\/tree$/.exec(p))) return json(res, 200, trees[decodeURIComponent(m[1])] ?? {});
+        if (p === '/api/machines') return json(res, 200, realNames().length ? [...machines, realMachine()] : machines);
+        if ((m = /^\/api\/machines\/([^/]+)\/tree$/.exec(p))) return json(res, 200, decodeURIComponent(m[1]) === 'real' ? realTree() : trees[decodeURIComponent(m[1])] ?? {});
         if ((m = /^\/api\/machines\/([^/]+)\/panes\/([^/]+)\/(chat|events|input|keys|upload)$/.exec(p))) {
           const [mid, pid] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])];
           const key = mid + '/' + pid;
+          if (mid === 'real' && m[3] === 'chat') { const r = readReal(pid); return r ? json(res, 200, r) : json(res, 404, { error: 'no such dump' }); }
           if (m[3] === 'chat') return json(res, 200, chat(mid, pid));
           if (m[3] === 'events') {
             res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
