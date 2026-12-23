@@ -27,6 +27,18 @@ type Item struct {
 	Time     string    `json:"time,omitempty"` // RFC 3339
 	ToolUse  string    `json:"toolUseId,omitempty"`
 
+	// Structured view of a tool call, built from its input before the input text is capped. All optional: an old
+	// hub or machine sends none of them and the UI falls back to the plain tool row.
+	Op        string `json:"op,omitempty"`        // run | read | edit | write | search | fetch | todo | agent | other; "slash" on a slash-command line
+	Label     string `json:"label,omitempty"`     // display name of an "other" tool
+	Command   string `json:"command,omitempty"`   // the shell command line (run)
+	Path      string `json:"path,omitempty"`      // the file a read/edit/write touches (full path)
+	Lang      string `json:"lang,omitempty"`      // highlight language hint from the path
+	Diff      *Diff  `json:"diff,omitempty"`      // edit / write / patch
+	Todos     []Todo `json:"todos,omitempty"`     // todo
+	Args      []Arg  `json:"args,omitempty"`      // the remaining input as key/value rows
+	Truncated bool   `json:"truncated,omitempty"` // the machine cut the input short
+
 	ts time.Time
 }
 
@@ -39,7 +51,7 @@ func capText(s string) string {
 	return string(r[:maxToolText]) + fmt.Sprintf("\n… (%d more characters)", len(r)-maxToolText)
 }
 
-var summaryKeys = []string{"command", "file_path", "path", "pattern", "url", "query", "description", "prompt", "notebook_path"}
+var summaryKeys = []string{"command", "file_path", "filePath", "path", "pattern", "url", "query", "description", "prompt", "notebook_path", "title", "skill", "name", "task", "subject", "shell_id"}
 
 // summarize is the one argument that says what a tool call did ("cargo test", "src/x.rs").
 func summarize(input any) string {
@@ -118,7 +130,10 @@ func fence(s string) string {
 
 // ToItem converts one structured transcript item (what the machine's get_transcript returns) into a chat row.
 // nil means the item never reaches the chat: system/meta items, harness wrappers and empty items.
-func ToItem(o map[string]any, index int) *Item {
+func ToItem(o map[string]any, index int) *Item { return ToItemFor("", o, index) }
+
+// ToItemFor is ToItem for a known agent (its name picks the tool table).
+func ToItemFor(agent string, o map[string]any, index int) *Item {
 	role, kind := strOf(o["role"]), strOf(o["kind"])
 	if role == "" {
 		role = "assistant"
@@ -163,6 +178,9 @@ func ToItem(o map[string]any, index int) *Item {
 	// A slash command's own output (/context, /status ...) is logged as a "user" item wrapped in
 	// <local-command-stdout>: it answers the command above it, so it is the agent's, in a code block.
 	if role == "user" && kind == "text" {
+		if commandName.MatchString(text) {
+			it.Op = "slash"
+		}
 		if out, has := localCommandOutput(text); has {
 			if out == "" {
 				return nil
@@ -184,10 +202,19 @@ func ToItem(o map[string]any, index int) *Item {
 	case "tool_result":
 		text = cleanStructured(text)
 	}
+	if kind == "tool_use" {
+		it.applyTool(agent, o["input"]) // from the whole input, before it is capped
+	}
 	if kind == "tool_use" || kind == "tool_result" {
 		text, inputText = capText(text), capText(inputText)
 	}
-	it.Text, it.Input, it.Summary = text, inputText, summarize(o["input"])
+	if kind == "tool_result" && strings.Contains(text, "\x1b[") {
+		it.HTML, text = AnsiHTML(text), StripAnsi(text)
+	}
+	it.Text, it.Input = text, inputText
+	if kind != "tool_use" {
+		it.Summary = summarize(o["input"])
+	}
 	if kind == "text" && role == "assistant" && text != "" {
 		it.setMarkdown(RenderMarkdown(text, false))
 	}

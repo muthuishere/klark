@@ -2,7 +2,6 @@ package chat
 
 import (
 	"bytes"
-	"html"
 	"net/url"
 	"strings"
 
@@ -161,11 +160,7 @@ func SegmentsHTML(segs []Segment) string {
 	for _, s := range segs {
 		switch s.Type {
 		case "code":
-			cls := ""
-			if s.Lang != "" {
-				cls = ` class="language-` + html.EscapeString(s.Lang) + `"`
-			}
-			sb.WriteString("<pre><code" + cls + ">" + html.EscapeString(s.Code) + "</code></pre>\n")
+			sb.WriteString(CodeBlockHTML(s.Code, s.Lang))
 		case "ansi":
 			sb.WriteString("<pre class=\"ansi\">" + s.HTML + "</pre>\n")
 		default:

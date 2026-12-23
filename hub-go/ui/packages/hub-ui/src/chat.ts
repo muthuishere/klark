@@ -77,6 +77,73 @@ export function verb(tool: string): [string, string] {
   }
 }
 
+const OP_VERB: Record<string, [string, string]> = {
+  run: ['Ran', 'command'], read: ['Read', 'file'], edit: ['Edited', 'file'], write: ['Wrote', 'file'], search: ['Searched', 'pattern'],
+  fetch: ['Fetched', 'page'], todo: ['Updated todos', 'call'], agent: ['Ran', 'agent'],
+};
+const callName = (c: ToolCall) => c.use?.tool ?? c.result?.tool ?? 'Tool';
+
+/** The verb and noun of a tool call: from the hub's op when the row has one, else from the tool's name (older hubs). */
+export function callVerb(c: ToolCall): [string, string] {
+  const op = c.use?.op;
+  if (op && op !== 'other' && OP_VERB[op]) return OP_VERB[op];
+  if (op === 'other') return [c.use?.label || callName(c), 'call'];
+  return verb(callName(c));
+}
+
+export function opIcon(op?: string): string {
+  switch (op) {
+    case 'run': return '$';
+    case 'read': return '◉';
+    case 'edit': case 'write': return '✎';
+    case 'search': return '⌕';
+    case 'fetch': return '↗';
+    case 'todo': return '☰';
+    case 'agent': return '◆';
+    default: return '•';
+  }
+}
+
+function formatGroups(groups: Map<string, { v: string; n: string; count: number }>, thinking: number): string {
+  const parts = [...groups.values()].map(({ v, n, count }) => {
+    if (v === n || n === 'call') return count === 1 ? v : `${v} ×${count}`;
+    const plural = n.endsWith('y') ? n.slice(0, -1) + 'ies' : n + 's';
+    return `${v} ${count} ${count === 1 ? n : plural}`;
+  });
+  if (thinking > 0) parts.push('thought');
+  return parts.join(' · ');
+}
+
+/** "Edited 3 files · Ran 11 commands · Updated todos · thought" for a run of calls, built from each call's op. */
+export function groupPhrase(calls: ToolCall[]): string {
+  const groups = new Map<string, { v: string; n: string; count: number }>();
+  const files = new Map<string, Set<string>>();
+  let thinking = 0;
+  for (const c of calls) {
+    if (c.kind === 'thinking') { thinking++; continue; }
+    const [v, n] = callVerb(c);
+    const k = v + '|' + n;
+    const g = groups.get(k) ?? { v, n, count: 0 };
+    groups.set(k, g);
+    const d = c.use?.diff;
+    if (d?.files.length) { const s = files.get(k) ?? new Set(); d.files.forEach((f) => s.add(f.path)); files.set(k, s); g.count = s.size; } else g.count++;
+  }
+  return formatGroups(groups, thinking);
+}
+
+/** Total +added / -removed of the diffs in a run of calls. */
+export function diffTotals(calls: ToolCall[]): { added: number; removed: number } {
+  let added = 0, removed = 0;
+  for (const c of calls) for (const f of c.use?.diff?.files ?? []) { added += f.added; removed += f.removed; }
+  return { added, removed };
+}
+
+/** A path relative to the pane's folder when it is under it. */
+export function relPath(p: string, cwd?: string): string {
+  if (cwd && p.startsWith(cwd.replace(/\/$/, '') + '/')) return p.slice(cwd.replace(/\/$/, '').length + 1);
+  return p;
+}
+
 export function toolIcon(tool: string): string {
   switch (verb(tool)[0]) {
     case 'Ran': return tool === 'Task' || tool === 'Agent' ? '◆' : '$';

@@ -1,7 +1,7 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { buildRows, type ChatRowModel } from '../chat';
 import type { Blocked, ChatItem } from '../types';
-import { ChatRow, FileHrefCtx, OpenCtx, stripTags } from './ChatRow';
+import { ChatRow, CwdCtx, FileHrefCtx, OpenCtx, stripTags } from './ChatRow';
 import { ChoiceBar } from './ChoiceBar';
 import { VirtualList, type VirtualHandle } from './VirtualList';
 
@@ -18,6 +18,8 @@ export interface ChatViewProps {
   onKeys?: (keys: string[]) => Promise<unknown> | void;
   /** Links of file paths in tool rows (server-rendered paths come linked already). */
   fileHref?: (path: string, line?: number) => string;
+  /** The pane's folder: file paths under it are shown relative in tool rows. */
+  cwd?: string;
   /**
    * A plain left click on a link inside the chat (file paths, `a.fpath`). Return true to say it was handled
    * (the browser's navigation is then prevented).
@@ -37,7 +39,7 @@ const keyOf = (r: ChatRowModel) => r.key;
 
 /** A windowed chat: rows, tool groups, a choice bar, search, "jump to latest". */
 export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatView(
-  { items, loading, error, blocked, status, offline, onKeys, fileHref, onNavigate, searchOpen, onSearchClose, footer, className = '' }, ref) {
+  { items, loading, error, blocked, status, offline, onKeys, fileHref, cwd, onNavigate, searchOpen, onSearchClose, footer, className = '' }, ref) {
   const list = useRef<VirtualHandle>(null);
   const rows = useMemo(() => buildRows(items), [items]);
   const [pinned, setPinned] = useState(true);
@@ -88,9 +90,11 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
         </div>
       )}
       <FileHrefCtx.Provider value={fileHref ?? null}>
+       <CwdCtx.Provider value={cwd}>
         <OpenCtx.Provider value={openCtx}>
           <VirtualList ref={list} items={rows} getKey={keyOf} onPinnedChange={setPinned} header={header} render={(r) => <ChatRow row={r} />} />
         </OpenCtx.Provider>
+       </CwdCtx.Provider>
       </FileHrefCtx.Provider>
       {footer}
       {blocked && !offline && onKeys && <ChoiceBar blocked={blocked} onKeys={async (keys) => { await onKeys(keys); list.current?.scrollToBottom(); }} />}
