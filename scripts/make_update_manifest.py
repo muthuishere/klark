@@ -4,7 +4,7 @@
 Run by the release job in .github/workflows/klark.yml once every klark-<os>-<arch> binary and
 its .sha256 file sit in one directory. The shape is what src/update.rs (UpdateManifest) parses:
 version, notes, protocol, endpoint_generation and an assets map keyed "<os>-<arch>" with the
-download url and sha256 of each plain executable.
+download url and sha256 of each release asset (plain executables; a zip for Windows).
 """
 import argparse
 import json
@@ -12,7 +12,15 @@ import re
 import sys
 from pathlib import Path
 
-TARGETS = ["linux-x86_64", "linux-aarch64", "macos-aarch64", "macos-x86_64"]
+# manifest key -> release asset name. Windows ships a zip (klark.exe plus the pinned ConPTY),
+# which the Windows installer unpacks; the others are plain executables.
+TARGETS = {
+    "linux-x86_64": "klark-linux-x86_64",
+    "linux-aarch64": "klark-linux-aarch64",
+    "macos-aarch64": "klark-macos-aarch64",
+    "macos-x86_64": "klark-macos-x86_64",
+    "windows-x86_64": "klark-windows-x86_64.zip",
+}
 
 
 def read_const(path: Path, name: str) -> int:
@@ -42,8 +50,7 @@ def build(args) -> dict:
     version = args.tag.removeprefix("v")
     dist = Path(args.dist)
     assets = {}
-    for target in TARGETS:
-        name = f"klark-{target}"
+    for target, name in TARGETS.items():
         binary = dist / name
         checksum = dist / f"{name}.sha256"
         if not binary.is_file() or not checksum.is_file():

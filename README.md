@@ -56,7 +56,7 @@ Prebuilt binary (Linux and macOS, x86_64 and arm64; no Rust or Zig needed):
 curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh | sh
 ```
 
-Or with npm (installs the same binary through a per-platform package; macOS and Linux):
+Or with npm (installs the same binary through a per-platform package; macOS, Linux and Windows):
 
 ```bash
 npm i -g klark          # or try it once: npx klark

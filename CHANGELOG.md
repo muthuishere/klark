@@ -5,9 +5,13 @@
 ### Added
 - `klark doctor` checks that klark itself has Screen Recording, Accessibility and Full Disk Access on macOS: programs in klark panes are judged by klark's permissions, not the terminal app's. All good is one line. Otherwise it names the binary to add and opens a local page with a button per missing permission, turns each card green once its switch is on, and ends by itself when all are on, after 4 minutes without activity, or when the check keeps failing. `--no-browser` and `--json` print only; exit 1 means something is missing.
 - The first start of a new klark build on macOS, release or local, runs the same check and shows one notice pointing to `klark doctor` when something is missing. `klark setup permissions --never` turns it off.
+- `npm i -g klark` works on Windows (x64, and Windows on ARM through the same x64 exe): a fifth platform package `@muthuishere/klark-win32-x64` carries `klark.exe` with the pinned modern ConPTY (`conpty\`) and the third-party notices next to it, and the launcher starts `klark.exe` from it. On Windows the launcher always runs through Node (npm's `klark.cmd`), so nothing is swapped in; `install.cmd` still starts faster.
+- Releases build `klark-windows-x86_64.exe` and `klark-windows-x86_64.zip` (klark.exe plus the ConPTY, as `install.cmd` prefers) in CI again, each with a `.sha256`, and `latest.json` lists `windows-x86_64`.
+- `klark update` and the background installer step aside for an npm install on Windows too (`node_modules\@muthuishere\klark-win32-x64\bin\klark.exe`), as on macOS and Linux.
 
 ### Changed
 - macOS release binaries are signed with a Developer ID certificate as `com.muthuishere.klark`, with the hardened runtime, and notarized, so permissions given to klark survive updates. Moving to the first signed release asks once more: remove the old klark entries in System Settings and grant again. Local builds use the same identifier (was `dev.klark.klark`).
+- The `klark` npm package has no install script any more, so npm 11.17+ shows no allow-scripts warning (and npm 12 has nothing to block). On macOS and Linux the launcher swaps itself for the native binary on its first run, as it already did when scripts were blocked.
 
 ### Fixed
 - The macOS reminder about missing Full Disk Access is shown when you open klark. The server set it as a toast before any client was attached, so it never appeared.
