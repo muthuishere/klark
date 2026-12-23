@@ -61,7 +61,7 @@ const sessionDrafts = webStorage(() => sessionStorage, 'klark:');
 export function readerClass(agent: string): string {
   if (!agent) return 'shell';
   const k = agentKey(agent);
-  return k === 'claude' ? 'claude' : k === 'opencode' ? 'opencode' : k === 'agy' ? 'agy' : k === 'other' ? 'generic' : 'devin';
+  return k === 'claude' ? 'claude' : k === 'opencode' ? 'opencode' : k === 'codex' ? 'codex' : k === 'agy' ? 'agy' : k === 'other' ? 'generic' : 'devin';
 }
 
 function sizeLabel(n: number): string {
@@ -145,7 +145,7 @@ export function HubPane({
         {view === 'chat' && (
           <ChatView key={machine + "/" + pane}
             ref={list} items={chat.items} loading={chat.loading} error={chat.error} blocked={chat.blocked} status={status} offline={offline}
-            fileHref={fileHref} onNavigate={onNavigate} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
+            fileHref={fileHref} cwd={info ? paneCwd(info) : undefined} onNavigate={onNavigate} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
             onKeys={typing ? async (k) => { await keys(k); setTimeout(() => void chat.reload(), 400); } : undefined}
             footer={chat.offers.length > 0 && (
               <div className="files chat-col" aria-label="Files offered by the agent">

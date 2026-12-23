@@ -27,8 +27,9 @@ only from its toggle.
   OpenCode, Cursor, Copilot and Grok get lists too. Other agents and plain shells get no popup.
 - **Slash-command answers in the chat.** `/context`, `/model`, `/status` and the like show what the
   agent printed, as a block in the chat, so you do not need the terminal.
-- **File paths as links.** An absolute path in an answer opens a [preview](/app/files/). The hub asks the
+- **File paths as links.** An absolute path in an answer opens a [preview](/app/files/) in a panel beside the chat. The hub asks the
   agent to name files by absolute path (the [agent note](/reference/hub-config/#the-agent-note)).
+- **A calmer sidebar.** A folder with one agent is just that row; a pane that needs you says so in its row.
 - **Phone view.** The same chat, one column, with a camera button for sending a photo to the agent.
 - **[Themes](/app/tour/#themes).** Paper is the default.
 - **Long chats stay fast.** Only the newest rows are drawn; **Show earlier** adds more.
@@ -47,9 +48,12 @@ only from its toggle.
 
 - Your prompts and the agent's turns are separate blocks.
 - Markdown renders properly: tables, lists, code blocks with a language label,
-  a copy button. Syntax highlighting is not available yet in the current hub.
+  a copy button. Code is syntax highlighted (Go, JS/TS, Python, Rust, shell, SQL, JSON, YAML/TOML, CSS, HTML, diff and C-like languages).
 - Tool calls and thinking fold into one-line rows, such as
-  "Read 3 files · Ran 2 commands ✓". Click to open.
+  "Read 3 files · Ran 2 commands ✓". Click to open. An opened row says what happened: a shell
+  command shows its command line and output (colours kept), an edit or write shows a **diff** per file
+  (added and removed lines, unchanged runs folded, long diffs cut with a count), a read or search shows its
+  path and arguments, and a todo list shows each item with its status.
 - A live line says working, idle or needs you.
 - When the agent is **blocked** on a question, the question is shown with
   buttons for its numbered or yes/no options.
@@ -97,7 +101,7 @@ like Warp's blocks.
 ## File paths and the preview
 
 When the agent writes an absolute path such as `/tmp/hubtest/claude-notes.txt`, the chat turns it into a
-link. A click opens the file in the viewer, with line numbers, find, wrap, raw, copy and download.
+link. A click opens the file in a panel beside the chat (Esc closes it, the grip resizes it), with line numbers, find, wrap, raw, copy and download.
 
 <figure class="shot">
 	<Image src={preview} alt="The file viewer showing claude-notes.txt: four numbered lines, a Find in file box, Wrap, Raw, Copy and Download buttons." />

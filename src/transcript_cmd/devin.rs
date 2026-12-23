@@ -18,8 +18,9 @@ use serde_json::{json, Value};
 
 use super::{take_newest, truncate, Group, Page, Query, MAX_LIMIT, TOOL_RESULT_CAP};
 
-/// Tool-call inputs longer than this (as JSON) are sent as a truncated string.
-const INPUT_CAP: usize = 1024;
+/// Tool-call inputs longer than this (as JSON) are sent as a truncated string. Roomy on purpose: the hub builds
+/// diffs and todo lists from the input, and a cut patch can only be shown as "truncated".
+const INPUT_CAP: usize = 32 * 1024;
 /// Hard bound on chain depth, against a corrupt (cyclic) parent link.
 const MAX_DEPTH: i64 = 1_000_000;
 
