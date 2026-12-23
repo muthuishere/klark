@@ -193,6 +193,31 @@ pub fn upsert_block(text: &str, hub: &str, block: &str) -> String {
     out
 }
 
+/// `text` without the managed block for `hub` (and the blank line that separated it), or None
+/// when there is no such block. Everything else is untouched.
+pub fn remove_block(text: &str, hub: &str) -> Option<String> {
+    let (open, close) = markers(hub);
+    let a = text.find(&open)?;
+    let b = a + text[a..].find(&close)?;
+    let mut end = b + close.len();
+    if text[end..].starts_with("\r\n") {
+        end += 2;
+    } else if text[end..].starts_with('\n') {
+        end += 1;
+    }
+    let mut head = &text[..a];
+    // block at the end: also drop the blank line upsert_block put before it
+    if text[end..].is_empty() {
+        for blank in ["\r\n\r\n", "\n\n"] {
+            if let Some(h) = head.strip_suffix(blank) {
+                head = &text[..h.len() + blank.len() / 2];
+                break;
+            }
+        }
+    }
+    Some(format!("{head}{}", &text[end..]))
+}
+
 /// Whether `text` already holds exactly this managed block.
 pub fn has_block(text: &str, hub: &str, block: &str) -> bool {
     upsert_block(text, hub, block) == text
@@ -1008,6 +1033,43 @@ fn apply_stop(hub: &str) -> bool {
     klark_cmd(&["hooks", "stop", &hook_name(hub)]).0
 }
 
+/// Part of `klark hub rm <name>`: when `serve` set the hub up, stop its hook and remove its managed
+/// block from config.toml. The hub's folder (data, credentials, backups) is kept. Returns the
+/// lines to print, or None when this hub has no managed block.
+pub fn forget_served(name: &str) -> Result<Option<Vec<String>>, String> {
+    let path = config_path();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let Some(new) = remove_block(&text, name) else {
+        return Ok(None);
+    };
+    let mut out = Vec::new();
+    if apply_stop(name) {
+        out.push(format!("stopped the hub {name:?}"));
+    }
+    if new.trim().is_empty() {
+        write_atomic(&path, "", 0o600)?;
+    } else {
+        new.parse::<toml::Value>().map_err(|e| {
+            format!("config.toml would not be valid TOML without the hub block ({e}): remove the klarkhub-{name} block by hand")
+        })?;
+        write_atomic(&path, &new, 0o600)?;
+    }
+    out.push(format!(
+        "removed the {} hook from config.toml",
+        hook_name(name)
+    ));
+    if let Ok(root) = hubs_root() {
+        let dir = root.join(name);
+        if dir.exists() {
+            out.push(format!(
+                "data kept in {} (delete the folder to remove it)",
+                dir.display()
+            ));
+        }
+    }
+    Ok(Some(out))
+}
+
 // ------------------------------------------------------------------ serve
 
 struct Ctx {
@@ -1736,6 +1798,33 @@ mod tests {
         let crlf = upsert_block("a = 1\r\n", "local", &block).replace('\n', "\r\n");
         let swapped = upsert_block(&crlf, "local", &other);
         assert_eq!(swapped.matches("klarkhub-local").count(), 1);
+    }
+
+    #[test]
+    fn remove_block_takes_only_its_own_block() {
+        let block = hook_block("local", "run-local");
+        let user = "[ui]\nfoo = 1\n\n[[hooks.start]]\nname = \"dmcp\"\nrun = \"x\"\n";
+        // appended: the file is back to what the user wrote
+        let with = upsert_block(user, "local", &block);
+        assert_eq!(remove_block(&with, "local").as_deref(), Some(user));
+        // two hubs: only the named one goes
+        let two = upsert_block(&with, "lab", &hook_block("lab", "run-lab"));
+        let only_lab = remove_block(&two, "local").unwrap();
+        assert!(!only_lab.contains("klarkhub-local") && only_lab.contains("klarkhub-lab"));
+        assert!(only_lab.parse::<toml::Value>().is_ok());
+        // block in the middle, user text after it
+        let mid = format!("a = 1\n\n{block}\n[ui]\nb = 2\n");
+        let cut = remove_block(&mid, "local").unwrap();
+        assert!(cut.contains("a = 1") && cut.contains("b = 2") && !cut.contains("klarkhub"));
+        // only block: empty file
+        assert_eq!(remove_block(&block, "local").as_deref(), Some(""));
+        // no block, or another hub's block: None
+        assert_eq!(remove_block(user, "local"), None);
+        assert_eq!(remove_block(&with, "lab"), None);
+        // CRLF
+        let crlf = with.replace('\n', "\r\n");
+        let back = remove_block(&crlf, "local").unwrap();
+        assert_eq!(back, user.replace('\n', "\r\n"));
     }
 
     #[test]

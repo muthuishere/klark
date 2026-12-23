@@ -67,7 +67,8 @@ klark hub serve
   interface; plain HTTP, put TLS in front), `--no-browser`, `--json` (the steps as data, never the
   password), and a name: `klark hub serve lab` keeps its files in `~/.klark/hubs/lab/`.
   `klark hub stop-server [name]` stops the hub and keeps its data; `klark hub stop` still ends this
-  machine's connection. An interrupted run is finished by running the command again. Colour is used
+  machine's connection. `klark hub rm <name>` forgets the hub: it stops the hub, removes its hook block from `config.toml` and its saved entry, and keeps the folder (`~/.klark/hubs/<name>/`: data, credentials, backups), printing where it is. Delete that folder yourself to remove the data.
+  An interrupted run is finished by running the command again. Colour is used
   only on a terminal and `NO_COLOR` turns it off.
 - **Browser.** Set `BROWSER` to a program (a full path is fine, spaces included) to choose the
   browser: it is run with the URL as its only argument.

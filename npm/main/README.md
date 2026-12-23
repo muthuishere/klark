@@ -15,4 +15,12 @@ The binary comes from an optional dependency (`@muthuishere/klark-<os>-<cpu>`); 
 install with `--no-optional`. Without npm, use
 `curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh | sh`.
 
+Run a hub on this machine with one command (no Docker; macOS, Linux and Windows):
+
+```sh
+klark hub serve
+```
+
+It downloads the matching hub on first use, starts it in the background and opens your browser signed in as admin. Later: `klark hub open`, `klark hub stop-server`, `klark hub rm <name>` (keeps the data folder and says where it is).
+
 Source and docs: https://github.com/muthuishere/klark

@@ -370,12 +370,20 @@ pub fn run(args: &[String]) -> ! {
             one_name(rest).map(|n| edit(|h| h.use_default(&n).map(|_| format!("default hub: {n}"))))
         }
         Some("rm") => one_name(rest).map(|n| {
-            edit(|h| {
-                h.remove(&n).map(|note| match note {
-                    Some(note) => format!("removed {n}; {note}"),
-                    None => format!("removed {n}"),
-                })
-            })
+            // A hub that `klark hub serve` made: stop it and drop its hook first.
+            let served = crate::hub_serve::forget_served(&n).unwrap_or_else(|e| fail(e));
+            let saved = Hubs::load().hubs.contains_key(&n);
+            if served.is_none() || saved {
+                edit(|h| {
+                    h.remove(&n).map(|note| match note {
+                        Some(note) => format!("removed {n}; {note}"),
+                        None => format!("removed {n}"),
+                    })
+                });
+            }
+            for line in served.unwrap_or_default() {
+                println!("klark hub: {line}");
+            }
         }),
         Some("serve") if rest.iter().any(|a| a == "-h" || a == "--help") => {
             println!("{}", crate::hub_serve::USAGE);
