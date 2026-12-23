@@ -55,6 +55,12 @@ fn embed_macos_info_plist(version: &str) {
   <key>NSNetworkVolumesUsageDescription</key><string>{why} network volumes.</string>
   <key>NSRemovableVolumesUsageDescription</key><string>{why} removable volumes.</string>
   <key>NSAppleEventsUsageDescription</key><string>Agents and shells running in Klark panes may control other apps when you ask them to.</string>
+  <key>NSMicrophoneUsageDescription</key><string>A program running in a Klark pane wants to use the microphone.</string>
+  <key>NSCameraUsageDescription</key><string>A program running in a Klark pane wants to use the camera.</string>
+  <key>NSContactsUsageDescription</key><string>A program running in a Klark pane wants to read your contacts.</string>
+  <key>NSCalendarsUsageDescription</key><string>A program running in a Klark pane wants to use your calendar.</string>
+  <key>NSLocationUsageDescription</key><string>A program running in a Klark pane wants to use your location.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>A program running in a Klark pane wants to use your photo library.</string>
 </dict>
 </plist>
 "#,
@@ -72,7 +78,7 @@ fn embed_macos_info_plist(version: &str) {
     );
 }
 
-const MACOS_BUNDLE_ID: &str = "dev.klark.klark";
+const MACOS_BUNDLE_ID: &str = "com.muthuishere.klark";
 
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")

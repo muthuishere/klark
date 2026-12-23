@@ -18,9 +18,23 @@ use super::*;
 pub(super) struct AutoIntegrations {
     /// The check ran (or was skipped) for this klark start.
     started: bool,
+    listing: bool,
     pending: usize,
     installed: Vec<String>,
     failed: Vec<String>,
+}
+
+impl AutoIntegrations {
+    /// Whether the check may still put up its own notice.
+    pub(super) fn busy(&self) -> bool {
+        !self.started || self.listing || self.pending > 0
+    }
+
+    /// The answers will not come: the machine's connection was replaced.
+    pub(super) fn abandon(&mut self) {
+        self.listing = false;
+        self.pending = 0;
+    }
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -111,7 +125,7 @@ impl ClientShellState {
             return Vec::new();
         }
         let mut outcome = ClientShellInput::default();
-        self.push_endpoint_method_with_kind(
+        self.auto_integrations.listing = self.push_endpoint_method_with_kind(
             crate::api::schema::Method::IntegrationList(crate::api::schema::EmptyParams::default()),
             PendingEndpointKind::AutoIntegrationList,
             &mut outcome,
@@ -128,6 +142,7 @@ impl ClientShellState {
         let mut outcome = ClientShellInput::default();
         match kind {
             PendingEndpointKind::AutoIntegrationList => {
+                self.auto_integrations.listing = false;
                 let Ok(ResponseResult::IntegrationList { integrations }) = result else {
                     return (false, Vec::new());
                 };

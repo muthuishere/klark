@@ -27,6 +27,10 @@ on:
       tag:
         description: "release tag to publish, e.g. v0.11.10"
         required: true
+      allow_unsigned_macos:
+        description: "publish klark from a release made before macOS signing"
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -80,7 +84,34 @@ jobs:
           fi
           exit 1
 
+  # npm ships the release's macOS binaries byte for byte. Only a Mac can check their
+  # signature, so this job gates "klark": nothing unsigned reaches npm.
+  macos-signature:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { persist-credentials: false }
+      - name: Release macOS binaries are signed and notarized
+        if: ${{ !inputs.allow_unsigned_macos }}
+        run: |
+          deadline=$(( $(date +%s) + 3600 ))
+          until gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir macos --clobber \
+              --pattern klark-macos-aarch64 --pattern klark-macos-x86_64 2>/dev/null \
+              && [ -f macos/klark-macos-aarch64 ] && [ -f macos/klark-macos-x86_64 ]; do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error title=npm::release $TAG has no macOS binaries after 60 minutes"
+              exit 1
+            fi
+            sleep 30
+          done
+          scripts/macos_verify.sh macos/klark-macos-aarch64 macos/klark-macos-x86_64
+
   klark:
+    needs: macos-signature
     runs-on: ubuntu-latest
     environment: npm
     timeout-minutes: 90

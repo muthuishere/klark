@@ -1022,6 +1022,8 @@ pub(crate) struct ClientShellState {
     pub(super) config_diagnostic: Option<String>,
     pub(super) endpoint_error: Option<String>,
     pub(super) auto_integrations: super::auto_integrations::AutoIntegrations,
+    /// The server start whose permission notice was looked for (permission_notice.rs).
+    pub(super) permission_notice_boot_id: Option<String>,
     pub(super) endpoint_error_deadline: Option<std::time::Instant>,
     pub(super) dismissed_product_announcement: Option<(String, String)>,
 }
@@ -1193,6 +1195,7 @@ impl ClientShellState {
             local_config_diagnostic,
             endpoint_error: None,
             auto_integrations: Default::default(),
+            permission_notice_boot_id: None,
             endpoint_error_deadline: None,
             dismissed_product_announcement: None,
         }
@@ -1332,6 +1335,7 @@ impl ClientShellState {
         self.popup_pending = false;
         self.popup_pending_deadline = None;
         self.pending_integration_installs = 0;
+        self.auto_integrations.abandon();
         self.endpoint_notice_seen.clear();
         self.visible_endpoint_notice = None;
         self.endpoint_error = None;

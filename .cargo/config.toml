@@ -6,10 +6,14 @@ rustflags = ["-C", "target-feature=+crt-static"]
 [env]
 KLARK_MSG_MIN_GAP_SECS = "0"
 
-# Every macOS build is signed as dev.klark.klark, so macOS keeps one set of
-# permissions for all of them (scripts/macos_link.sh).
+# Every macOS build is signed as com.muthuishere.klark, so macOS keeps one set of
+# permissions for all of them (scripts/macos_link.sh). strip=none: cargo's own strip of
+# release builds runs after the linker and would replace that signature with an ad-hoc one,
+# so the script strips them before it signs.
 [target.aarch64-apple-darwin]
 linker = "scripts/macos_link.sh"
+rustflags = ["-Cstrip=none"]
 
 [target.x86_64-apple-darwin]
 linker = "scripts/macos_link.sh"
+rustflags = ["-Cstrip=none"]

@@ -53,6 +53,7 @@ The hub is the Go + React one in `hub-go/`; the Blazor hub (`hub/`) is removed. 
 | D-29 | S-25 agents message agents: `klark msg` (whoami, ls, send, reply, deliver, log, name, login, logout, status), link protocol v2, hub `/api/agents`, `/api/messages`, `/messages` page, `skills/klark` (ADR 0009; was `skills/klark-msg`, merged) | `tests/msg_sessions.rs` (two sessions); manual two-machine run through the real hub with machine token and user JWT |
 | D-30 | `klark expose --agents <name>[,<name>...]` (repeatable `--agent`, env `KLARK_EXPOSE_AGENTS`): expose only panes running those agents (name, `session/name`, or type; a name beats a type; case-insensitive), re-evaluated on every pull; hidden panes/agents are refused for subscribe/input/keys/call/transcript/asset/deliver, session-wide calls filtered; `klark expose url` errors for an unexposed pane. `skills/klark-msg` and `skills/klark-share` merged into `skills/klark` | `crates/klark-link/src/filter.rs` unit tests; `tests/expose_sessions.rs` (two fake agents in two sessions) |
 | D-31 | Prebuilt macOS (arm64, x86_64) release binaries and `install.sh` (checksum-verified, no Rust or Zig needed); README leads with it | macOS arm64 source build run locally (`cargo build --release --locked`, Zig 0.16, `klark --version` = 0.12.3); `sh -n install.sh`; the new release matrix entries and `install.sh` download path are **not run until the next tag** |
+| D-32 | #104 macOS: releases signed as `com.muthuishere.klark` (Developer ID, hardened runtime, notarized) in `klark.yml`, checked again in `npm.yml`; `klark doctor` for Screen Recording, Accessibility and Full Disk Access with a local fix page, pointed to once per new build | unit tests; `scripts/macos_ci_sign.sh` run on a Mac; doctor page used on a Mac; the workflow steps are **not run until the next tag** |
 | D-21 | S-20 AGENTS.md and CONTRIBUTING.md rewritten for klark; herdr-only release skill and translation template removed; repo links point to muthuishere/klark | review |
 
 ## Not done: must do before relying on it
@@ -66,6 +67,7 @@ The hub is the Go + React one in `hub-go/`; the Blazor hub (`hub/`) is removed. 
 ## Not done: features
 | id | item | notes |
 |---|---|---|
+| S-31 | Renew the Developer ID Application certificate before 2027-02-01 and push it again (docs/macos-permissions.md, Release signing) | releases fail to sign after that date; same team, so grants are kept |
 | S-08 | Admin page: machine tokens and users in hub.db | replaces appsettings editing |
 | S-12 | Measure Blazor circuits with 50+ viewers (old Blazor hub, removed) | **measured on the old Blazor hub, at 10 live viewers + 40 chat circuits on one hub (E-06)**: 1.2–13 MiB per circuit, ~0 idle CPU; 100 live viewers extrapolated, not run (one headless tab tops out ~20 circuits). Follow-ups from E-06: Dockerfile `--no-restore` breaks blazor.web.js (bug 1), dead tabs poll 3 min (bug 2), `/api/agents` fan-out unshared, global `Changed` re-renders every pane view |
 | S-15 | Switch the tree source from `session.snapshot` to klark `events.subscribe` (cheaper on the machine) | |

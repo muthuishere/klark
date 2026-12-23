@@ -12,6 +12,9 @@
 //! seconds until it is granted, and writes `<state>/permissions.json`.
 //! `klark setup permissions` reads that file, opens the right System Settings
 //! page and waits for the switch.
+//!
+//! The first start of a new build also checks what `klark doctor` checks, since
+//! a build that macOS takes for a new app has lost its grants.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,6 +34,12 @@ pub struct PermissionsStatus {
     /// `klark setup permissions --never`: no more reminders at start.
     #[serde(default)]
     pub reminders_off: bool,
+    /// The build whose first start was checked for every permission.
+    #[serde(default)]
+    pub checked_build: String,
+    /// Left by the server for the next client to show once.
+    #[serde(default)]
+    pub notice: Option<String>,
 }
 
 pub fn status_path() -> PathBuf {
@@ -85,12 +94,83 @@ fn unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Server start: check now, write the status, and keep checking every 30
-/// seconds until it is granted. Returns true when a reminder should be shown
-/// (Full Disk Access is missing and reminders are on). Does nothing off macOS.
-pub(crate) fn watch_from_server() -> bool {
+/// Differs for every build: the binary's path, size and modification time.
+fn build_id(exe: &std::path::Path) -> Option<String> {
+    let meta = std::fs::metadata(exe).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!(
+        "{}|{}|{}",
+        exe.display(),
+        meta.len(),
+        modified.as_nanos()
+    ))
+}
+
+/// On a build's first start, how many permissions it is missing. None: seen
+/// before, or no answer, in which case the next start asks again. A notice that
+/// nobody has seen yet is checked again rather than repeated.
+fn first_start_missing(
+    st: &mut PermissionsStatus,
+    build: String,
+    missing: impl FnOnce() -> std::io::Result<usize>,
+) -> Option<usize> {
+    if st.checked_build == build && st.notice.is_none() {
+        return None;
+    }
+    match missing() {
+        Ok(count) => {
+            st.checked_build = build;
+            Some(count)
+        }
+        Err(err) => {
+            tracing::warn!(%err, "could not check klark's macOS permissions");
+            None
+        }
+    }
+}
+
+/// What to tell the user at server start: a new build is missing something, or
+/// Full Disk Access is missing at a real start (not a live handoff).
+fn start_notice(
+    new_build_missing: Option<usize>,
+    full_disk_access: Option<bool>,
+    handoff: bool,
+) -> Option<String> {
+    match new_build_missing {
+        Some(count) if count > 0 => Some(format!(
+            "this klark build is missing {count} macOS permission{}: run klark doctor",
+            if count == 1 { "" } else { "s" }
+        )),
+        _ if full_disk_access == Some(false) && !handoff => Some(
+            "macOS keeps asking for folders: run klark doctor \
+             (klark setup permissions --never stops this reminder)"
+                .to_string(),
+        ),
+        _ => None,
+    }
+}
+
+/// The notice the server left, for the first client to show it.
+pub(crate) fn take_notice() -> Option<String> {
     if !cfg!(target_os = "macos") {
-        return false;
+        return None;
+    }
+    let mut st = read_status();
+    let notice = st.notice.take()?;
+    write_status(&st);
+    Some(notice)
+}
+
+/// Server start: check now, write the status with the notice for the client, and
+/// keep checking Full Disk Access every 30 seconds until it is granted. Does
+/// nothing off macOS.
+pub(crate) fn watch_from_server(handoff: bool) {
+    if !cfg!(target_os = "macos") {
+        return;
     }
     let check = || {
         let mut st = read_status();
@@ -99,22 +179,33 @@ pub(crate) fn watch_from_server() -> bool {
         st.binary = std::env::current_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        write_status(&st);
         st
     };
-    let st = check();
+    let mut st = check();
+    if st.reminders_off {
+        st.notice = None;
+    } else {
+        let exe = std::env::current_exe().and_then(std::fs::canonicalize).ok();
+        let new_build_missing = exe.and_then(|exe| {
+            let build = build_id(&exe)?;
+            first_start_missing(&mut st, build, || crate::doctor::missing_count(&exe))
+        });
+        st.notice = start_notice(new_build_missing, st.full_disk_access, handoff);
+    }
+    write_status(&st);
     if st.full_disk_access != Some(false) {
-        return false;
+        return;
     }
     let _ = std::thread::Builder::new()
         .name("klark-permissions".into())
         .spawn(move || loop {
             std::thread::sleep(Duration::from_secs(30));
-            if check().full_disk_access != Some(false) {
+            let st = check();
+            write_status(&st);
+            if st.full_disk_access != Some(false) {
                 break;
             }
         });
-    !st.reminders_off
 }
 
 const USAGE: &str = "\
@@ -154,6 +245,7 @@ fn run_permissions(args: &[String]) -> std::io::Result<i32> {
         Some("--never") => {
             let mut st = read_status();
             st.reminders_off = true;
+            st.notice = None;
             write_status(&st);
             println!("No more reminders at start. `klark setup permissions --remind` turns them back on.");
             return Ok(0);
@@ -247,6 +339,8 @@ mod tests {
             checked_at: 5,
             binary: "/x/klark".into(),
             reminders_off: true,
+            checked_build: "/x/klark|1|2".into(),
+            notice: Some("n".into()),
         };
         let back: PermissionsStatus =
             serde_json::from_slice(&serde_json::to_vec(&st).unwrap()).unwrap();
@@ -254,6 +348,53 @@ mod tests {
         let old: PermissionsStatus = serde_json::from_str("{}").unwrap();
         assert_eq!(old.full_disk_access, None);
         assert!(!old.reminders_off);
+    }
+
+    #[test]
+    fn a_build_is_checked_once_and_again_after_a_failed_check() {
+        let mut st = PermissionsStatus::default();
+        let failed = first_start_missing(&mut st, "a".into(), || {
+            Err(std::io::Error::other("no answer"))
+        });
+        assert_eq!(failed, None);
+        assert_eq!(first_start_missing(&mut st, "a".into(), || Ok(2)), Some(2));
+        let again = first_start_missing(&mut st, "a".into(), || panic!("checked twice"));
+        assert_eq!(again, None);
+        st.notice = Some("not seen yet".into());
+        assert_eq!(first_start_missing(&mut st, "a".into(), || Ok(1)), Some(1));
+        st.notice = None;
+        assert_eq!(first_start_missing(&mut st, "b".into(), || Ok(0)), Some(0));
+    }
+
+    #[test]
+    fn start_notice_names_the_doctor_and_a_handoff_only_reports_a_new_build() {
+        assert_eq!(
+            start_notice(Some(2), Some(false), true).unwrap(),
+            "this klark build is missing 2 macOS permissions: run klark doctor"
+        );
+        assert!(start_notice(Some(1), Some(true), false)
+            .unwrap()
+            .contains("1 macOS permission: "));
+        assert!(start_notice(None, Some(false), false)
+            .unwrap()
+            .contains("run klark doctor"));
+        assert_eq!(start_notice(None, Some(false), true), None);
+        assert_eq!(start_notice(Some(0), Some(true), false), None);
+        assert_eq!(start_notice(None, None, false), None);
+    }
+
+    #[test]
+    fn a_rebuilt_binary_has_another_build_id() {
+        let dir = std::env::temp_dir().join(format!("klark-build-id-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("klark");
+        std::fs::write(&exe, "one").unwrap();
+        let first = build_id(&exe).unwrap();
+        assert_eq!(build_id(&exe).unwrap(), first);
+        std::fs::write(&exe, "three").unwrap();
+        assert_ne!(build_id(&exe).unwrap(), first);
+        assert_eq!(build_id(&dir.join("none")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

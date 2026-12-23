@@ -31,6 +31,12 @@ pub(crate) use shutdown::monitor_host_shutdown;
 mod power;
 pub(crate) use power::monitor_host_power;
 
+mod privacy;
+pub(crate) use privacy::{
+    klark_privacy_grants, open_privacy_settings, privacy_probe_exit_code, request_klark_privacy,
+    request_privacy_permission,
+};
+
 mod launchd_spawn;
 pub(crate) use launchd_spawn::{leave_launchd_job, spawn_launchd_job};
 
