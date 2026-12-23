@@ -53,7 +53,7 @@ describe('Sidebar hierarchy UI (compact)', () => {
     const heads = [...container.querySelectorAll('.proj-head')].map((h) => h.textContent ?? '');
     expect(container.querySelector('.sess-head')).toBeNull(); // each session holds one workspace: flattened, name kept as prefix
     expect(heads).toHaveLength(1);
-    expect(heads[0]).toContain('default');
+    expect(heads[0]).toContain('klark'); // the 'default' session name is noise and is not shown
     // repo with an agent and two worktrees: header with git badge; the worktrees (one agent each) collapse to rows
     expect(heads.some((h) => h.includes('klark') && h.includes('↑2') && h.includes('↓1'))).toBe(true);
     expect(container.querySelectorAll('.ent')).toHaveLength(4);
@@ -74,7 +74,7 @@ describe('Sidebar hierarchy UI (compact)', () => {
     const { container } = render(<Sidebar items={[{ machine: { id: 'm', name: 'mac', online: true }, tree: t }, { machine: { id: 'm2', name: 'box', online: true }, tree: t2 }]} store={memoryStorage()} />);
     expect(container.querySelectorAll('.proj-head')).toHaveLength(0);
     expect(container.querySelectorAll('.ent')).toHaveLength(2);
-    expect([...container.querySelectorAll('.ws-pre')].map((e) => e.textContent).sort()).toEqual(['box · ops · repo-b', 'mac · default · repo-a']);
+    expect([...container.querySelectorAll('.ws-pre')].map((e) => e.textContent).sort()).toEqual(['box · ops · repo-b', 'mac · repo-a']);
   });
   it('a main checkout holding only one worktree shows that worktree directly', () => {
     const t: Tree = { workspaces: [
@@ -106,7 +106,7 @@ describe('Sidebar hierarchy UI (compact)', () => {
     const two: MachineTree[] = [...items, { machine: { id: 'm2', name: 'box', online: true }, tree: t }];
     const { container } = render(<Sidebar items={two} store={memoryStorage()} />);
     expect(container.querySelectorAll('.machine-head')).toHaveLength(1); // 'box' holds one session with one workspace: flattened into a row
-    expect([...container.querySelectorAll('.ws-pre')].map((e) => e.textContent)).toContain('box · default · repo-a');
+    expect([...container.querySelectorAll('.ws-pre')].map((e) => e.textContent)).toContain('box · repo-a');
   });
   it('search keeps ancestors (the repo) and Enter opens the match', async () => {
     const open = vi.fn();

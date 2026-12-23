@@ -36,11 +36,13 @@ function JsonNode({ k, v, depth }: { k?: string; v: Json; depth: number }) {
   );
 }
 
-export function FileViewer() {
-  const { machine = '' } = useParams();
+/** The file viewer: the routed page, or (with `embed`) the chat's right-hand preview panel. */
+export function FileViewer({ embed }: { embed?: { machine: string; path: string; pane: string; onClose: () => void } } = {}) {
+  const params = useParams();
   const [q] = useSearchParams();
-  const path = q.get('path') ?? '';
-  const pane = q.get('pane') ?? '';
+  const machine = embed?.machine ?? params.machine ?? '';
+  const path = embed?.path ?? q.get('path') ?? '';
+  const pane = embed?.pane ?? q.get('pane') ?? '';
   const nav = useNavigate();
   const [meta, setMeta] = useState<FileMeta | null>(null);
   const [text, setText] = useState('');
@@ -81,11 +83,19 @@ export function FileViewer() {
   const parsedJson = useMemo<Json | undefined>(() => { if (meta?.view !== 'json') return undefined; try { return JSON.parse(text) as Json; } catch { return undefined; } }, [meta, text]);
 
   return (
-    <main className="viewer">
+    <main className={'viewer' + (embed ? ' embedded' : '')}>
+      {embed ? (
+        <header className="vbar">
+          <button type="button" className="icon pclose" aria-label="Close preview" title="Close (Esc)" onClick={embed.onClose}>✕</button>
+          <nav className="crumbs" aria-label="Path" title={path}>{parts.map((s, i) => i === parts.length - 1 ? <b key={i}>{s}</b> : <span key={i}>{s} / </span>)}</nav>
+          <a className="btn" href={url(`m/${encodeURIComponent(machine)}/f?path=${encodeURIComponent(path)}&pane=${encodeURIComponent(pane)}`)} target="_blank" rel="noopener noreferrer">Open in new tab</a>
+        </header>
+      ) : (
       <header className="vbar">
         <Link className="icon" to={back} aria-label="Back to chat" onClick={(e) => { if (window.history.length > 1 && document.referrer) { e.preventDefault(); nav(-1); } }}><IconBack /></Link>
         <nav className="crumbs" aria-label="Path">{parts.map((s, i) => i === parts.length - 1 ? <b key={i}>{s}</b> : <span key={i}>{s} / </span>)}</nav>
       </header>
+      )}
       {err && <div className="vmsg bad" role="alert">{err}</div>}
       {!meta && !err && <div className="vmsg" role="status">Loading…</div>}
       {meta && (

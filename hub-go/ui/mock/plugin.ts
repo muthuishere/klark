@@ -114,8 +114,10 @@ export function mockApi(): Plugin {
           if (m[3] === 'upload') { await body(req); return json(res, 200, { name: 'photo.png', path: '/tmp/klark-assets/photo.png' }); }
         }
         if ((m = /^\/api\/files\/([^/]+)(\/markdown|\/raw)?$/.exec(p))) {
-          const f = files[u.searchParams.get('path') ?? ''];
-          if (!f) return json(res, 404, { error: 'file not found' });
+          const want = u.searchParams.get('path') ?? '';
+          // Preview only: a path with no fixture gets a generated stand-in; the mock never reads real files.
+          const f = files[want] ?? { meta: { path: want, name: want.split('/').pop(), view: 'code', size_label: '1.2 KB', lines: 30, lang: want.split('.').pop() },
+            body: Array.from({ length: 30 }, (_, i) => `// ${want} (mock preview) line ${i + 1}`).join('\n') + '\n' };
           if (!m[2]) return json(res, 200, f.meta);
           if (m[2] === '/markdown') return json(res, 200, { html: f.html ?? '' });
           res.setHeader('Content-Type', 'text/plain'); return void res.end(f.body);

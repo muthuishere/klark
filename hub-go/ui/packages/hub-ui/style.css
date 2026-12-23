@@ -310,3 +310,19 @@
 @media (max-width: 860px) { :where(.khu) .ent, :where(.khu) .ent.c, :where(.khu) .proj-head { min-height: 44px; } }
 :where(.khu) .tool.quiet > summary { opacity: .55; font-size: .92em; }
 :where(.khu) .tool.quiet > summary:hover, :where(.khu) .tool.quiet[open] > summary { opacity: .9; }
+
+/* File preview panel beside the chat. */
+:where(.khu) .pane-split, .pane-split { display: flex; flex: 1; min-width: 0; min-height: 0; height: 100%; }
+.pane-split > .pane-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane-split > .pane-main > * { flex: 1; min-height: 0; }
+.file-panel { position: relative; flex: none; min-width: 320px; max-width: 80vw; border-left: 1px solid var(--line, #d0d7de); background: var(--bg, #fff); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.file-panel .viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; height: auto; }
+.file-panel .vbar { gap: 8px; }
+.file-panel .vbar .crumbs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-panel .vbody { flex: 1; min-height: 0; overflow: auto; }
+.fp-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 5; touch-action: none; }
+.fp-grip:hover, .fp-grip:active { background: color-mix(in srgb, var(--accent, #1a7f37) 35%, transparent); }
+@media (max-width: 860px) {
+  .file-panel { position: fixed; inset: 0; width: 100% !important; max-width: none; z-index: 60; border-left: 0; }
+  .fp-grip { display: none; }
+}
