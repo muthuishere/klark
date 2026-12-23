@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -250,5 +251,30 @@ func TestHighlightAndCodeBlock(t *testing.T) {
 	}
 	if strings.Contains(out, "<script") {
 		t.Errorf("unsafe: %s", out)
+	}
+}
+
+// A machine may send a tool input up to 32 KB: what the hub keeps and forwards per row must stay small.
+func TestBigInputsStayBounded(t *testing.T) {
+	var sb strings.Builder
+	for sb.Len() < 32*1024 {
+		sb.WriteString("x\n")
+	}
+	for _, tool := range []string{"Write", "Edit"} {
+		in := map[string]any{"file_path": "/work/app/big.txt", "content": sb.String(), "old_string": sb.String(), "new_string": "y\n" + sb.String()}
+		it := use("claude", tool, in)
+		b, _ := json.Marshal(it)
+		if len(it.Input) > 4*maxToolText+64 || len(b) > 120*1024 {
+			t.Errorf("%s: row is %d bytes (input %d)", tool, len(b), len(it.Input))
+		}
+		if it.Diff != nil && len(it.Diff.Files) > 0 {
+			n := 0
+			for _, f := range it.Diff.Files {
+				n += len(f.Lines)
+			}
+			if n > maxDiffTotal {
+				t.Errorf("%s: %d diff lines", tool, n)
+			}
+		}
 	}
 }
