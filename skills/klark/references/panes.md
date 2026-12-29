@@ -99,6 +99,10 @@ If a larger recent read still does not reveal the completed response, ask the ag
 
 `[[hooks.start]]` / `[[hooks.stop]]` in `config.toml` are services klark runs once per machine: started with the first klark server, restarted by policy (default `always`), stopped after the last server stops. `klark hooks list [--json]` shows them; `klark hooks start|stop|restart <name>` and `klark hooks logs <name> [-n N] [-f]` control and read them. Only add hooks or stop one when the user asks. `klark feed add <agent> "<instruction>" --hook <name>` sends a hook's new output to an agent, including klark's own lines when the hook exits (any code, exit 0 included) or runs again. `notify = ["<agent>", "<session>/<agent>"]` in a `[[hooks.start]]` sends those notices to agents, framed `[klark hook <name>]` (not a `klark msg`; there is nothing to reply to); a changed list applies to a running hook after `klark hooks restart <name>`. `hooks list` shows the restart policy and when the hook last exited (`exited_at` in `--json`). Details: docs/hooks.md in the klark repo.
 
+## Changing the config
+
+After editing `config.toml`: `klark config check` prints what is wrong with it, then `klark server reload-config` applies it to the running server. Never restart the server for a config change: live agents run in it.
+
 ## More rules
 
 - Use `--current`, an explicit pane ID, or a unique agent name. Do not rely on another client's focused pane.

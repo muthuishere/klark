@@ -18,7 +18,7 @@ Klark runs coding agents in panes, grouped into workspaces and worktrees. Works 
 | **rename** an agent / its sidebar label | `klark agent rename <old> <new>` / `klark workspace rename <workspace id> "<label>"` |
 | **tell or ask** an agent something | `klark msg send <name> "<text>"`; `--fyi` before the name if no answer is needed; `parent` is the agent in the main checkout |
 | tell every agent here | `klark msg send --fyi --all "<text>"` |
-| see what an agent is doing / wait for it | `klark agent read <name> --lines 40` / `klark agent wait <name> --timeout 600000` |
+| see what an agent is doing / wait for it | `klark agent read <name> --source visible` / `klark agent wait <name> --timeout 600000` |
 | **close** an agent (resumable) / bring it back | `klark agent close <name>` / `klark agent resume <name>` |
 | **remove** a worktree (the branch stays) | `klark worktree list --cwd <repo>` → `open_workspace_id`, then `klark worktree remove --workspace <id>` |
 | run a command beside me | `klark pane split --current --direction right --cwd "$PWD" --no-focus` → `pane_id`, then `klark pane run <pane_id> "<cmd>"` |
@@ -66,7 +66,7 @@ Files are in `references/` (or `klark --skill <name>`).
 |---|---|
 | new project or non-git folder, helper on this checkout, start options | `create.md` |
 | agent stuck or hung, wait states, keys, idle agents, models | `agents.md` |
-| run and read commands in panes, ids, layout, other machines, hooks | `panes.md` |
+| commands in panes, ids, layout, other machines, hooks, config | `panes.md` |
 | tasks, queue, broadcasts, other machines' agents | `messaging.md` |
 | a klark error you can't fix from its own text | `errors.md` |
 | feeds; ready-made feeds | `feed.md`; `feed-recipes.md` |

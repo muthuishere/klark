@@ -44,7 +44,8 @@ Klark validates all keys before writing any bytes. Read the result through the r
 
 ```bash
 klark agent get reviewer
-klark agent read reviewer --source recent-unwrapped --lines 120
+klark agent read reviewer --source visible                         # works while it is busy
+klark agent read reviewer --source recent-unwrapped --lines 120    # long history: only when idle, else agent_not_idle
 ```
 
 If a wait fails or returns `blocked`, inspect `agent get` and `agent read` before deciding what input to send. A timeout or stalled response does not prove the prompt was never delivered; do not blindly submit it again. Use the pane surface only when raw terminal control is intentional.

@@ -4,7 +4,17 @@ Part of the klark skill; the rules in `SKILL.md` (KLARK_ENV check, safety) apply
 
 ## Linking to a hub (`klark hub`)
 
-The hub (klarkhub, the `hub-go/` image) is deployed separately. To link this machine (owner only; it puts the machine on the hub):
+A hub on this machine, in one command (owner only):
+
+```bash
+klark hub serve                  # install and start it; --lan lets other devices in, --port <n>, --no-browser
+klark hub open                   # the browser, signed in as admin
+klark hub stop-server            # stops it, keeps its data; serve starts it again
+```
+
+`klark hub creds` shows the admin password, only in a terminal: let the person run it, never read or paste the password.
+
+A shared hub (klarkhub, the `hub-go/` image) is deployed separately. To link this machine (owner only; it puts the machine on the hub):
 
 ```bash
 klark hub connect --url http://hub.lan:7470   # prints "Open <url> … (code ABCD-EFGH)"; the owner approves in the browser
