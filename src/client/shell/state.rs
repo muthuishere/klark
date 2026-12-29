@@ -974,6 +974,8 @@ pub(crate) struct ClientShellState {
     pub(super) url_click_consumes_until_up: bool,
     pub(super) link_click: Option<super::link_click::LinkClick>,
     pub(super) last_link_click: Option<ClientPaneClick>,
+    /// A URL the server answered before the button came up, with the events so far.
+    pub(super) link_open_on_release: Option<(String, Vec<crossterm::event::MouseEvent>)>,
     /// The host terminal reports key releases (Kitty event types), so text
     /// presses can be tracked until their release arrives.
     pub(super) host_reports_key_releases: bool,
@@ -1155,6 +1157,7 @@ impl ClientShellState {
             url_click_consumes_until_up: false,
             link_click: None,
             last_link_click: None,
+            link_open_on_release: None,
             host_reports_key_releases: false,
             host_erase_is_ctrl_h: false,
             host_reports_all_keys: false,
@@ -1356,6 +1359,7 @@ impl ClientShellState {
         self.url_click_consumes_until_up = false;
         self.link_click = None;
         self.last_link_click = None;
+        self.link_open_on_release = None;
         self.replaying_url_click = false;
         self.selection = None;
         self.last_pane_click = None;

@@ -729,7 +729,11 @@ impl ClientShellState {
                         && replay.is_some()
                         && !dragged =>
                     {
-                        self.url_click_consumes_until_up = completed_before_release;
+                        if completed_before_release {
+                            // Still pressed: it may yet turn into a selection.
+                            self.link_open_on_release = replay.map(|events| (url, events));
+                            return (false, Vec::new());
+                        }
                         (false, vec![ClientShellAction::OpenSafeWebUrl(url)])
                     }
                     Ok(crate::api::schema::ResponseResult::PaneLinkActivated { .. }) => {

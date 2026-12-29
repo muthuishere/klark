@@ -626,6 +626,13 @@ fn click_without_any_hover_opens_a_link() {
     let outcome = click(&mut state, down);
     let (id, revision) = activation(&outcome.actions);
     assert_eq!(revision, 2);
+    click(
+        &mut state,
+        MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..down
+        },
+    );
     assert!(matches!(
         &opened(&mut state, &id)[..],
         [ClientShellAction::OpenSafeWebUrl(url)] if url == "https://example.com/page"
@@ -753,6 +760,44 @@ fn dragging_from_a_link_selects_instead_of_opening() {
         &opened(&mut state, &id)[..],
         [ClientShellAction::ReplayMouse(events)] if events.len() == 2
     ));
+}
+
+#[test]
+fn a_fast_reply_opens_on_release_and_still_allows_a_drag() {
+    let mut state = link_state([LINK_ROW, "spinner 1"]);
+    let down = press(&state, 8, 0);
+    let up = MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..down
+    };
+    let (id, _) = activation(&click(&mut state, down).actions);
+    assert!(
+        opened(&mut state, &id).is_empty(),
+        "the button is still down"
+    );
+    assert!(matches!(
+        &click(&mut state, up).actions[..],
+        [ClientShellAction::OpenSafeWebUrl(_)]
+    ));
+
+    let mut state = link_state([LINK_ROW, "spinner 1"]);
+    let (id, _) = activation(&click(&mut state, down).actions);
+    opened(&mut state, &id);
+    let drag = MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: down.column + 6,
+        ..down
+    };
+    let release = MouseEvent {
+        column: drag.column,
+        ..up
+    };
+    let mut actions = click(&mut state, drag).actions;
+    assert!(state.selection.is_some(), "the drag selects text");
+    actions.extend(click(&mut state, release).actions);
+    assert!(!actions
+        .iter()
+        .any(|action| matches!(action, ClientShellAction::OpenSafeWebUrl(_))));
 }
 
 #[test]

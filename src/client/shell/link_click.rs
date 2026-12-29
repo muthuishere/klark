@@ -529,6 +529,44 @@ impl ClientShellState {
         self.send_link_activation(click, events, outcome);
     }
 
+    /// Opens a held URL when the button comes up in place, or hands the press back to the pane
+    /// when it turns into a drag. True when the event is used up.
+    pub(super) fn resolve_held_link(
+        &mut self,
+        mouse: MouseEvent,
+        outcome: &mut ClientShellInput,
+    ) -> bool {
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            self.link_open_on_release = None;
+            return false;
+        }
+        if !matches!(
+            mouse.kind,
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+        ) {
+            return false;
+        }
+        let Some((url, mut events)) = self.link_open_on_release.take() else {
+            return false;
+        };
+        let moved = events
+            .first()
+            .is_some_and(|down| (down.column, down.row) != (mouse.column, mouse.row));
+        if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+            outcome.actions.push(ClientShellAction::OpenSafeWebUrl(url));
+        } else if moved {
+            events.push(mouse);
+            self.replaying_url_click = true;
+            for event in events {
+                self.handle_mouse(event, outcome);
+            }
+            self.replaying_url_click = false;
+        } else {
+            self.link_open_on_release = Some((url, events));
+        }
+        true
+    }
+
     /// The system opener failed; say why where the user is looking.
     pub(crate) fn link_open_failed(&mut self, reason: &str) -> bool {
         self.push_endpoint_notice(

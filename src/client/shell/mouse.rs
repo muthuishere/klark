@@ -849,6 +849,9 @@ impl ClientShellState {
                 _ => {}
             }
         }
+        if !self.replaying_url_click && self.resolve_held_link(mouse, outcome) {
+            return;
+        }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) && !self.replaying_url_click {
             // A new press abandons a click still waiting to retry.
             self.link_click.take_if(|click| click.parked.is_some());
