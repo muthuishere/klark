@@ -10,6 +10,7 @@ export {
 } from './panes';
 export { defaultStorage, memoryStorage, webStorage, type Storage } from './storage';
 export { useChat, type ChatData } from './useChat';
+export { clearChatCache } from './chatCache';
 export { ChatRow, OpenCtx, FileHrefCtx, CwdCtx, stripTags } from './components/ChatRow';
 export { ChatView, type ChatViewHandle, type ChatViewProps } from './components/ChatView';
 export { ChoiceBar, choiceKeys } from './components/ChoiceBar';

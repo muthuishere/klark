@@ -29,6 +29,8 @@ export interface SidebarProps {
   footer?: ReactNode;
   /** Shown when there are no machines. */
   empty?: ReactNode;
+  /** Cmd/Ctrl+K focuses the search box. false: the host owns that key. Default true. */
+  searchKey?: boolean;
 }
 
 const RECENT_SHOWN = 20;
@@ -43,7 +45,7 @@ const Hl = ({ text, words }: { text: string; words: string[] }) => (
 );
 
 /** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. */
-export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store = defaultStorage, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty }: SidebarProps) {
+export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store = defaultStorage, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty, searchKey = true }: SidebarProps) {
   const [own, setOwn] = useState('');
   const filter = filterProp ?? own;
   const setFilter = (f: string) => { if (filterProp === undefined) setOwn(f); onFilterChange?.(f); };
@@ -64,10 +66,11 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
   useEffect(() => { if (current) touch(current.machine, current.pane); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [current?.machine, current?.pane]);
 
   useEffect(() => {
+    if (!searchKey) return;
     const k = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); search.current?.focus(); } };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, []);
+  }, [searchKey]);
 
   // Machines that send the hierarchy fields get the machine > session > workspace > worktree tree; the rest keep the folder grouping.
   const plain = useMemo(() => items.filter((i) => !hasHierarchy(i.tree)), [items]);
@@ -146,7 +149,7 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
     const sub = renderSubtitle ? renderSubtitle(r) : subParts.join(' · ');
     const tip = ws ? [pre, pre ? ws.branch : '', agent?.toLowerCase(), st === 'blocked' ? 'needs you' : '', paneCwd(r.pane)].filter(Boolean).join(' · ') : paneCwd(r.pane);
     return (
-      <a key={(recentRow ? 'r:' : '') + r.machineId + '/' + r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (compact ? ' c' : '') + (cur ? ' cur' : '') + (depth ? ' nest' : '')} title={tip}
+      <a key={(recentRow ? 'r:' : '') + r.machineId + '/' + r.pane.pane_id} data-machine={r.machineId} data-pane={r.pane.pane_id} href={hrefFor?.(r.machineId, r.pane.pane_id)} className={'ent' + (compact ? ' c' : '') + (cur ? ' cur' : '') + (depth ? ' nest' : '')} title={tip}
         style={depth ? { marginLeft: depth * 12 } : undefined} onClick={click(r.machineId, r.pane.pane_id)} aria-current={cur ? 'page' : undefined}>
         <span className={'dot dot-' + (st || 'none')} aria-hidden="true" />
         <span className="badge-a" data-agent={agentKey(agent)} aria-hidden="true">{agentIcon(agent)}</span>
@@ -191,7 +194,7 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
       {belowHeader && <div className="side-below">{belowHeader}</div>}
       <div className="side-search">
         <input ref={search} type="search" placeholder="Search agents" aria-label="Search agents" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={onSearchKey} />
-        <kbd>⌘K</kbd>
+        {searchKey && <kbd>{/Mac|iP(hone|ad|od)/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>}
       </div>
       <div className="side-tabs" role="tablist" aria-label="Agent list">
         {(['all', 'recent'] as const).map((t) => (

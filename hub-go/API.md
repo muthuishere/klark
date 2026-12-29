@@ -125,7 +125,11 @@ Errors from the machine link: offline `503`, no answer `504`, the machine's own 
 - `source` is `jsonl` (the machine's structured transcript; rows are immutable) or `screen` (read off the screen; the last row can grow).
   `reader` is claude | devin | codex | agy | generic for screens. `blocked` is `{question, options:[{label,send,enter}]}` when the agent waits for an answer.
 
-### Pane SSE: `GET .../panes/{pane}/events`
+### Pane SSE: `GET .../panes/{pane}/events[?frames=1][&after=<row id>]`
+
+`after` (optional) is the id of the last row the viewer already holds. For a `jsonl` chat that has that row, the first `chat`
+event carries only the newer rows, without `replace`; otherwise it is the whole chat with `replace`, as without it. Older hubs
+ignore the parameter.
 
 - `chat` `{rows, replace?, rev, agent, status, source, error?, blocked?}`: rows are **upserted by id**. When `replace` is true the
   rows are the whole chat (drop any you hold that are missing); jsonl chats send only new rows after the first event.

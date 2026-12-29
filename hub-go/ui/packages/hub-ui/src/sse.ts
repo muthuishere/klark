@@ -16,8 +16,8 @@ export function backoff(attempt: number, min = 1000, max = 30000): number {
 }
 
 /** EventSource that reconnects with exponential backoff (the browser's own retry gives up on some errors). `href` is
- * used as given (resolve it against your base first). */
-export function connectSSE(href: string, o: SseOptions): () => void {
+ * used as given (resolve it against your base first). A function is called on every (re)connect. */
+export function connectSSE(href: string | (() => string), o: SseOptions): () => void {
   const Ctor = o.EventSourceCtor ?? EventSource;
   let es: EventSource | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -28,7 +28,7 @@ export function connectSSE(href: string, o: SseOptions): () => void {
   const open = () => {
     if (stopped) return;
     o.onState?.('connecting');
-    es = new Ctor(href, { withCredentials: true });
+    es = new Ctor(typeof href === 'function' ? href() : href, { withCredentials: true });
     es.onopen = () => {
       attempt = 0;
       o.onState?.('open');

@@ -34,7 +34,7 @@ export function PanePage() {
   useEffect(() => { setFile(null); }, [machine, pane]);
   useEffect(() => {
     if (!file) return;
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setFile(null); };
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) setFile(null); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [file]);

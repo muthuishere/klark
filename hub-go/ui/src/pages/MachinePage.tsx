@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { PageBar, useMachines } from '../shell';
+import { pollVisible } from '../hooks';
 import { paneHref } from '../components/AppSidebar';
 import { transport } from '../lib/transport';
 import { type FeedInfo, agentIcon, agentKey, displayName, paneAgent, paneCwd, paneStatus } from '@muthuishere/klark-hub-ui';
@@ -17,9 +18,8 @@ export function MachinePage() {
     if (!online || !transport.feeds) { setFeeds([]); return; }
     let live = true;
     const load = () => transport.feeds!(machine).then((f) => { if (live) setFeeds(f); }, () => { /* an older machine has no feed.list: show none */ });
-    load();
-    const t = setInterval(load, 15000);
-    return () => { live = false; clearInterval(t); };
+    const stop = pollVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [machine, online]);
   return (
     <main className="pane-app">

@@ -6,6 +6,7 @@ import { url } from '../lib/base';
 import { currentTheme, setTheme, THEMES, writeStore } from '../lib/theme';
 import { useMachines } from '../shell';
 import { Menu } from './Menu';
+import { openShortcutHelp } from '../lib/shortcuts';
 
 export const paneHref = (m: string, p: string) => `/m/${encodeURIComponent(m)}/p/${encodeURIComponent(p)}`;
 const machineHref = (m: string) => `/m/${encodeURIComponent(m)}`;
@@ -26,7 +27,7 @@ export function AppSidebar() {
   return (
     <>
       <Sidebar
-        items={items} loaded={loaded} store={store} filter={filter} onFilterChange={setFilter}
+        searchKey={false} items={items} loaded={loaded} store={store} filter={filter} onFilterChange={setFilter}
         current={params.machine && params.pane ? { machine: params.machine, pane: params.pane } : undefined}
         hrefFor={(m, p) => url(route(m, p).slice(1))}
         onOpen={(m, p) => { closeDrawer(); nav(route(m, p)); }}
@@ -45,6 +46,7 @@ export function AppSidebar() {
                 <button key={t.id} type="button" className="theme-pick" aria-pressed={theme === t.id} onClick={() => { setTheme(t.id); setThemeState(t.id); }}><span style={{ background: t.color }} />{t.label}</button>
               ))}
             </div>
+            <button type="button" className="menu-item" onClick={openShortcutHelp}>Keyboard shortcuts</button>
             <Link to="/messages">Messages</Link>
             {me?.admin && <><Link to="/admin/users">Users</Link><Link to="/admin/directory">Sign-in directory</Link><Link to="/admin/machines">Machines</Link></>}
             <button type="button" className="menu-item" onClick={() => void signOut()}>Sign out</button>
