@@ -581,6 +581,45 @@ fn underlined(state: &mut ClientShellState, col: u16, row: u16) -> bool {
 }
 
 #[test]
+fn output_away_from_a_hovered_link_keeps_the_fast_patch_path() {
+    let mut state = link_state([LINK_ROW, "spinner 1"]);
+    let mouse = plain(hover_mouse(&state, 8, 0));
+    let id = hover_request(&click(&mut state, mouse));
+    state.handle_endpoint_result(
+        "boot-1",
+        &id,
+        Ok(crate::api::schema::ResponseResult::PaneLinkResolved {
+            regions: vec![crate::api::schema::PaneLinkRegion {
+                row: 0,
+                start_col: 4,
+                end_col: 27,
+            }],
+        }),
+    );
+    state.compose(106, 20).unwrap();
+    let next = link_surface([LINK_ROW, "spinner 2"], 4);
+    let width = usize::from(next.frame.width);
+    let patch = crate::protocol::PaneSurfacePatch {
+        boot_id: "boot-1".into(),
+        projection_revision: 1,
+        base_surface_revision: 3,
+        surface_revision: 4,
+        rows: vec![crate::protocol::PaneSurfacePatchRow {
+            x: 0,
+            y: 1,
+            cells: next.frame.cells[width..].to_vec(),
+        }],
+        panes: next.panes.clone(),
+        cursor: None,
+    };
+    assert!(matches!(
+        state.apply_pane_surface_patch(patch),
+        ClientPaneSurfacePatchOutcome::Applied(Some(_))
+    ));
+    assert!(underlined(&mut state, 8, 0));
+}
+
+#[test]
 fn click_without_any_hover_opens_a_link() {
     let mut state = link_state([LINK_ROW, "spinner 1"]);
     let down = press(&state, 8, 0);

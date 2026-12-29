@@ -388,7 +388,8 @@ impl ClientShellState {
         patch: &crate::protocol::PaneSurfacePatch,
     ) -> bool {
         // Only a patch that touches the underlined cells, or scrolls them away, needs a full
-        // compose; output elsewhere in the pane keeps the fast path.
+        // compose; output elsewhere in the pane keeps the fast path. A link reaching past the
+        // copied rows cannot be compared after a patch, so it composes in full too.
         self.link_hover.as_ref().is_some_and(|hover| {
             let source = hover.target.source_rect;
             !hover.regions.is_empty()
@@ -396,6 +397,7 @@ impl ClientShellState {
                     pane.pane_id == hover.target.pane_id
                         && (pane.scroll.map(|scroll| scroll.offset_from_bottom)
                             != hover.target.offset_from_bottom
+                            || !hover.seen.covers(&hover.regions)
                             || hover.regions.iter().any(|region| {
                                 let y = source.y.saturating_add(region.row);
                                 let start = source.x.saturating_add(region.start_col);

@@ -2670,19 +2670,34 @@ mod tests {
         let head = "https://example.com/docs/guides/getting-st";
         let url = "https://example.com/docs/guides/getting-started?tab=2";
         let terminal = link_terminal(48, 3, &[&format!("  {head}"), "  arted?tab=2"]);
-        assert_link(&terminal, &[(5, 0), (4, 1)], Some(url), &[(0, 2, 43), (1, 2, 12)]);
+        assert_link(
+            &terminal,
+            &[(5, 0), (4, 1)],
+            Some(url),
+            &[(0, 2, 43), (1, 2, 12)],
+        );
     }
 
     #[test]
     fn link_activation_keeps_a_lone_url_row_apart_from_words_below() {
         let head = "https://example.com/docs/guides/getting-st";
-        for below in ["  done", "  and/or both", "  readme.md", "  https://example.org/x"] {
+        for below in [
+            "  done",
+            "  and/or both",
+            "  readme.md",
+            "  https://example.org/x",
+        ] {
             let terminal = link_terminal(48, 3, &[&format!("  {head}"), below]);
             assert_link(&terminal, &[(5, 0)], Some(head), &[(0, 2, 43)]);
         }
         // A short URL row is not evidence of a wrap.
         let terminal = link_terminal(48, 3, &["  https://ex.com/a", "  path/to/file"]);
-        assert_link(&terminal, &[(5, 0)], Some("https://ex.com/a"), &[(0, 2, 17)]);
+        assert_link(
+            &terminal,
+            &[(5, 0)],
+            Some("https://ex.com/a"),
+            &[(0, 2, 17)],
+        );
     }
 
     #[test]
@@ -2770,7 +2785,12 @@ mod tests {
                 "│      │ hijk                         │ 12   │",
             ],
         );
-        assert_link(&terminal, &[(12, 0), (10, 1)], Some(url), &[(0, 9, 36), (1, 9, 12)]);
+        assert_link(
+            &terminal,
+            &[(12, 0), (10, 1)],
+            Some(url),
+            &[(0, 9, 36), (1, 9, 12)],
+        );
     }
 
     #[test]

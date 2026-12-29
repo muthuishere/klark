@@ -428,6 +428,9 @@ fn graphics_owner_is_active(
             .is_some_and(|shell| shell.endpoint_is_active(owner))
 }
 
+/// How long after starting the system opener a failing exit is still reported.
+const OPENER_FAILURE_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The main client event loop.
 ///
 /// Uses a threaded architecture:
@@ -2290,10 +2293,12 @@ async fn run_client_loop(
                 let mut open_failure = None;
                 state
                     .detached_process_children
-                    .retain_mut(|child| match child.try_wait() {
+                    .retain_mut(|(child, started)| match child.try_wait() {
                         Ok(None) => true,
                         Ok(Some(status)) => {
-                            if !status.success() {
+                            // An opener that ran on (xdg-open can become the browser) and
+                            // exits much later did not fail to open the link.
+                            if !status.success() && started.elapsed() < OPENER_FAILURE_WINDOW {
                                 warn!(%status, "system opener failed");
                                 open_failure =
                                     Some(format!("The system opener failed ({status})."));

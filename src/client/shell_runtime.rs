@@ -35,7 +35,7 @@ pub(super) fn dispatch_client_shell_actions(
     endpoint_commands: &mut endpoint_commands::EndpointCommands,
     endpoints: &mut endpoint::EndpointRegistry,
     mut shell: Option<&mut shell::ClientShellState>,
-    detached_process_children: &mut Vec<std::process::Child>,
+    detached_process_children: &mut Vec<(std::process::Child, std::time::Instant)>,
     scheduled_activation: &mut Option<ClientLoopEvent>,
 ) -> Result<(Vec<crossterm::event::MouseEvent>, bool), ClientError> {
     let mut replay_mouse = Vec::new();
@@ -83,7 +83,9 @@ pub(super) fn dispatch_client_shell_actions(
             shell::ClientShellAction::OpenSafeWebUrl(url) => {
                 if crate::app::actions::safe_web_url(&url).is_some() {
                     match crate::platform::open_url(&url) {
-                        Ok(Some(child)) => detached_process_children.push(child),
+                        Ok(Some(child)) => {
+                            detached_process_children.push((child, std::time::Instant::now()));
+                        }
                         Ok(None) => {}
                         Err(err) => {
                             warn!(err = %err, url = %url, "failed to open pane URL");

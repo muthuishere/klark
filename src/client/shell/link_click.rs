@@ -68,6 +68,17 @@ impl PaneCells {
         }
     }
 
+    /// Whether every row of `regions` was copied.
+    pub(super) fn covers(&self, regions: &[crate::api::schema::PaneLinkRegion]) -> bool {
+        let rows = self.cells.len() / usize::from(self.width.max(1));
+        regions.iter().all(|region| {
+            region
+                .row
+                .checked_sub(self.first_row)
+                .is_some_and(|row| usize::from(row) < rows)
+        })
+    }
+
     /// Whether every cell of `regions` was copied and still reads the same.
     pub(super) fn unchanged(
         &self,
