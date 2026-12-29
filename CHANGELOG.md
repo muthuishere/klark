@@ -12,6 +12,11 @@
 - Windows: the name shown for a followed file or a program given by a `\` path was the whole path.
 - Windows: a followed file that a writer held locked for a moment could be sent again from the start.
 - Windows: `klark feed --help` shows cmd and PowerShell examples instead of `tail` and `grep`.
+- Clicking a link works in a pane that keeps printing (an agent spinner or timer). Output elsewhere in the pane no longer drops the underline or the click, and an activation that loses a race with new output is retried while the clicked cells still read the same.
+- A click opens a link without the pointer having hovered over it first.
+- A link opens when the button is released, and dragging from a link selects text instead of opening it.
+- When the system opener fails, klark shows a notice with the reason.
+- More links that an app broke over several lines open whole: a URL on two rows with side padding, inside a table cell, with its other rows scrolled out of view, or in a diff, where the `+`/`-` marker is no longer glued into the URL. A list bullet below a URL is no longer added to it. These take effect after the server restarts.
 
 ## 0.14.0
 

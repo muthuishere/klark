@@ -79,7 +79,7 @@ pub(super) struct ClientState {
     /// Latest explicit Local selection awaiting this client's replacement Local connection.
     pub(super) deferred_local_activation: Option<endpoint::EndpointActivationIntent>,
     pub(super) draw_host_cursor: bool,
-    pub(super) detached_process_children: Vec<std::process::Child>,
+    pub(super) detached_process_children: Vec<(std::process::Child, std::time::Instant)>,
     pub(super) shell: Option<shell::ClientShellState>,
 }
 
