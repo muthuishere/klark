@@ -12,7 +12,7 @@ import (
 
 // LoginOnceFile is the file in the data folder that holds a one-time local sign-in:
 // {"code":"<random>","expires":<unix seconds>}. klark writes it (0600) just before it opens the
-// browser; whoever can write the data folder can already sign in as admin, so this adds no power.
+// browser; whoever can write the data folder can already sign in as the built-in account, so this adds no power.
 const LoginOnceFile = "login-once"
 
 var loginOnceMu sync.Mutex

@@ -21,9 +21,9 @@ klark hub serve
 ```
 
 ```text
-  klark hub  · local · 0.14.0 ·  installing
+  klark hub  · local · x.y.z ·  installing
 
-  ✓ Hub binary     klarkhub 0.14.0 downloaded, checksum ok
+  ✓ Hub binary     klarkhub x.y.z downloaded, checksum ok
   ✓ Credentials    account sam and this machine's token created
   ✓ Supervised     klark hook klarkhub-local, restarts on failure
   ✓ Started        healthy in 1 s
