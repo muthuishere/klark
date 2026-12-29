@@ -25,7 +25,7 @@ type accountView struct {
 	MinPassword   int    `json:"minPassword"`
 }
 
-const renameRefused = "ask an administrator to rename this account"
+const renameRefused = "your username is fixed on this hub, because people also sign in through a directory or single sign-on"
 
 func (a *App) account(u auth.User) accountView {
 	v := accountView{Username: u.Name, DisplayName: u.Display, Source: u.Source, MinPassword: config.MinPassword}

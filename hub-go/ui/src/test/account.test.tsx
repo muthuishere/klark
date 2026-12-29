@@ -80,10 +80,10 @@ describe('account settings', () => {
   });
 
   it('shows a fixed username read-only, with the reason, and still takes a password', async () => {
-    hub({ ...account, source: 'local', usernameFixed: 'ask an administrator to rename this account' });
+    hub({ ...account, source: 'local', usernameFixed: 'your username is fixed on this hub, because people also sign in through a directory or single sign-on' });
     page();
     expect(await screen.findByLabelText('Username')).toHaveAttribute('readonly');
-    expect(screen.getByText(/ask an administrator to rename this account/)).toBeInTheDocument();
+    expect(screen.getByText(/your username is fixed on this hub, because people also sign in through a directory or single sign-on/i)).toBeInTheDocument();
     expect(screen.getByLabelText('New password')).toBeInTheDocument();
   });
 

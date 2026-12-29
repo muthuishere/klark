@@ -34,12 +34,12 @@ func TestRenameRefusedWithExternalSignIn(t *testing.T) {
 			admin.login("admin", "adminadmin")
 			addUser(t, admin, "kim", "kim-password")
 			kim.login("kim", "kim-password")
-			if _, b := kim.do("GET", "/api/account", nil); !strings.Contains(string(b), `"usernameFixed":"ask an administrator to rename this account"`) {
+			if _, b := kim.do("GET", "/api/account", nil); !strings.Contains(string(b), `"usernameFixed":"your username is fixed on this hub, because people also sign in through a directory or single sign-on"`) {
 				t.Fatalf("%s", b)
 			}
 			for _, n := range []string{"boss", "Kim"} {
 				// refused before the password is looked at
-				if code, b := kim.account(map[string]any{"username": n, "currentPassword": "wrong-password"}); code != 409 || !strings.Contains(b, "ask an administrator") {
+				if code, b := kim.account(map[string]any{"username": n, "currentPassword": "wrong-password"}); code != 409 || !strings.Contains(b, "username is fixed on this hub") {
 					t.Fatalf("rename to %s: %d %s", n, code, b)
 				}
 			}

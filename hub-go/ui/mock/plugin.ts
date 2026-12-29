@@ -87,7 +87,7 @@ export function mockApi(): Plugin {
         if (p === '/api/auth/me') return json(res, 200, me);
         if (p === '/api/account') {
           // bob is not an admin and the mock has ADFS on, so his username is fixed, as in the hub
-          const fixed = me.admin ? undefined : 'ask an administrator to rename this account';
+          const fixed = me.admin ? undefined : 'your username is fixed on this hub, because people also sign in through a directory or single sign-on';
           const view = () => ({ username: me.username, displayName: me.displayName, source: me.admin ? 'builtin' : 'local', editable: true, usernameFixed: fixed, minPassword: 8 });
           if (req.method !== 'PUT') return json(res, 200, view());
           const b = JSON.parse((await body(req)) || '{}');
