@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Transport } from '../transport';
-import type { Offer, PaneInfo } from '../types';
+import type { ChatItem, Offer, PaneInfo } from '../types';
+import { stripTags } from './ChatRow';
 import { agentKey, displayName, isAgent, paneAgent, paneCwd, paneStatus } from '../panes';
 import { webStorage, type Storage } from '../storage';
 import { useChat } from '../useChat';
@@ -70,6 +71,22 @@ function sizeLabel(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+const PENDING_MS = 30000;
+let pendingSeq = 0;
+interface Pending { pane: string; at: number; want: string; seen: Set<string>; item: ChatItem }
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** The sent messages the transcript does not have yet: each new row that carries one accounts for one. */
+function unseen(pending: Pending[], items: ChatItem[]): Pending[] {
+  if (!pending.length) return pending;
+  const used = new Set<string>();
+  return pending.filter((p) => {
+    const hit = items.find((i) => !p.seen.has(i.id) && !used.has(i.id) && squash(i.text ?? stripTags(i.html)).includes(p.want.slice(0, 200)));
+    if (hit) used.add(hit.id);
+    return !hit;
+  });
+}
+
 /**
  * One agent's page: header, chat or terminal, offered files, and the composer (with image upload and drop). Router
  * free: the host gives machine, pane, view and the menu. klark's own hub and hosts like the MCP Store console use it
@@ -90,7 +107,25 @@ export function HubPane({
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null);
   const [dropping, setDropping] = useState(false);
 
+  // Messages sent and not yet in the transcript: shown at once, dropped when the chat has them.
+  const [pending, setPending] = useState<Pending[]>([]);
   useEffect(() => { setAttachments([]); setToast(null); }, [machine, pane]);
+  const paneKey = machine + '\n' + pane;
+  const mine = useMemo(() => unseen(pending.filter((p) => p.pane === paneKey), chat.items), [pending, paneKey, chat.items]);
+  const items = useMemo(() => (mine.length ? [...chat.items, ...mine.map((p) => p.item)] : chat.items), [chat.items, mine]);
+  // What the chat now has is forgotten for good, and nothing waits for ever (a command an agent never logs).
+  useEffect(() => {
+    setPending((cur) => {
+      const left = unseen(cur.filter((p) => p.pane === paneKey), chat.items);
+      const next = cur.filter((p) => p.pane !== paneKey || left.includes(p));
+      return next.length === cur.length ? cur : next;
+    });
+  }, [chat.items, paneKey]);
+  useEffect(() => {
+    if (!pending.length) return;
+    const t = setTimeout(() => setPending((cur) => cur.filter((p) => Date.now() - p.at < PENDING_MS)), PENDING_MS - (Date.now() - pending[0].at) + 50);
+    return () => clearTimeout(t);
+  }, [pending]);
   const agent = info ? paneAgent(info) : '';
   // A choice menu on screen means the agent waits, even when the machine reports it idle.
   const status = offline ? '' : chat.blocked?.choices?.length ? 'blocked' : info ? paneStatus(info) : '';
@@ -106,7 +141,20 @@ export function HubPane({
     attachments.forEach(dropPreview);
     setAttachments([]);
     if (!full) return;
-    await transport.input(machine, pane, full).catch(notSent);
+    let id = '';
+    if (view === 'chat' && !full.startsWith('/')) {
+      id = 'pending-' + ++pendingSeq;
+      const p: Pending = { pane: paneKey, at: Date.now(), want: squash(text || full), seen: new Set(chat.items.map((i) => i.id)), item: { id, role: 'user', kind: 'user', text: full, pending: true } };
+      setPending((cur) => [...cur, p]);
+      requestAnimationFrame(() => list.current?.scrollToBottom());
+    }
+    try {
+      await transport.input(machine, pane, full);
+    } catch (e) {
+      setPending((cur) => cur.filter((p) => p.item.id !== id));
+      notSent(e as Error);
+      return; // never press Enter on text that did not arrive
+    }
     await keys(['enter']);
     list.current?.scrollToBottom();
   };
@@ -144,7 +192,7 @@ export function HubPane({
       <div className="pane-body">
         {view === 'chat' && (
           <ChatView key={machine + "/" + pane}
-            ref={list} items={chat.items} loading={chat.loading} error={chat.error} blocked={chat.blocked} status={status} offline={offline}
+            ref={list} items={items} loading={chat.loading} error={chat.error} blocked={chat.blocked} status={status} offline={offline}
             fileHref={fileHref} cwd={info ? paneCwd(info) : undefined} onNavigate={onNavigate} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
             onKeys={typing ? async (k) => { await keys(k); setTimeout(() => void chat.reload(), 400); } : undefined}
             footer={chat.offers.length > 0 && (
