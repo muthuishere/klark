@@ -20,6 +20,8 @@ type Session struct {
 	Admin   bool   `json:"a,omitempty"`
 	Source  string `json:"s"` // "db" (user row is checked on every request) or "oidc"
 	Expires int64  `json:"e"`
+	// Version is the account's session_ver ("db" only); absent in cookies made before it, which is 0.
+	Version int64 `json:"v,omitempty"`
 }
 
 // Signer signs and verifies small JSON payloads: HMAC-SHA256, base64url.

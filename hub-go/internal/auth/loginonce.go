@@ -22,7 +22,7 @@ type loginOnce struct {
 	Expires int64  `json:"expires"`
 }
 
-// loginOnceH signs the browser in as the built-in admin when ?code= matches the login-once file and
+// loginOnceH signs the browser in as the built-in account (whatever its name) when ?code= matches the login-once file and
 // the file has not expired, then deletes the file (single use) and redirects to the hub's root.
 func (s *Service) loginOnceH(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -31,12 +31,12 @@ func (s *Service) loginOnceH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this sign-in link is not valid any more: run klark hub open", http.StatusForbidden)
 		return
 	}
-	u, err := s.Store.User(AdminName)
+	u, err := s.Builtin()
 	if err != nil {
-		http.Error(w, "no admin account", http.StatusForbidden)
+		http.Error(w, "no built-in account", http.StatusForbidden)
 		return
 	}
-	if err := s.startSession(w, r, Session{User: u.Name, Source: "db"}); err != nil {
+	if err := s.StartDBSession(w, r, u); err != nil {
 		http.Error(w, "could not start a session", http.StatusInternalServerError)
 		return
 	}

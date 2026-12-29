@@ -1,6 +1,7 @@
 // klarkhub is the klark hub: a Go API with the React UI embedded, in one binary.
 //
-//	klarkhub                 run the hub (configured by HUB_* environment variables)
+//	klarkhub                 run the hub (configured by HUB_* and KLARKHUB_ADMIN_* environment variables)
+//	klarkhub seed            create the built-in account from KLARKHUB_ADMIN_USER / _PWD, print its name, exit
 //	klarkhub healthcheck     exit 0 when the local hub answers /healthz (for the container HEALTHCHECK)
 //	klarkhub hash-password   print a bcrypt hash for HUB_USERS (reads the password from stdin)
 //	klarkhub hash-token      print the sha256 of a machine token for HUB_MACHINES (reads stdin)
@@ -22,6 +23,7 @@ import (
 	"github.com/muthuishere/klark/hub-go/internal/app"
 	"github.com/muthuishere/klark/hub-go/internal/auth"
 	"github.com/muthuishere/klark/hub-go/internal/config"
+	"github.com/muthuishere/klark/hub-go/internal/store"
 	"github.com/muthuishere/klark/hub-go/internal/tokens"
 )
 
@@ -42,6 +44,13 @@ func main() {
 				log.Fatal(err)
 			}
 			fmt.Println(h)
+			return
+		case "seed":
+			name, err := seed(os.Getenv)
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(name)
 			return
 		case "version":
 			fmt.Println(app.Version)
@@ -80,6 +89,32 @@ func main() {
 		log.Fatal(err)
 	}
 	<-done
+}
+
+// seed creates the built-in account in the data folder from the environment and exits, so that
+// whoever installs a hub need not give its long-running process a password.
+func seed(getenv func(string) string) (string, error) {
+	cfg, err := config.FromEnv(getenv)
+	if err != nil {
+		return "", err
+	}
+	if len(cfg.AdminPassword) < config.MinPassword || len(cfg.AdminPassword) > config.MaxPassword {
+		return "", fmt.Errorf("seed: %s must hold %d to %d characters", config.EnvAdminPassword, config.MinPassword, config.MaxPassword)
+	}
+	st, err := store.Open(cfg.DataDir)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	s := auth.New(st, cfg, nil)
+	if err := s.Seed(); err != nil {
+		return "", err
+	}
+	u, err := s.Builtin()
+	if err != nil {
+		return "", err
+	}
+	return u.Name, nil
 }
 
 // healthcheck asks this machine's own hub for /healthz.

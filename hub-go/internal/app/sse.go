@@ -66,6 +66,7 @@ func (a *App) machineEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	tw := a.Runtime.WatchTree(id)
 	defer tw.Close()
+	revoked := a.Auth.Revoked()
 	s := newSSE(w)
 	_ = s.event("status", map[string]bool{"online": a.Runtime.Online(id)})
 	keep := time.NewTicker(15 * time.Second)
@@ -74,6 +75,11 @@ func (a *App) machineEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-revoked: // a password or username changed: is this stream's sign-in still good?
+			revoked = a.Auth.Revoked()
+			if _, ok := a.Auth.Current(r); !ok {
+				return
+			}
 		case ev := <-tw.C:
 			if ev.Online != nil {
 				_ = s.event("status", map[string]bool{"online": *ev.Online})
@@ -124,6 +130,7 @@ func (a *App) paneEvents(w http.ResponseWriter, r *http.Request) {
 		pf.PollOnce(ctx)
 		cancel()
 	}
+	revoked := a.Auth.Revoked()
 	s := newSSE(w)
 	_ = s.event("status", map[string]bool{"online": a.Runtime.Online(id)})
 	repaint := func() {
@@ -152,6 +159,11 @@ func (a *App) paneEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-revoked:
+			revoked = a.Auth.Revoked()
+			if _, ok := a.Auth.Current(r); !ok {
+				return
+			}
 		case <-fw.C:
 			if !sendChat() {
 				return
