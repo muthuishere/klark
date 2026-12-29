@@ -71,7 +71,7 @@ describe('agent order', () => {
   it('puts the blocked agent first and finds by folder or machine', () => {
     const rows = allAgents(items);
     expect(rankAgents(rows, '')[0].pane.agent_status).toBe('blocked');
-    expect(rankAgents(rows, 'reqsume')[0].pane.cwd).toContain('reqsume');
+    expect(rankAgents(rows, 'docs')[0].pane.cwd).toContain('/docs');
     expect(rankAgents(rows, 'build-box').map((r) => r.machineId)).toContain('build-box');
     expect(rankAgents(rows, 'zzzzqqq')).toEqual([]);
   });
