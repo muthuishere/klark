@@ -15,6 +15,10 @@ const PANE_SHELL_READINESS_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
 const NEW_PANE_SHELL_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(crate) mod bindings;
+mod checkout;
+pub(crate) use checkout::{
+    read_task, require_task_support, start_in_checkout, task_args, CheckoutStart, Task,
+};
 #[cfg(test)]
 mod bindings_tests;
 mod lifecycle;
@@ -281,6 +285,7 @@ pub(super) fn start_in_pane(name: String, kind: String, pane_id: String) -> std:
             timeout_ms: Some(60_000),
             wait_for_shell: true,
             prompt: None,
+            checkout: None,
         },
         true,
     )
@@ -302,6 +307,7 @@ fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::i
         timeout_ms,
         wait_for_shell,
         prompt,
+        checkout,
     } = params;
     let Some(expected_kind) = crate::detect::parse_agent_label(&kind) else {
         eprintln!("unsupported interactive agent kind: {kind}");
@@ -311,6 +317,12 @@ fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::i
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000));
     let retryable_timeout = timeout > crate::app::AGENT_START_SETTLE_DELAY
         && timeout <= crate::app::MAX_AGENT_START_TIMEOUT;
+    if prompt.is_some() {
+        if let Err(message) = require_task_support("cli:agent:start")? {
+            eprintln!("{message}");
+            return Ok(1);
+        }
+    }
     let pinned_terminal_id = pane_terminal_id(&pane_id)?;
     let mut retry_deadline = None;
     let mut previous_busy_response = None;
@@ -335,6 +347,7 @@ fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::i
                 timeout_ms,
                 wait_for_shell,
                 prompt: prompt.clone(),
+                checkout,
             }),
         })?;
         if response.get("error").is_none() {
@@ -379,6 +392,31 @@ fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::i
         .is_some_and(|pinned| pinned != expected_terminal_id)
     {
         return super::print_response(&agent_name_lost_error("cli:agent:start", &name));
+    }
+    if prompt.is_some() {
+        // A submitted task leaves the agent working, so wait for the task itself.
+        let code = match checkout::wait_for_start(&pane_id, expected_terminal_id, true, timeout)? {
+            checkout::Waited::Ready(agent) => {
+                response["result"]["agent"] = agent;
+                super::print_response(&response)?
+            }
+            checkout::Waited::Held(agent) => {
+                eprintln!(
+                    "agent {name} is not ready yet (a startup prompt?); the task is held and \
+                     is sent when it is: klark agent focus {name}"
+                );
+                response["result"]["agent"] = agent;
+                super::print_response(&response)?
+            }
+            checkout::Waited::Failed(agent) => {
+                eprintln!("the task was not sent to agent {name}");
+                response["result"]["agent"] = agent;
+                super::print_response(&response)?;
+                1
+            }
+            checkout::Waited::Error(error) => super::print_response(&error)?,
+        };
+        return Ok(code);
     }
     let waited = wait_for_named_agent(
         &name,

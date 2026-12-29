@@ -997,7 +997,10 @@ not = [{ contains = ["allow?"] }]
 #[test]
 fn a_manifest_without_startup_parses_and_has_no_answer() {
     let manifest = local_manifest("idle", "composer");
-    assert!(parse_manifest(&manifest).expect("manifest").startup.is_none());
+    assert!(parse_manifest(&manifest)
+        .expect("manifest")
+        .startup
+        .is_none());
     assert_eq!(startup_matches_text(&manifest, "composer"), None);
 }
 

@@ -11,11 +11,13 @@ mod agent_resume;
 mod agent_suspend_tests;
 pub(crate) mod agent_view;
 mod agents;
+pub(crate) use agents::{normalize_agent_name, valid_agent_name, INVALID_AGENT_NAME_MESSAGE};
 pub(crate) use agents::{AGENT_START_SETTLE_DELAY, MAX_AGENT_START_TIMEOUT};
 mod api;
 #[cfg(test)]
 pub(crate) use api::test_support::exiting_test_command;
 mod api_helpers;
+pub(crate) mod checkout_task;
 pub(crate) use api_helpers::limit_snapshot_lines;
 mod creation;
 mod custom_commands;
@@ -133,6 +135,13 @@ pub struct App {
     pub(crate) restored_worktree_validation_retry_at: Option<Instant>,
     pub(crate) git_status_cache: HashMap<std::path::PathBuf, crate::workspace::GitStatusCacheEntry>,
     pub(crate) pending_api_worktree_creates: HashMap<std::path::PathBuf, u64>,
+    /// Operation id by (repository, branch), and the creates waiting for one of them.
+    pub(crate) pending_api_worktree_branches: HashMap<(String, String), u64>,
+    pub(crate) waiting_api_worktree_creates: Vec<api::WaitingWorktreeCreate>,
+    pub(crate) checkout_records: checkout_task::CheckoutRecords,
+    /// Checkout tasks (by hash) being submitted to agents that were already there.
+    pub(crate) direct_checkout_tasks:
+        std::collections::HashSet<(crate::terminal::TerminalId, String)>,
     pub(crate) worktree_read_slots: std::sync::Arc<tokio::sync::Semaphore>,
     pub(crate) pending_api_worktree_removes: HashMap<String, u64>,
     pub(crate) pending_api_worktree_remove_paths: HashMap<std::path::PathBuf, u64>,
@@ -659,6 +668,14 @@ impl App {
             restored_worktree_validation_retry_at: None,
             git_status_cache: HashMap::new(),
             pending_api_worktree_creates: HashMap::new(),
+            pending_api_worktree_branches: HashMap::new(),
+            waiting_api_worktree_creates: Vec::new(),
+            checkout_records: checkout_task::CheckoutRecords::new(
+                policy
+                    .persist_session
+                    .then(|| crate::session::data_dir().join("worktree-tasks.json")),
+            ),
+            direct_checkout_tasks: std::collections::HashSet::new(),
             worktree_read_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
             pending_api_worktree_removes: HashMap::new(),
             pending_api_worktree_remove_paths: HashMap::new(),
@@ -3033,6 +3050,7 @@ mod tests {
                 timeout_ms: Some(1_000),
                 wait_for_shell: false,
                 prompt: None,
+                checkout: None,
             }),
         });
         let response: serde_json::Value = serde_json::from_str(&response).unwrap();
@@ -3077,6 +3095,7 @@ mod tests {
                 timeout_ms: Some(4_000),
                 wait_for_shell: false,
                 prompt: None,
+                checkout: None,
             }),
         };
         let response = app.handle_api_request(request());

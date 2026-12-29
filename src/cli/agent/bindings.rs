@@ -329,6 +329,7 @@ pub(crate) fn command() -> Command {
             .override_usage("klark agent prompt <TARGET> <TEXT> [OPTIONS]")
             .after_help("If the agent is already blocked, submission is rejected with agent_blocked before any input is sent; an agent stopped at a startup dialog instead gets the prompt held (held: true) and sent when ready, unless --wait is given. A prompt for an agent that is still starting is sent when it is ready. If it becomes blocked after the text is typed, Enter is withheld and agent_blocked is returned (with the lifted unsent_draft, if any); the text stays unsent in the input. When an accepted submission starts from another non-working state, --wait requires an observed working or blocked state within 5000ms; otherwise it returns agent_prompt_stalled. A caller timeout that expires first returns timeout. It then matches idle, done, or blocked by default, or any exact --until state. It does not track turns: if the agent is already working, that active turn's completion may match."))
         .subcommand(leaf("start", AgentStartProjection::arguments(), "Start a supported interactive agent in an existing pane")
+            .args(super::task_args())
             .override_usage("klark agent start <NAME> --kind <KIND> --pane <ID> [OPTIONS] [-- [AGENT_ARG]...]")
             .after_help("The pane must be at its interactive shell prompt. Success means the expected agent was detected in the same terminal and is ready for input.\n\nnext: klark agent prompt <TARGET> <TEXT> --wait"))
         .subcommand(leaf("attach", AttachProjection::arguments(), "Attach directly to an agent terminal")
@@ -408,7 +409,13 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
             }
             Operation::Prompt(params)
         }
-        "start" => Operation::Start(AgentStartProjection::from_matches(matches)?),
+        "start" => {
+            let mut params = AgentStartProjection::from_matches(matches)?;
+            let value = |id: &str| matches.get_one::<String>(id).map(String::as_str);
+            params.prompt =
+                super::read_task(value("prompt"), value("prompt_file"))?.map(|task| task.text);
+            Operation::Start(params)
+        }
         "attach" => Operation::Attach(AttachProjection::from_matches(matches)?),
         "explain" => Operation::Explain(ExplainProjection::from_matches(matches)?),
         "restart" => Operation::Restart(super::restart::from_matches(matches)),

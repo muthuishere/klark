@@ -998,7 +998,9 @@ fn main() -> io::Result<()> {
         println!("                      Keybindings for --remote app attach (default: local)");
         println!("  --handoff           Opt into live handoff for update or remote attach");
         println!("  --default-config    Print default configuration and exit");
-        println!("  --skill [name]      Print the agent skill (or one reference: create, agents, panes,");
+        println!(
+            "  --skill [name]      Print the agent skill (or one reference: create, agents, panes,"
+        );
         println!("                      messaging, errors, feed, feed-recipes, hub) and exit");
         println!("  --install-skill     Install the agent skill for Claude Code and ~/.agents");
         println!("  --version, -V       Print version and exit");

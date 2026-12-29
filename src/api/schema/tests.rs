@@ -102,6 +102,7 @@ fn agent_start_and_prompt_requests_round_trip() {
             timeout_ms: Some(30_000),
             wait_for_shell: false,
             prompt: None,
+            checkout: None,
         }),
     };
     let start_json = serde_json::to_value(&start).unwrap();
@@ -769,6 +770,7 @@ fn success_response_round_trips() {
                 endpoint_protocol_generation: Some(1),
                 surface_interest: true,
                 health_check: true,
+                checkout_tasks: false,
                 ssh_agent_registration: false,
             }),
         },
@@ -896,6 +898,8 @@ fn worktree_request_and_response_round_trip() {
                 open_workspace_id: Some("w_1".into()),
                 label: "klark".into(),
             },
+            already_open: false,
+            new_workspace: false,
         },
     };
     let json = serde_json::to_string(&response).unwrap();

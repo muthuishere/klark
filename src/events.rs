@@ -29,6 +29,9 @@ pub struct ApiWorktreeAddRequest {
 pub struct WorktreeAddResult {
     pub path: std::path::PathBuf,
     pub api_request: Option<ApiWorktreeAddRequest>,
+    /// With `result` ok: reused instead of added. With an error: where the
+    /// branch already is.
+    pub existing: Option<crate::worktree::ExistingWorktree>,
     pub result: Result<(), String>,
 }
 
@@ -217,6 +220,14 @@ pub enum AppEvent {
     WorktreeAddFinished(Box<WorktreeAddResult>),
     /// Background `git worktree remove` completed.
     WorktreeRemoveFinished(Box<WorktreeRemoveResult>),
+    /// A checkout task given to a live agent reached the PTY, or did not.
+    CheckoutTaskSubmitted {
+        terminal_id: crate::terminal::TerminalId,
+        sha256: String,
+        sent: bool,
+        /// The text was typed but Enter was not: neither sent nor to be repeated.
+        in_doubt: bool,
+    },
     /// Background worktree discovery completed for an API list/open request.
     WorktreeReadFinished(Box<WorktreeReadResult>),
 }

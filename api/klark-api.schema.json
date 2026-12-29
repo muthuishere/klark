@@ -1260,6 +1260,15 @@
     },
     "request": {
       "$defs": {
+        "AgentCheckoutStart": {
+          "properties": {
+            "any_name": {
+              "description": "The name was not chosen by the caller: any live agent of this kind will do.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "AgentCloseParams": {
           "description": "Closes an agent's pane and records the agent as closed (resumable).",
           "properties": {
@@ -1400,6 +1409,17 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "checkout": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/AgentCheckoutStart"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a pane in a worktree checkout: answer with the checkout's live agent\ninstead of starting a second one, and send `prompt` to it only once."
             },
             "kind": {
               "type": "string"
@@ -4675,6 +4695,73 @@
           },
           "type": "object"
         },
+        "WorktreeEnsureParams": {
+          "description": "`worktree.ensure`: `worktree.create` that can be run again. A method of its\nown because the shape of `worktree.create` is frozen for client endpoints.",
+          "properties": {
+            "base": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "focus": {
+              "default": false,
+              "type": "boolean"
+            },
+            "if_exists": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/WorktreeIfExists"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What to do when the branch's checkout already exists. Absent means `error`."
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "trust_repository": {
+              "type": "boolean"
+            },
+            "workspace_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "WorktreeIfExists": {
+          "enum": [
+            "open",
+            "error"
+          ],
+          "type": "string"
+        },
         "WorktreeListParams": {
           "properties": {
             "cwd": {
@@ -5182,6 +5269,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/WorktreeCreateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "worktree.ensure",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/WorktreeEnsureParams"
             }
           },
           "required": [
@@ -6969,6 +7072,53 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "AgentTaskReport": {
+          "properties": {
+            "sent_at": {
+              "description": "Unix seconds when the task was submitted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/schemas/success_response/$defs/AgentTaskStatus"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "AgentTaskStatus": {
+          "description": "What happened to the task of a checkout start.",
+          "oneOf": [
+            {
+              "enum": [
+                "sent",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Queued; it is submitted when the agent is ready.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "Recorded, but the server stopped before it knew the outcome. Not sent again.",
+              "type": "string"
+            },
+            {
+              "const": "different",
+              "description": "The checkout's agent already has another task. This one was not sent.",
+              "type": "string"
+            }
+          ]
         },
         "ClientWindowTitleReason": {
           "enum": [
@@ -9584,6 +9734,14 @@
             },
             {
               "properties": {
+                "already_open": {
+                  "description": "The branch's checkout already existed and was reused.",
+                  "type": "boolean"
+                },
+                "new_workspace": {
+                  "description": "With `already_open`: a workspace was opened for it by this request.",
+                  "type": "boolean"
+                },
                 "root_pane": {
                   "$ref": "#/schemas/success_response/$defs/PaneInfo"
                 },
@@ -9747,6 +9905,20 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "reused": {
+                  "description": "A live agent answered the request; nothing was started.",
+                  "type": "boolean"
+                },
+                "task": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/AgentTaskReport"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "type": {
                   "const": "agent_started",
@@ -10770,6 +10942,11 @@
         },
         "ServerCapabilities": {
           "properties": {
+            "checkout_tasks": {
+              "default": false,
+              "description": "Supports `agent.start` `prompt` and `checkout`, and `worktree.ensure`.",
+              "type": "boolean"
+            },
             "detached_server_daemon": {
               "default": false,
               "type": "boolean"

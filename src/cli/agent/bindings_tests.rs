@@ -217,3 +217,23 @@ fn agent_projection_clap_relations_and_help_before_transport() {
         );
     }
 }
+
+#[test]
+fn agent_start_takes_a_task_from_one_source() {
+    let start = |extra: &[&str]| {
+        let mut args = vec!["start", "name", "--kind", "codex", "--pane", "1"];
+        args.extend_from_slice(extra);
+        parse(&args)
+    };
+    let Ok(Operation::Start(params)) = start(&["--prompt", "--do it\n"]) else {
+        panic!("start")
+    };
+    assert_eq!(params.prompt.as_deref(), Some("--do it"));
+    assert!(start(&["--prompt", "a", "--prompt-file", "b"]).is_err());
+    assert!(start(&["--prompt", ""]).is_err());
+    // After `--` they are the agent's own arguments.
+    let Ok(Operation::Start(params)) = start(&["--", "--prompt", "a"]) else {
+        panic!("start")
+    };
+    assert_eq!(params.prompt, None);
+}

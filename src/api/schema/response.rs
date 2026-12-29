@@ -86,6 +86,12 @@ pub enum ResponseResult {
         tab: TabInfo,
         root_pane: PaneInfo,
         worktree: WorktreeInfo,
+        /// The branch's checkout already existed and was reused.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        already_open: bool,
+        /// With `already_open`: a workspace was opened for it by this request.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        new_workspace: bool,
     },
     WorktreeOpened {
         workspace: WorkspaceInfo,
@@ -115,6 +121,11 @@ pub enum ResponseResult {
     AgentStarted {
         agent: AgentInfo,
         argv: Vec<String>,
+        /// A live agent answered the request; nothing was started.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        reused: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<super::agents::AgentTaskReport>,
     },
     AgentPrompted {
         agent: AgentInfo,

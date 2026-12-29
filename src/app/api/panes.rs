@@ -2401,7 +2401,10 @@ mod tests {
         // rc files still running
         assert_eq!(shell_at_prompt(Some(true), Some(10), Some(10)), Some(false));
         // a full-screen program owns the terminal
-        assert_eq!(shell_at_prompt(Some(false), Some(10), Some(20)), Some(false));
+        assert_eq!(
+            shell_at_prompt(Some(false), Some(10), Some(20)),
+            Some(false)
+        );
         assert_eq!(shell_at_prompt(None, Some(10), Some(10)), None);
         assert_eq!(shell_at_prompt(Some(false), None, Some(10)), None);
         assert_eq!(shell_at_prompt(Some(false), Some(10), None), None);

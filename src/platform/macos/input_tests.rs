@@ -95,6 +95,7 @@ fn start_request(pane_id: &str, argument: &str) -> Request {
             timeout_ms: Some(10_000),
             wait_for_shell: false,
             prompt: None,
+            checkout: None,
         }),
     }
 }

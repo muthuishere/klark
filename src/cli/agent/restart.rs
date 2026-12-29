@@ -431,6 +431,7 @@ pub(super) fn start(
             timeout_ms: Some(DEFAULT_START_TIMEOUT.as_millis() as u64),
             wait_for_shell: false,
             prompt: None,
+            checkout: None,
         }))?;
         let busy = matches!(
             response["error"]["code"].as_str(),

@@ -164,6 +164,7 @@ mod tests {
             "workspace.report_metadata",
             "workspace.close",
             "worktree.create",
+            "worktree.ensure",
             "worktree.open",
             "worktree.remove",
             "tab.create",

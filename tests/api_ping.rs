@@ -2788,3 +2788,182 @@ fn input_sent_while_the_shell_is_still_starting_reaches_the_agent_in_order() {
 
     cleanup_spawned_klark(child, base);
 }
+
+#[test]
+fn worktree_create_with_a_prompt_run_twice_delivers_it_once() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("klark.sock");
+    let bin = base.join("bin");
+    let home = base.join("home");
+    let repo = base.join("repo");
+    let lib = base.join("lib");
+    let log = base.join("agent.log");
+    for dir in [&bin, &home, &repo, &lib] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    // A copy of perl, so the process is named like the agent. It takes no
+    // arguments here, so the module does the reading.
+    fs::copy("/usr/bin/perl", bin.join("opencode")).unwrap();
+    fs::write(
+        lib.join("fakeagent.pm"),
+        format!(
+            "package fakeagent; open L, q(>>), q({}); select((select(L), $| = 1)[0]); \
+             while (<STDIN>) {{ print L $_ }} 1;\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    let rc = format!(
+        "export PATH='{}':$PATH\nexport PERL5LIB='{}'\nexport PERL5OPT=-Mfakeagent\n",
+        bin.display(),
+        lib.display()
+    );
+    fs::write(home.join(".bash_profile"), &rc).unwrap();
+    fs::write(home.join(".bashrc"), &rc).unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args([
+                "-c",
+                "user.email=klark@example.invalid",
+                "-c",
+                "user.name=Klark",
+            ])
+            .args(args)
+            .env("HOME", &home)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "initial"]);
+
+    let child = spawn_klark_with_env(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        None,
+        "/bin/bash",
+        &[("HOME", &home)],
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+
+    let create = |prompt: &str| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_klark"));
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("KLARK_") && key != "KLARK_NO_SKILL_INSTALL" {
+                command.env_remove(key);
+            }
+        }
+        command
+            .args(["worktree", "create", "--cwd"])
+            .arg(&repo)
+            .args([
+                "--branch", "topic", "--agent", "opencode", "--prompt", prompt,
+            ])
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &config_home)
+            .env("XDG_STATE_HOME", &config_home)
+            .env("XDG_RUNTIME_DIR", &runtime_dir)
+            .env("KLARK_SOCKET_PATH", &socket_path);
+        command.output().unwrap()
+    };
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+
+    // Two at the same time, then once more.
+    let (first, second) = thread::scope(|scope| {
+        let first = scope.spawn(|| create("the task"));
+        let second = scope.spawn(|| create("the task"));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    let third = create("the task");
+    for output in [&first, &second, &third] {
+        assert!(
+            output.status.success(),
+            "stdout: {}\nstderr: {}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+    }
+    assert!(
+        text(&third.stderr).contains("already sent"),
+        "{}",
+        text(&third.stderr)
+    );
+    let other = create("another task");
+    assert!(!other.status.success());
+    assert!(
+        text(&other.stderr).contains("klark msg send"),
+        "{}",
+        text(&other.stderr)
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut read = String::new();
+    while Instant::now() < deadline && read != "the task\n" {
+        thread::sleep(Duration::from_millis(100));
+        read = fs::read_to_string(&log).unwrap_or_default();
+    }
+    // A late second delivery would arrive about now.
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(fs::read_to_string(&log).unwrap_or_default(), "the task\n");
+    let listed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["worktree", "list", "--porcelain"])
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    // The repository itself and one linked checkout.
+    assert_eq!(text(&listed.stdout).matches("worktree /").count(), 2);
+    let agents = send_request(
+        &socket_path,
+        r#"{"id":"agents","method":"agent.list","params":{}}"#,
+    );
+    assert_eq!(
+        agents["result"]["agents"].as_array().map(Vec::len),
+        Some(1),
+        "{agents}"
+    );
+    let workspaces = send_request(
+        &socket_path,
+        r#"{"id":"workspaces","method":"workspace.list","params":{}}"#,
+    );
+    // The repository's workspace and the worktree's.
+    assert_eq!(
+        workspaces["result"]["workspaces"].as_array().map(Vec::len),
+        Some(2),
+        "{workspaces}"
+    );
+
+    cleanup_spawned_klark(child, base);
+}
+
+#[test]
+fn worktree_create_without_a_server_says_so() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    fs::create_dir_all(&base).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_klark"));
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("KLARK_") && key != "KLARK_NO_SKILL_INSTALL" {
+            command.env_remove(key);
+        }
+    }
+    let output = command
+        .args(["worktree", "create", "--agent", "codex", "--prompt", "task"])
+        .env("HOME", &base)
+        .env("XDG_CONFIG_HOME", &base)
+        .env("XDG_STATE_HOME", &base)
+        .env("KLARK_SOCKET_PATH", base.join("absent.sock"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("server_not_running"), "{stderr}");
+    cleanup_test_base(&base);
+}

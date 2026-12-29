@@ -424,7 +424,7 @@ impl App {
         true
     }
 
-    fn terminal_location(
+    pub(super) fn terminal_location(
         &self,
         terminal_id: &TerminalId,
     ) -> Option<(usize, crate::layout::PaneId)> {
@@ -459,7 +459,38 @@ impl App {
         }
     }
 
-    fn set_startup_task(&mut self, terminal_id: &TerminalId, status: AgentStartupTask) {
+    /// The texts of the tasks this server has yet to submit.
+    pub(super) fn startup_task_texts(&self) -> Vec<(TerminalId, String)> {
+        let mut texts = Vec::new();
+        for (terminal_id, launch) in &self.startup_launches {
+            if let Some(InFlight::Task { task, .. }) = &launch.in_flight {
+                texts.push((terminal_id.clone(), task.text.clone()));
+            }
+            texts.extend(
+                self.queued_task_texts(terminal_id)
+                    .into_iter()
+                    .map(|text| (terminal_id.clone(), text)),
+            );
+        }
+        texts
+    }
+
+    /// Tasks still in the pane's queue, none of them typed yet.
+    pub(super) fn queued_task_texts(&self, terminal_id: &TerminalId) -> Vec<String> {
+        let Some(runtime) = self.terminal_runtimes.get(terminal_id) else {
+            return Vec::new();
+        };
+        runtime
+            .startup_hold()
+            .iter()
+            .filter_map(|item| match item {
+                HeldInput::Task(task) => Some(task.text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn set_startup_task(&mut self, terminal_id: &TerminalId, status: AgentStartupTask) {
         let Some(terminal) = self.state.terminals.get_mut(terminal_id) else {
             return;
         };
@@ -774,6 +805,7 @@ impl App {
                     }
                 }
                 let more = runtime.startup_hold().has_tasks();
+                let text = task.text.clone();
                 if let Some(reply) = task.reply.take() {
                     let response = if failed {
                         response
@@ -781,6 +813,16 @@ impl App {
                         self.submitted_response(reply.id.clone(), terminal_id, response)
                     };
                     answer(reply, response);
+                }
+                // With Enter withheld the text is in the input: the record
+                // stays held, which reads as in doubt, and is not typed again.
+                if !became_blocked {
+                    let state = if failed {
+                        AgentStartupTask::Failed
+                    } else {
+                        AgentStartupTask::Sent
+                    };
+                    self.settle_checkout_task(terminal_id, &text, state);
                 }
                 if failed {
                     self.set_startup_task(terminal_id, AgentStartupTask::Failed);
@@ -993,6 +1035,7 @@ impl App {
                 if let Some(reply) = task.reply.take() {
                     answer(reply, response);
                 }
+                self.settle_checkout_task(terminal_id, &task.text, AgentStartupTask::Failed);
                 self.set_startup_task(terminal_id, AgentStartupTask::Failed);
                 true
             }
@@ -1007,12 +1050,14 @@ impl App {
         let mut line = String::new();
         let mut waiting = Vec::new();
         let mut had_task = false;
+        let mut unsent = Vec::new();
         if let Some(runtime) = self.terminal_runtimes.get(terminal_id) {
             let mut hold = runtime.startup_hold();
             hold.mode = HoldMode::Direct;
             while let Some((_, mut item)) = hold.pop() {
                 if let HeldInput::Task(task) = &mut item {
                     had_task = true;
+                    unsent.push(task.text.clone());
                     // A caller still waiting keeps its text and hears why.
                     if let Some(reply) = task.reply.take() {
                         waiting.push(reply);
@@ -1038,6 +1083,9 @@ impl App {
                 "the agent did not start; the prompt was not sent",
             );
             answer(reply, response);
+        }
+        for text in unsent {
+            self.settle_checkout_task(terminal_id, &text, AgentStartupTask::Failed);
         }
         if had_task {
             self.set_startup_task(terminal_id, AgentStartupTask::Failed);
@@ -1222,6 +1270,16 @@ impl App {
 
     /// The pane is gone, and with it what was held.
     fn drop_startup(&mut self, terminal_id: &TerminalId) {
+        // A task of this launch that is not being submitted never reached an
+        // agent that still exists, so it can be sent again. The queue itself
+        // may be gone with the pane's runtime.
+        if self
+            .startup_launches
+            .get(terminal_id)
+            .is_some_and(|launch| !matches!(launch.in_flight, Some(InFlight::Task { .. })))
+        {
+            self.checkout_records.fail_held(&terminal_id.to_string());
+        }
         self.startup_returns.remove(terminal_id);
         let launch = self.startup_launches.remove(terminal_id);
         let mut waiting = Vec::new();
@@ -1325,6 +1383,7 @@ mod tests {
                 timeout_ms: Some(60_000),
                 wait_for_shell,
                 prompt: prompt.map(str::to_owned),
+                checkout: None,
             }));
             // Ticks count from the launch, however long a busy machine took.
             self.started = Instant::now();

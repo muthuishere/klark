@@ -1253,13 +1253,8 @@ fn spawn_basic_detection_task(
             if launching && hold_startup_idle(startup, &screen_detection, process_exited) {
                 pending_idle.clear();
                 last_screen_scan_detection_content_seq = None;
-                publish_startup_observation(
-                    &state_events,
-                    pane_id,
-                    false,
-                    &mut last_startup_ready,
-                )
-                .await;
+                publish_startup_observation(&state_events, pane_id, false, &mut last_startup_ready)
+                    .await;
                 continue;
             }
             sync_content_change_acquisition(

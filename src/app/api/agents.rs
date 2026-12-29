@@ -159,13 +159,31 @@ impl App {
         encode_success(id, ResponseResult::AgentInfo { agent })
     }
 
-    pub(super) fn handle_agent_start(&mut self, id: String, params: AgentStartParams) -> String {
+    pub(super) fn handle_agent_start(
+        &mut self,
+        id: String,
+        mut params: AgentStartParams,
+    ) -> String {
+        if let Some(mode) = params.checkout.take() {
+            return self.handle_checkout_agent_start(id, params, mode);
+        }
+        if let Some(response) = self.repeated_pending_start(&id, &params) {
+            return response;
+        }
         let (agent, argv) = match self.start_agent(params) {
             Ok(started) => started,
             Err(err) => return encode_error_body(id, self.agent_start_error_body(err)),
         };
 
-        encode_success(id, ResponseResult::AgentStarted { agent, argv })
+        encode_success(
+            id,
+            ResponseResult::AgentStarted {
+                agent,
+                argv,
+                reused: false,
+                task: None,
+            },
+        )
     }
 
     pub(crate) fn handle_deferred_agent_api_request(

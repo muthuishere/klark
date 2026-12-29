@@ -3,13 +3,41 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::api::schema::{
     EventData, EventEnvelope, EventKind, Request, ResponseResult, WorktreeCreateParams,
-    WorktreeRemoveParams,
+    WorktreeEnsureParams, WorktreeIfExists, WorktreeOpenParams, WorktreeRemoveParams,
 };
 use crate::app::App;
 use crate::events::{ApiWorktreeAddRequest, ApiWorktreeRemoveRequest, AppEvent};
 
 use super::super::responses::{encode_error, encode_success};
 use super::{absolute_user_path, WorktreeSource};
+
+/// A `worktree.ensure` with `if_exists: open` waiting for the one creating the
+/// same checkout.
+pub(crate) struct WaitingWorktreeCreate {
+    id: String,
+    params: WorktreeCreateParams,
+    respond_to: std::sync::mpsc::Sender<String>,
+}
+
+/// The linked checkout that already has `branch`, if there is one.
+fn linked_checkout(
+    repo_root: &Path,
+    branch: &str,
+    trust_repository: bool,
+) -> Result<Option<crate::worktree::ExistingWorktree>, String> {
+    let root = crate::worktree::canonical_or_original(repo_root);
+    Ok(
+        crate::worktree::list_existing_worktrees(repo_root, trust_repository)?
+            .into_iter()
+            .find(|entry| {
+                !entry.is_bare
+                    && !entry.is_prunable
+                    && !entry.is_detached
+                    && entry.branch.as_deref() == Some(branch)
+                    && crate::worktree::canonical_or_original(&entry.path) != root
+            }),
+    )
+}
 
 impl App {
     pub(crate) fn handle_deferred_worktree_api_request(
@@ -25,7 +53,15 @@ impl App {
                 true
             }
             crate::api::schema::Method::WorktreeCreate(params) => {
-                self.start_api_worktree_create(request.id, params, respond_to);
+                self.start_api_worktree_create(request.id, params, false, respond_to);
+                true
+            }
+            crate::api::schema::Method::WorktreeEnsure(WorktreeEnsureParams {
+                create,
+                if_exists,
+            }) => {
+                let if_open = if_exists == Some(WorktreeIfExists::Open);
+                self.start_api_worktree_create(request.id, create, if_open, respond_to);
                 true
             }
             crate::api::schema::Method::WorktreeRemove(params) => {
@@ -101,8 +137,10 @@ impl App {
         &mut self,
         id: String,
         params: WorktreeCreateParams,
+        if_open: bool,
         respond_to: std::sync::mpsc::Sender<String>,
     ) {
+        let original = params.clone();
         let branch = params
             .branch
             .unwrap_or_else(|| {
@@ -129,6 +167,7 @@ impl App {
                 return;
             }
         };
+        let path_given = params.path.is_some();
         let checkout_path = match params.path {
             Some(path) => match absolute_user_path(&path) {
                 Ok(path) => path,
@@ -144,6 +183,25 @@ impl App {
             ),
         };
         let checkout_key = crate::worktree::canonical_or_original(&checkout_path);
+        let branch_key = (source.repo_key.clone(), branch.clone());
+        if if_open
+            && (self
+                .pending_api_worktree_creates
+                .contains_key(&checkout_key)
+                || self.pending_api_worktree_branches.contains_key(&branch_key))
+        {
+            self.waiting_api_worktree_creates
+                .push(WaitingWorktreeCreate {
+                    id,
+                    // The branch is fixed now, so a retry asks for the same one.
+                    params: WorktreeCreateParams {
+                        branch: Some(branch),
+                        ..original
+                    },
+                    respond_to,
+                });
+            return;
+        }
         if self
             .pending_api_worktree_creates
             .contains_key(&checkout_key)
@@ -164,6 +222,8 @@ impl App {
         let operation_id = self.next_api_worktree_operation_id();
         self.pending_api_worktree_creates
             .insert(checkout_key.clone(), operation_id);
+        self.pending_api_worktree_branches
+            .insert(branch_key, operation_id);
 
         let parent_dir = checkout_path.parent().map(Path::to_path_buf);
         let source_workspace_id = source
@@ -195,26 +255,56 @@ impl App {
         let finished = crate::events::WorktreeAddResult {
             path: checkout_path,
             api_request: Some(api_request),
+            existing: None,
             result: Ok(()),
         };
         let spawned = crate::thread_spawn::spawn_named_with(
             "klark-worktree-add",
             finished,
             move |mut finished| {
-                finished.result = if let Some(parent_dir) = parent_dir {
-                    std::fs::create_dir_all(&parent_dir).map_err(|err| err.to_string())
+                let trust = params.trust_repository;
+                let found = if if_open {
+                    linked_checkout(&source_checkout_path, &branch, trust)
                 } else {
-                    Ok(())
+                    Ok(None)
+                };
+                finished.result = match found {
+                    Ok(Some(entry)) => {
+                        let wanted = crate::worktree::canonical_or_original(&finished.path);
+                        if path_given
+                            && crate::worktree::canonical_or_original(&entry.path) != wanted
+                        {
+                            Err(format!(
+                                "branch {branch} is already checked out at {}, not at the given path",
+                                entry.path.display()
+                            ))
+                        } else {
+                            finished.existing = Some(entry);
+                            Ok(())
+                        }
+                    }
+                    Ok(None) => if let Some(parent_dir) = parent_dir {
+                        std::fs::create_dir_all(&parent_dir).map_err(|err| err.to_string())
+                    } else {
+                        Ok(())
+                    }
+                    .and_then(|()| {
+                        crate::worktree::run_worktree_add_command(
+                            &source_checkout_path,
+                            &finished.path,
+                            &branch,
+                            &base,
+                            trust,
+                        )
+                    }),
+                    Err(err) => Err(err),
+                };
+                // For the error message: where the branch already is.
+                if !if_open && finished.result.is_err() {
+                    finished.existing = linked_checkout(&source_checkout_path, &branch, trust)
+                        .ok()
+                        .flatten();
                 }
-                .and_then(|()| {
-                    crate::worktree::run_worktree_add_command(
-                        &source_checkout_path,
-                        &finished.path,
-                        &branch,
-                        &base,
-                        params.trust_repository,
-                    )
-                });
                 let _ = event_tx.blocking_send(AppEvent::WorktreeAddFinished(Box::new(finished)));
             },
         );
@@ -405,8 +495,42 @@ impl App {
 
     pub(crate) fn handle_api_worktree_add_finished(
         &mut self,
-        mut result: crate::events::WorktreeAddResult,
+        result: crate::events::WorktreeAddResult,
     ) {
+        self.finish_api_worktree_add(result);
+        for waiting in std::mem::take(&mut self.waiting_api_worktree_creates) {
+            self.start_api_worktree_create(waiting.id, waiting.params, true, waiting.respond_to);
+        }
+    }
+
+    /// Says where a branch that could not be checked out again already is.
+    fn already_checked_out_hint(&self, entry: &crate::worktree::ExistingWorktree) -> String {
+        let path = entry.path.display();
+        let branch = entry.branch.as_deref().unwrap_or_default();
+        let Some(ws_idx) = self.open_workspace_idx_for_checkout(&entry.path) else {
+            return format!(
+                "; already checked out at {path}: klark worktree open --branch {branch}"
+            );
+        };
+        let workspace = self.public_workspace_id(ws_idx);
+        let agent = self
+            .collect_agent_infos()
+            .into_iter()
+            .find(|agent| agent.workspace_id == workspace);
+        match agent {
+            Some(agent) => {
+                let name = agent.name.unwrap_or(agent.pane_id);
+                format!(
+                    "; already open in workspace {workspace} with agent {name}: klark agent focus {name}"
+                )
+            }
+            None => format!(
+                "; already open in workspace {workspace}: klark workspace focus {workspace}"
+            ),
+        }
+    }
+
+    fn finish_api_worktree_add(&mut self, mut result: crate::events::WorktreeAddResult) {
         let Some(api) = result.api_request.take() else {
             return;
         };
@@ -427,8 +551,13 @@ impl App {
             return;
         }
         self.pending_api_worktree_creates.remove(&checkout_key);
+        self.pending_api_worktree_branches
+            .retain(|_, operation_id| *operation_id != api.operation_id);
 
-        if let Err(err) = result.result {
+        if let Err(mut err) = result.result {
+            if let Some(entry) = &result.existing {
+                err.push_str(&self.already_checked_out_hint(entry));
+            }
             Self::send_api_response(
                 api.respond_to,
                 encode_error(api.id, "worktree_create_failed", err),
@@ -448,6 +577,28 @@ impl App {
             Self::send_api_response(api.respond_to, encode_error(api.id, err.code, err.message));
             return;
         }
+
+        if let Some(entry) = result.existing {
+            let params = WorktreeOpenParams {
+                label: api.label,
+                focus: api.focus,
+                ..WorktreeOpenParams::default()
+            };
+            let response = match self.open_worktree_checkout(&api.id, params, source, entry) {
+                Ok(opened) => self.worktree_created_response(
+                    api.id,
+                    opened.ws_idx,
+                    opened.worktree,
+                    true,
+                    !opened.already_open,
+                ),
+                Err(response) => response,
+            };
+            Self::send_api_response(api.respond_to, response);
+            return;
+        }
+        // Whatever was recorded for an earlier checkout at this path is gone.
+        self.checkout_records.remove(&result.path);
 
         let (ws_idx, created_workspace) =
             if let Some(ws_idx) = self.open_workspace_idx_for_checkout(&result.path) {
@@ -500,9 +651,21 @@ impl App {
             return;
         };
         self.emit_worktree_created_event(ws_idx, worktree.clone());
+        let response = self.worktree_created_response(api.id, ws_idx, worktree, false, false);
+        Self::send_api_response(api.respond_to, response);
+    }
+
+    fn worktree_created_response(
+        &self,
+        id: String,
+        ws_idx: usize,
+        worktree: crate::api::schema::WorktreeInfo,
+        already_open: bool,
+        new_workspace: bool,
+    ) -> String {
         let tab_idx = self.state.workspaces[ws_idx].active_tab;
-        let response = encode_success(
-            api.id,
+        encode_success(
+            id,
             ResponseResult::WorktreeCreated {
                 workspace: self.workspace_info(ws_idx),
                 tab: self
@@ -512,9 +675,10 @@ impl App {
                     .root_pane_info(ws_idx, tab_idx)
                     .expect("created worktree workspace should have an active root pane"),
                 worktree,
+                already_open,
+                new_workspace,
             },
-        );
-        Self::send_api_response(api.respond_to, response);
+        )
     }
 
     pub(crate) fn handle_api_worktree_remove_finished(
@@ -620,6 +784,7 @@ impl App {
             );
             return pane_updates;
         };
+        self.checkout_records.remove(&result.path);
         self.emit_worktree_removed_event(
             workspace_id.clone(),
             workspace_snapshot,

@@ -72,6 +72,7 @@ operations::define_operations! {
     WorkspaceClose(WorkspaceCloseParams) => "workspace.close", true, true;
     WorktreeList(WorktreeListParams) => "worktree.list", false, true;
     WorktreeCreate(WorktreeCreateParams) => "worktree.create", true, true;
+    WorktreeEnsure(WorktreeEnsureParams) => "worktree.ensure", true, false;
     WorktreeOpen(WorktreeOpenParams) => "worktree.open", true, true;
     WorktreeRemove(WorktreeRemoveParams) => "worktree.remove", true, true;
     TabCreate(TabCreateParams) => "tab.create", true, true;

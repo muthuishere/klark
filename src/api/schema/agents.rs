@@ -209,7 +209,42 @@ cli_params! {
         /// A task for the agent, held by the server and submitted when it is ready.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub prompt: Option<String> => Field::new(None::<String>),
+        /// For a pane in a worktree checkout: answer with the checkout's live agent
+        /// instead of starting a second one, and send `prompt` to it only once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub checkout: Option<AgentCheckoutStart> => Field::new(None::<AgentCheckoutStart>),
     }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+pub struct AgentCheckoutStart {
+    /// The name was not chosen by the caller: any live agent of this kind will do.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub any_name: bool,
+}
+
+/// What happened to the task of a checkout start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTaskStatus {
+    /// Queued; it is submitted when the agent is ready.
+    Held,
+    Sent,
+    Failed,
+    /// Recorded, but the server stopped before it knew the outcome. Not sent again.
+    Unknown,
+    /// The checkout's agent already has another task. This one was not sent.
+    Different,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentTaskReport {
+    pub status: AgentTaskStatus,
+    /// Unix seconds when the task was submitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<u64>,
 }
 
 cli_params! {
