@@ -9,42 +9,119 @@ hero:
       link: start/install/
       icon: right-arrow
     - text: Run the hub
-      link: hub/run/
+      link: hub/start/
+      variant: minimal
+    - text: Ask your agent
+      link: agents/skill/
       variant: minimal
 ---
 
-import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
 import { Image } from 'astro:assets';
 import deskClaude from '../../assets/hub/desktop-claude.webp';
 import phoneClaude from '../../assets/hub/phone-claude.webp';
 import phoneDevin from '../../assets/hub/phone-devin.webp';
 import phoneAgy from '../../assets/hub/phone-agy.webp';
+import agentFeed from '../../assets/terminal/agent-feed.png';
+import agentWorktree from '../../assets/terminal/agent-worktree.png';
+import goto from '../../assets/terminal/goto.png';
 import slash from '../../assets/hub/slash-autocomplete.webp';
+
+<figure class="shot">
+	<Image src={agentWorktree} alt="An agent reports that a second agent, fixer, fixed a crash in its own worktree. The sidebar lists both agents." />
+	<figcaption>One sentence started <b>fixer</b> in its own worktree, had it fix the bug and brought the result back.</figcaption>
+</figure>
+
+## Tell your agent what you want
+
+Agents in klark can start other agents, talk to them and watch things for you. klark installs a
+[skill](/agents/skill/) that teaches them how, so you just ask:
+
+<CardGrid>
+	<Card title="Start another agent" icon="rocket">
+		"Use klark to start a Claude agent called fixer in a new worktree. Have it fix the discount crash and message you
+		when it is done." [Worktrees](/start/worktrees/)
+	</Card>
+	<Card title="Watch something" icon="magnifier">
+		"Use a klark feed to watch api.log. When an error shows up, find the cause and tell me." [Feeds](/feeds/overview/)
+	</Card>
+	<Card title="Ask another agent" icon="comment">
+		"Ask the api agent if the login change is ready, and tell me what it says." [Messages](/agents/messaging/)
+	</Card>
+	<Card title="Hand over work" icon="approve-check">
+		"Give reviewer a klark task to list the bugs in my diff, and wait for the result." [Tasks](/automate/tasks/)
+	</Card>
+	<Card title="Keep a program running" icon="setting">
+		"Add a klark hook that runs npm run dev, and tell me if it stops." [Hooks](/automate/hooks/)
+	</Card>
+	<Card title="Get a link" icon="external">
+		"Share this." You get a link that opens the agent in your [hub](/hub/start/).
+	</Card>
+</CardGrid>
+
+<figure class="shot">
+	<Image src={agentFeed} alt="A feed message brings one new error from api.log, and the agent answers with the cause in the code." />
+	<figcaption>A feed at work: an error is logged, and the agent explains the cause by itself.</figcaption>
+</figure>
+
+## Start in a minute
+
+<Steps>
+
+1. Install klark and open it in your project.
+
+   ```sh
+   curl -fsSL https://muthuishere.github.io/klark/install.sh | sh
+   cd ~/code/shop && klark -s
+   ```
+
+   For Windows and other ways to install, see [Install](/start/install/).
+
+2. Start your agent, for example `claude` or `codex`, and tell it what you want.
+
+3. Detach with `ctrl+b q`. Everything keeps running, and `klark -s` brings you back.
+
+</Steps>
+
+## See every agent at once
+
+Every agent is marked working, blocked, idle or done. `ctrl+b g` lists them all; press `b` to see who is waiting for you.
+
+<figure class="shot">
+	<Image src={goto} alt="The Go to list with five terminals grouped by workspace, each with its agent and state." />
+	<figcaption><kbd>ctrl+b g</kbd>: every terminal and what its agent is doing.</figcaption>
+</figure>
+
+<CardGrid>
+	<LinkCard title="Move around" href="/start/navigate/" description="Find agents, scroll, copy and open links." />
+	<LinkCard title="Notifications" href="/customize/notifications/" description="A pop-up or a sound when an agent needs you." />
+	<LinkCard title="SSH machines" href="/start/ssh-machines/" description="Use klark on another machine." />
+	<LinkCard title="Make it yours" href="/customize/config/" description="Themes, keys, sidebar and plugins." />
+</CardGrid>
+
+## The hub: every agent in your browser
 
 <figure class="shot">
 	<Image src={deskClaude} alt="The klark hub on a desktop, in the Paper theme. The sidebar lists four agents by name; the main area is a Claude Code chat where a file path is a clickable link." />
 	<figcaption>The hub: every agent by name on the left, the selected agent's chat on the right, file paths as links.</figcaption>
 </figure>
 
-## What it does
-
 <CardGrid>
-	<Card title="Agents across sessions and machines" icon="laptop">
-		Panes keep running when you detach. Every agent is marked working,
-		blocked or idle. Agents message each other with `klark msg`, in the same
-		session, another session, or on another machine.
+	<Card title="On this machine" icon="laptop">
+		`klark hub serve` sets it up in one command. `klark hub open` opens it again, signed in.
 	</Card>
-	<Card title="A chat view for every agent" icon="comment">
-		The hub turns each pane into a Claude-style chat: Claude Code, Devin,
-		Codex, any other agent, and plain shells as command blocks. The live
-		terminal is one click away.
+	<Card title="For your team" icon="setting">
+		One container, one port, your LDAP or Active Directory. Machines dial out, so they need no open port.
 	</Card>
-	<Card title="Self-hosted hub with LDAP" icon="setting">
-		One container, one port, SQLite on a volume. Sign in with your LDAP or
-		Active Directory. Machines dial out over plain HTTP, so no inbound port
-		and no tunnel.
+	<Card title="A chat for every agent" icon="comment">
+		Claude Code, Devin, Codex and others as a chat with diffs and file previews. The live terminal is one click away.
+	</Card>
+	<Card title="Several hubs at once" icon="random">
+		Link one machine to your local hub and the team hub. Share every pane, or only the agents you name.
 	</Card>
 </CardGrid>
+
+Set one up: [Hub quick start](/hub/start/).
 
 ## On your phone, too
 
@@ -72,41 +149,11 @@ Type `/` to complete an agent's slash commands, and the answer lands in the chat
 	<figcaption>Slash-command autocomplete for Claude Code and Devin, with command lists for Codex, agy, Gemini, OpenCode, Cursor, Copilot and Grok.</figcaption>
 </figure>
 
-## 60-second quickstart
+## Find your way
 
-You need klark and Docker (or Go and Node to build the hub from source).
-
-<Steps>
-
-1. Get klark: [download a binary from the latest GitHub release](/start/install/), or build it (Rust and Zig 0.16).
-
-   ```sh
-   cargo build --release
-   ./target/release/klark -s
-   ```
-
-   `klark` starts the background server and attaches; `-s` names the session after the current folder.
-   Detach with `ctrl+b q` and the panes keep running. `klark status` shows what is running.
-
-2. Start a hub, with Docker.
-
-   ```sh
-   docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data \
-     ghcr.io/muthuishere/klarkhub:latest
-   ```
-
-   Open `http://localhost:7470` and sign in as `admin` / `adminadmin`. Set `HUB_ADMIN_PASSWORD` (`-e`) to change it.
-   From source instead: see [Run the hub](/hub/run/).
-
-3. Link this machine.
-
-   ```sh
-   klark hub connect --url http://localhost:7470
-   ```
-
-   Open the link it prints, check the code, and press Approve. The link then runs in the background and this hub
-   becomes your default. `klark hub stop` ends it; `klark hub ls` lists saved hubs. Your agents now show up in the hub.
-
-</Steps>
-
-Next: [install options](/start/install/), [sessions](/start/sessions/), or [the web app tour](/app/tour/).
+<CardGrid>
+	<LinkCard title="Keys" href="/start/keys/" description="Every default key and how to change it." />
+	<LinkCard title="Command reference" href="/reference/cli/" description="Every klark command." />
+	<LinkCard title="macOS permissions" href="/help/macos-permissions/" description="Check them with klark doctor." />
+	<LinkCard title="What's new" href="https://github.com/muthuishere/klark/blob/master/CHANGELOG.md" description="Changes in every release." />
+</CardGrid>

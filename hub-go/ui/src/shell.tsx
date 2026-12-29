@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { AppSidebar } from './components/AppSidebar';
+import { Shortcuts } from './components/Shortcuts';
 import { useMachineTrees, type MachineTree } from './hooks';
 import { readStore, toggleSide } from './lib/theme';
 
@@ -21,6 +22,7 @@ export function Shell() {
       <div className={'app khu' + (home ? ' home' : '')}>
         <AppSidebar />
         <Outlet />
+        <Shortcuts />
       </div>
     </MachinesCtx.Provider>
   );

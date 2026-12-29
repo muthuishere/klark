@@ -92,6 +92,7 @@ func (a *App) machineEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // paneEvents is the pane's live stream. Always: `chat` ({rows}, upserted by id), `tree` and `status`. With
+// ?after=<row id> the first `chat` carries only the rows after it (jsonl chats; else the whole chat). With
 // ?frames=1 also `frame` ({data: base64 bytes, reset?: true to clear and repaint}) and `size` ({cols,rows}),
 // and `closed` ({reason}); only then does the machine stream the pane.
 func (a *App) paneEvents(w http.ResponseWriter, r *http.Request) {
@@ -136,6 +137,8 @@ func (a *App) paneEvents(w http.ResponseWriter, r *http.Request) {
 		repaint()
 	}
 	sent := feed.Sent{} // rows upserted by id; replace only when the chat is not an append-only jsonl one
+	// A viewer that already holds rows (?after=<last row id>) gets only what is newer.
+	sent.Resume(pf.State(), r.URL.Query().Get("after"))
 	sendChat := func() bool {
 		ev, ok := sent.Next(pf.State())
 		return !ok || s.event("chat", ev) == nil

@@ -6,6 +6,7 @@ import { baseHref } from './base';
 const t = () => httpTransport(baseHref(), { onStatus: (s) => { if (s === 401) notifyUnauthorized(); } });
 
 export const transport: Transport = {
+  resumes: true,
   machines: () => t().machines(),
   tree: (m) => t().tree(m),
   getChat: (m, a) => t().getChat(m, a),

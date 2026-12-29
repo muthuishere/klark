@@ -3,6 +3,21 @@ import { api } from './lib/api';
 import type { MachineTree } from '@muthuishere/klark-hub-ui';
 import { transport } from './lib/transport';
 
+/** Run `run` now and every `every` ms while the tab is visible; a hidden tab asks nothing and catches up when shown. */
+export function pollVisible(run: () => unknown, every: number): () => void {
+  let busy = false;
+  const tick = async () => {
+    if (busy) return; // a slow link must not stack requests
+    busy = true;
+    try { await run(); } finally { busy = false; }
+  };
+  void tick();
+  const t = every > 0 ? setInterval(() => { if (!document.hidden) void tick(); }, every) : undefined;
+  const shown = () => { if (!document.hidden && every > 0) void tick(); };
+  document.addEventListener('visibilitychange', shown);
+  return () => { clearInterval(t); document.removeEventListener('visibilitychange', shown); };
+}
+
 /** Poll a JSON endpoint; keeps the last good value while a refresh is in flight or failing. */
 export function usePoll<T>(path: string | null, every = 5000): { data: T | undefined; error: string | null; reload: () => void } {
   const [data, setData] = useState<T>();
@@ -15,9 +30,8 @@ export function usePoll<T>(path: string | null, every = 5000): { data: T | undef
       api<T>(path)
         .then((d) => { if (live) { setData(d); setError(null); } })
         .catch((e) => { if (live) setError(e.message); });
-    run();
-    const t = every > 0 ? setInterval(run, every) : undefined;
-    return () => { live = false; if (t) clearInterval(t); };
+    const stop = pollVisible(run, every);
+    return () => { live = false; stop(); };
   }, [path, every, n]);
   return { data, error, reload: useCallback(() => setN((x) => x + 1), []) };
 }
@@ -31,18 +45,20 @@ export function useMachineTrees(every = 4000): { items: MachineTree[]; loaded: b
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
+    let last = '';
     const run = async () => {
       try {
         const ms = await transport.machines();
         const out = await Promise.all(ms.map(async (machine) => {
           try { return { machine, tree: await transport.tree(machine.id) }; } catch { return { machine } as MachineTree; }
         }));
-        if (live) { setItems(out); setLoaded(true); setError(null); }
+        // Nothing moved: keep the old objects, so the sidebar and the open page do not render again every few seconds.
+        const now = JSON.stringify(out.map((i) => [{ ...i.machine, lastSeen: i.machine.online ? '' : i.machine.lastSeen }, i.tree]));
+        if (live) { if (now !== last) { last = now; setItems(out); } setLoaded(true); setError(null); }
       } catch (e) { if (live) setError((e as Error).message); }
     };
-    run();
-    const t = setInterval(run, every);
-    return () => { live = false; clearInterval(t); };
+    const stop = pollVisible(run, every);
+    return () => { live = false; stop(); };
   }, [every]);
   return { items, loaded, error };
 }

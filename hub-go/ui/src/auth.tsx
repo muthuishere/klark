@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { clearChatCache } from '@muthuishere/klark-hub-ui';
 import { ApiError, getMe, logout as apiLogout, onUnauthorized } from './lib/api';
 import type { Me } from './lib/types';
 
@@ -20,9 +21,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, []);
   // Any later 401 (cookie expired) drops the user back to the login page.
-  useEffect(() => onUnauthorized(() => setMe(null)), []);
+  useEffect(() => onUnauthorized(() => { clearChatCache(); setMe(null); }), []);
 
-  const signOut = useCallback(async () => { try { await apiLogout(); } finally { setMe(null); } }, []);
+  const signOut = useCallback(async () => { try { await apiLogout(); } finally { clearChatCache(); setMe(null); } }, []);
   const value = useMemo(() => ({ me, loading, error, setMe, signOut }), [me, loading, error, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

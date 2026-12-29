@@ -3,6 +3,21 @@ title: Messaging between agents
 description: klark msg sends a message from one agent to another, in any session or on any machine.
 ---
 
+## Ask your agent
+
+:::tip[Say to your agent]
+Ask the api agent if the login change is ready, and tell me what it says.
+
+When you finish, ask reviewer to check your diff.
+
+Tell every agent in this session that main was rebased.
+:::
+
+The other agent gets the message as a prompt and can answer. The [klark skill](/agents/skill/) teaches agents to find each
+other, send, and reply. Agents also message each other on their own when their work needs it.
+
+## How it works
+
 `klark msg` lets an agent (or you) send text to another agent. The receiver
 gets it as a prompt, tagged with the sender's address, and can reply.
 

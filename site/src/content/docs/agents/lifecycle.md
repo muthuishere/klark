@@ -5,6 +5,18 @@ description: See how long agents have been idle, close and resume them, and swit
 
 klark records when each agent's state last changed, so you can find agents that are done and clean them up.
 
+:::tip[Say to your agent]
+Which agents have been idle for more than three hours? Close them.
+
+Resume the checkout agent.
+
+Keep reviewer open, even when it is idle.
+
+Switch the api agent to a faster model.
+:::
+
+Closed agents can be resumed with their conversation. The [klark skill](/agents/skill/) teaches agents the commands on this page.
+
 ## How long has it been in this state
 
 ```sh

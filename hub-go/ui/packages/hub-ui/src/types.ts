@@ -5,6 +5,8 @@ export type ItemKind = 'text' | 'user' | 'tool_use' | 'tool_result' | 'thinking'
 export interface ChatItem {
   id: string; role?: string; kind: ItemKind | string; html?: string; text?: string; time?: string;
   tool?: string; summary?: string; input?: string; ok?: boolean; toolUseId?: string; lines?: number;
+  /** Set by the composer on a message it has sent and the transcript does not show yet. */
+  pending?: boolean | 'late';
   /** Structured view of a tool call, built by the hub from the call's input (all optional; an older hub sends none and the row is drawn plain). */
   op?: ToolOp | 'slash' | string; label?: string; command?: string; path?: string; lang?: string;
   diff?: Diff; todos?: Todo[]; args?: Arg[]; truncated?: boolean;
