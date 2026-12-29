@@ -990,13 +990,18 @@ impl ClientShellState {
                     at: std::time::Instant::now(),
                 };
                 // The second press of a double-click must not open the link again.
+                let repeated = self
+                    .last_link_click
+                    .take()
+                    .is_some_and(|previous| previous.is_double_click_for(&click));
+                if repeated {
+                    // A third press is still part of the same burst.
+                    self.last_link_click = Some(click.clone());
+                }
                 let plain_click_on_link = mouse.modifiers.is_empty()
                     && link_candidate.is_some()
                     && self.link_activation_supported()
-                    && !self
-                        .last_link_click
-                        .take()
-                        .is_some_and(|previous| previous.is_double_click_for(&click));
+                    && !repeated;
                 if plain_click_on_link
                     || mouse
                         .modifiers

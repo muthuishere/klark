@@ -811,5 +811,8 @@ fn double_click_on_a_link_opens_it_once() {
     };
     click(&mut state, up);
     opened(&mut state, &id);
-    assert!(!link_activation(&click(&mut state, down)));
+    for _ in 0..2 {
+        assert!(!link_activation(&click(&mut state, down)));
+        click(&mut state, up);
+    }
 }
