@@ -719,6 +719,10 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    // The hub's account variables are read by `klark hub serve` alone, which takes them out of the
+    // environment itself; nothing klark starts (server, panes, hooks) inherits them.
+    hub_serve::scrub_account_env(&std::env::args().collect::<Vec<_>>());
+
     platform::sysstats::mark_started();
     let raw_args: Vec<String> = match args_as_utf8(std::env::args_os()) {
         Ok(args) => args,
