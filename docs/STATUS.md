@@ -73,13 +73,13 @@ The hub is the Go + React one in `hub-go/`; the Blazor hub (`hub/`) is removed. 
 | S-08 | Admin page: machine tokens and users in hub.db | replaces appsettings editing |
 | S-12 | Measure Blazor circuits with 50+ viewers (old Blazor hub, removed) | **measured on the old Blazor hub, at 10 live viewers + 40 chat circuits on one hub (E-06)**: 1.2–13 MiB per circuit, ~0 idle CPU; 100 live viewers extrapolated, not run (one headless tab tops out ~20 circuits). Follow-ups from E-06: Dockerfile `--no-restore` breaks blazor.web.js (bug 1), dead tabs poll 3 min (bug 2), `/api/agents` fan-out unshared, global `Changed` re-renders every pane view |
 | S-15 | Switch the tree source from `session.snapshot` to klark `events.subscribe` (cheaper on the machine) | |
-| S-16 | Windows support for `klark expose` (named pipe) | |
+| S-16 | Windows support for `klark expose` (named pipe) | the named pipe call client exists and `klark feed` delivers through it; `klark expose` end to end on Windows not verified |
 | S-17 | Remove dead updater code in `src/update.rs` | disabled, still compiled |
 
 | S-24 | Hub guest links: one pane, time-boxed, pairing code / QR, no account needed (idea from herdr-expose `share`) | ADR 0008 |
 | S-26 | Hub admin: disconnect a machine, revoke its token (idea from herdr-expose `panic`) | with S-08 |
 | S-27 | `klark expose` as an autostart service (systemd user unit, launchd agent) + `klark expose doctor` | |
-| S-30 | `klark feed add <agent> "<instruction>" --stream|--follow|--poll …`: only the new output of a background command or file goes to the subscribed agents, when they are idle; survives restarts; stops itself; `--diff`, `--filter`; settings tab, menu overlay, socket API `feed.list|stop|start`; in `skills/klark` | ADR 0015 (accepted). Built M1–M6: unit tests, `tests/feed_sessions.rs` (headless server, fake agent; I16 runs every skill example), Windows target clippy clean. Left: M-1 (one manual run with a real Claude Code and Codex agent); Windows delivery waits for S-16 (`klark feed` says "not supported yet"), Job Object test compiled, not run on Windows |
+| S-30 | `klark feed add <agent> "<instruction>" --stream|--follow|--poll …`: only the new output of a background command or file goes to the subscribed agents, when they are idle; survives restarts; stops itself; `--diff`, `--filter`; settings tab, menu overlay, socket API `feed.list|stop|start`; in `skills/klark` | ADR 0015 (accepted). Built M1–M6: unit tests, `tests/feed_sessions.rs` (headless server, fake agent; I16 runs every skill example), Windows target clippy clean. Windows: feeds work (named pipe), `tests/feed_windows.rs` runs in the workflow's `windows` job (not a release gate); `--shell` and Windows fixes added 2026-12-29, their Windows tests compiled, not yet run on Windows. Left: M-1 (one manual run with a real Claude Code and Codex agent); a green Windows run of the new tests, then decide whether that job gates releases |
 | S-21 | Hub: notify (browser notification or sound) when a visible pane turns `blocked` | part of S-19 |
 | S-19 | Pane search, filters and "blocked first" notifications (sound or push) in the hub | |
 

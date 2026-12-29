@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- `klark feed add … --shell cmd|powershell|pwsh|<path>` runs a feed's command, `--diff` and `--filter` through that shell. PowerShell runs with UTF-8 output and keeps the command's exit code. It is shown in `klark feed show` and is part of what makes two feeds the same. Without it feeds run as before.
 - Hub keyboard shortcuts: Cmd/Ctrl+K jumps to any agent by name, machine or folder (the ones that need you first); `j`/`k` or Alt+Down/Up go to the next or previous agent in the list; `n` to the next one that needs you; `/` to the message box and Esc out of it; `t` switches chat and terminal; `?` lists the keys (also in the account menu), where single-letter keys can be switched off. The live terminal keeps its keys, and typing in a box is left alone.
 
 ### Changed
@@ -12,6 +13,12 @@
 - `@muthuishere/klark-hub-ui`: `Transport` gains optional `resumes` and `events(..., { after })`; new `clearChatCache`, and `Sidebar searchKey={false}` for a host that owns Cmd/Ctrl+K. The sidebar's key hint says Ctrl K outside macOS.
 
 ### Fixed
+- Windows: `klark feed add --cwd` ran the command in `C:\Windows` instead of that directory.
+- Windows: a `--diff` command received the two file paths in quotes cmd does not understand.
+- Windows: the feed log stopped rotating after 1 MB and grew without limit.
+- Windows: the name shown for a followed file or a program given by a `\` path was the whole path.
+- Windows: a followed file that a writer held locked for a moment could be sent again from the start.
+- Windows: `klark feed --help` shows cmd and PowerShell examples instead of `tail` and `grep`.
 - Hub: a chat that reached 2,000 rows stopped showing anything new, even after a reload. It now keeps the latest 2,000 and goes on.
 - Hub: when a message does not reach the machine, Enter is no longer pressed in the pane anyway.
 - Clicking a link works in a pane that keeps printing (an agent spinner or timer). Output elsewhere in the pane no longer drops the underline or the click, and an activation that loses a race with new output is retried while the clicked cells still read the same.
