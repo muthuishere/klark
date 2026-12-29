@@ -1403,13 +1403,37 @@ impl Terminal {
         Ok((out.y < u32::from(rows)).then_some((out.x, out.y)))
     }
 
+    /// Screen position (scrollback included) of a grid ref.
+    fn screen_point_of(&self, grid_ref: &ffi::GhosttyGridRef) -> Result<Option<(u16, u32)>, Error> {
+        let mut out = ffi::GhosttyPointCoordinate::default();
+        let result = unsafe {
+            ffi::ghostty_terminal_point_from_grid_ref(
+                self.raw,
+                grid_ref,
+                ffi::GhosttyPointTag_GHOSTTY_POINT_TAG_SCREEN,
+                &mut out,
+            )
+        };
+        if result == ffi::GhosttyResult_GHOSTTY_NO_VALUE {
+            return Ok(None);
+        }
+        result.into_result()?;
+        Ok(Some((out.x, out.y)))
+    }
+
+    /// Screen row of the first viewport row.
+    fn viewport_top(&self) -> Result<u32, Error> {
+        let grid_ref = self.grid_ref(ghostty_viewport_point(0, 0))?;
+        Ok(self.screen_point_of(&grid_ref)?.map_or(0, |(_, row)| row))
+    }
+
     fn link_row_soft_wrapped(&self, row: u32) -> Result<bool, Error> {
-        let grid_ref = self.grid_ref(ghostty_viewport_point(0, row))?;
+        let grid_ref = self.grid_ref(ghostty_screen_point(0, row))?;
         Ok(grid_ref_wrap_state(&grid_ref)?.0)
     }
 
     fn link_row_cells(&self, row: u32, cols: u16) -> Result<Vec<LinkRowCell>, Error> {
-        let mut cell = self.grid_ref(ghostty_viewport_point(0, row))?;
+        let mut cell = self.grid_ref(ghostty_screen_point(0, row))?;
         let mut out = Vec::new();
         for col in 0..cols {
             cell.x = col;
@@ -1429,17 +1453,19 @@ impl Terminal {
     }
 
     /// The text block around `row`: each adjacent non-blank row with one past
-    /// its rightmost content cell, for [`link_wrap_width`].
+    /// its rightmost content cell, for [`link_wrap_width`]. Only the box or table
+    /// cell between `borders` is read.
     fn link_block_row_ends(
         &self,
         row: u32,
-        rows: u16,
+        rows: u32,
         cols: u16,
+        borders: LinkBorders,
     ) -> Result<Vec<(u32, u16)>, Error> {
         let mut ends = Vec::new();
         let mut visit = |r: u32| -> Result<bool, Error> {
             let cells = self.link_row_cells(r, cols)?;
-            Ok(match link_content_span(&cells) {
+            Ok(match link_content_span(&cells, borders) {
                 Some((_, hi)) => {
                     ends.push((r, cells[hi - 1].col + 1));
                     true
@@ -1456,7 +1482,7 @@ impl Terminal {
                 break;
             }
         }
-        for r in row + 1..(row + 1 + reach).min(u32::from(rows)) {
+        for r in row + 1..(row + 1 + reach).min(rows) {
             if !visit(r)? {
                 break;
             }
@@ -1464,9 +1490,141 @@ impl Terminal {
         Ok(ends)
     }
 
+    /// Whether the run leading `lower` continues a hard-broken link that ends `upper`.
+    fn link_rows_join(
+        &self,
+        upper: &LinkRow,
+        lower: &LinkRow,
+        borders: LinkBorders,
+        rows: u32,
+        cols: u16,
+    ) -> Result<bool, Error> {
+        let (ulo, uhi) = upper.span;
+        let (lo, _) = lower.span;
+        let run = link_leading_run(&lower.cells, lo);
+        if run == 0 || uhi == ulo {
+            return Ok(false);
+        }
+        // A box or table cell ends its text before the right border.
+        let limit = borders.right.map_or(cols, |right| {
+            let pad = borders
+                .left
+                .map_or(0, |left| upper.cells[ulo].col.saturating_sub(left + 1));
+            right.saturating_sub(pad)
+        });
+        let ends = self.link_block_row_ends(upper.row, rows, cols, borders)?;
+        let width = link_wrap_width(&ends, upper.row, upper.cells[uhi - 1].col, limit);
+        if link_run_must_wrap(
+            &upper.cells[uhi - 1],
+            &lower.cells[lo..],
+            run,
+            width,
+            lower.after_gutter,
+        ) {
+            return Ok(true);
+        }
+        Ok(borders.right.is_none() && ends.len() == 2 && link_lone_wrap(upper, lower, run, cols))
+    }
+
+    /// Whether `row`, a wrapped diff row with the marker at `cells[marker]`, continues a
+    /// numbered line above it.
+    fn link_diff_line_starts_above(
+        &self,
+        row: u32,
+        cells: &[LinkRowCell],
+        marker: usize,
+        borders: LinkBorders,
+        cols: u16,
+    ) -> Result<bool, Error> {
+        for above in (row.saturating_sub(LINK_JOIN_MAX_ROWS as u32)..row).rev() {
+            let line = self.link_row_cells(above, cols)?;
+            let Some(span) = link_content_span(&line, borders) else {
+                break;
+            };
+            let Some(at) = (span.0..span.1).find(|at| line[*at].col == cells[marker].col) else {
+                break;
+            };
+            if line[at].text != cells[marker].text {
+                break;
+            }
+            if link_line_numbered(&line, span, at) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Rows `row` and `row + 1` inside the cell around `col`, with a diff gutter left
+    /// out. None when they do not share that cell or one of them is empty.
+    fn link_row_pair(
+        &self,
+        row: u32,
+        col: u16,
+        base: u32,
+        cols: u16,
+    ) -> Result<Option<(LinkRow, LinkRow, LinkBorders)>, Error> {
+        let upper = self.link_row_cells(row, cols)?;
+        let lower = self.link_row_cells(row + 1, cols)?;
+        let (anchor, other) = if row == base {
+            (&upper, &lower)
+        } else {
+            (&lower, &upper)
+        };
+        let borders = link_borders(anchor, col);
+        if link_borders(other, col) != borders {
+            return Ok(None);
+        }
+        let (Some(mut upper_span), Some(mut lower_span)) = (
+            link_content_span(&upper, borders),
+            link_content_span(&lower, borders),
+        ) else {
+            return Ok(None);
+        };
+        let gutter = link_gutter(&upper, upper_span, &lower, lower_span);
+        // Two marked rows are two lines of the diff unless the line numbers say the lower
+        // one is the rest of the upper.
+        if let Some((upper_marker, lower_marker)) = gutter {
+            if link_line_numbered(&lower, lower_span, lower_marker)
+                || !(link_line_numbered(&upper, upper_span, upper_marker)
+                    || self.link_diff_line_starts_above(
+                        row,
+                        &upper,
+                        upper_marker,
+                        borders,
+                        cols,
+                    )?)
+            {
+                return Ok(None);
+            }
+        }
+        if let Some((upper_marker, lower_marker)) = gutter {
+            upper_span.0 = upper_marker + 1;
+            while upper_span.0 < upper_span.1 && is_blank_cell(&upper[upper_span.0]) {
+                upper_span.0 += 1;
+            }
+            lower_span.0 = lower_marker + 1;
+        }
+        Ok(Some((
+            LinkRow {
+                row,
+                cells: upper,
+                span: upper_span,
+                after_gutter: false,
+            },
+            LinkRow {
+                row: row + 1,
+                cells: lower,
+                span: lower_span,
+                after_gutter: gutter.is_some(),
+            },
+            borders,
+        )))
+    }
+
     /// Agent TUIs wrap their own text and emit hard line breaks, which Ghostty's
     /// word selection does not join. Extend an http(s) token across adjacent
     /// rows when the next row's leading run could not have fit on the row above.
+    /// Rows are screen rows, so parts scrolled out of view are read too.
     fn join_hard_broken_link(
         &self,
         selection: &ffi::GhosttySelection,
@@ -1477,65 +1635,64 @@ impl Terminal {
             base_len: text.len(),
             text,
             clicked_byte,
+            skipped_marker: false,
             before_len: 0,
             before: Vec::new(),
             after: Vec::new(),
         };
         let cols = self.cols()?;
-        let rows = self.rows()?;
+        let rows = u32::try_from(self.total_rows()?).unwrap_or(u32::MAX);
         if cols == 0 || rows == 0 {
             return Ok(joined);
         }
-        let start = self.viewport_point_of(&selection.start, rows)?;
-        let end = self.viewport_point_of(&selection.end, rows)?;
+        let mut start = self.screen_point_of(&selection.start)?;
+        let end = self.screen_point_of(&selection.end)?;
+        // A diff marker glued to the token is not part of the link.
+        if let Some((col, row)) = start.filter(|(_, row)| *row > 0) {
+            if !self.link_row_soft_wrapped(row - 1)? {
+                if let Some((_, lower, _)) = self.link_row_pair(row - 1, col, row, cols)? {
+                    let marker = lower.span.0.checked_sub(1).map(|i| lower.cells[i].col);
+                    if lower.after_gutter && marker == Some(col) {
+                        if joined.clicked_byte == 0 {
+                            joined.text.clear();
+                            return Ok(joined);
+                        }
+                        joined.text.remove(0);
+                        joined.clicked_byte -= 1;
+                        joined.base_len -= 1;
+                        joined.skipped_marker = true;
+                        start = Some((col + 1, row));
+                    }
+                }
+            }
+        }
         let mut head = joined.text.clone();
         let mut before: Vec<LinkRowSegment> = Vec::new();
-        // The agent's wrap width, measured once from the text block around the
-        // link: TUIs with side padding wrap well before the pane's last column.
-        let mut block: Option<Vec<(u32, u16)>> = None;
-        let mut wrap_width = |row: u32, last_col: u16| -> Result<u16, Error> {
-            if block.is_none() {
-                block = Some(self.link_block_row_ends(row, rows, cols)?);
-            }
-            let ends = block.as_deref().unwrap_or_default();
-            Ok(link_wrap_width(ends, row, last_col, cols))
-        };
         if !has_web_scheme(&head) {
             let Some((mut col, mut row)) = start else {
                 return Ok(joined);
             };
             let mut found = false;
             for _ in 0..LINK_JOIN_MAX_ROWS {
-                if row == 0 {
+                if row == 0 || self.link_row_soft_wrapped(row - 1)? {
                     break;
                 }
-                let cur = self.link_row_cells(row, cols)?;
-                let Some((lo, _)) = link_content_span(&cur) else {
+                let Some((prev, cur, borders)) = self.link_row_pair(row - 1, col, row, cols)?
+                else {
                     break;
                 };
-                let lead = link_leading_run(&cur, lo);
-                if cur[lo].col != col || lead == 0 {
+                if cur.cells[cur.span.0].col != col {
                     break;
                 }
-                if self.link_row_soft_wrapped(row - 1)? {
-                    break;
-                }
-                let prev = self.link_row_cells(row - 1, cols)?;
-                let Some((plo, phi)) = link_content_span(&prev) else {
-                    break;
-                };
+                let (plo, phi) = prev.span;
                 let mut from = phi;
-                while from > plo && is_link_cell(&prev[from - 1]) {
+                while from > plo && is_link_cell(&prev.cells[from - 1]) {
                     from -= 1;
                 }
-                if from == phi {
+                if from == phi || !self.link_rows_join(&prev, &cur, borders, rows, cols)? {
                     break;
                 }
-                let width = wrap_width(row - 1, prev[phi - 1].col)?;
-                if !link_run_must_wrap(&prev[phi - 1], &cur[lo..], lead, width) {
-                    break;
-                }
-                let segment = link_segment(&prev[from..phi], row - 1);
+                let segment = link_segment(&prev.cells[from..phi], row - 1);
                 col = segment.start_col;
                 row -= 1;
                 head.insert_str(0, &segment.text);
@@ -1552,32 +1709,21 @@ impl Terminal {
         let mut after: Vec<LinkRowSegment> = Vec::new();
         if let Some((mut col, mut row)) = end {
             for _ in 0..LINK_JOIN_MAX_ROWS {
-                if row + 1 >= u32::from(rows) {
+                if row + 1 >= rows || self.link_row_soft_wrapped(row)? {
                     break;
                 }
-                if self.link_row_soft_wrapped(row)? {
-                    break;
-                }
-                let cur = self.link_row_cells(row, cols)?;
-                let Some((_, hi)) = link_content_span(&cur) else {
+                let Some((cur, next, borders)) = self.link_row_pair(row, col, row, cols)? else {
                     break;
                 };
-                if col < cur[hi - 1].col {
+                let (lo, hi) = next.span;
+                if col < cur.cells[cur.span.1 - 1].col
+                    || lo == hi
+                    || !self.link_rows_join(&cur, &next, borders, rows, cols)?
+                {
                     break;
                 }
-                let next = self.link_row_cells(row + 1, cols)?;
-                let Some((lo, _)) = link_content_span(&next) else {
-                    break;
-                };
-                let run = link_leading_run(&next, lo);
-                if run == 0 {
-                    break;
-                }
-                let width = wrap_width(row, cur[hi - 1].col)?;
-                if !link_run_must_wrap(&cur[hi - 1], &next[lo..], run, width) {
-                    break;
-                }
-                let segment = link_segment(&next[lo..lo + run], row + 1);
+                let run = link_leading_run(&next.cells, lo);
+                let segment = link_segment(&next.cells[lo..lo + run], row + 1);
                 col = segment.end_col;
                 row += 1;
                 after.push(segment);
@@ -1690,8 +1836,9 @@ impl Terminal {
             };
         // The selected token contains the visible hovered cell, so an invisible
         // start/end necessarily lies above/below the viewport respectively.
-        let (start_col, start_row) = point(&selection.start, (0, 0))?;
+        let (mut start_col, start_row) = point(&selection.start, (0, 0))?;
         let (end_col, end_row) = point(&selection.end, (cols - 1, u32::from(rows - 1)))?;
+        let start_visible = self.viewport_point_of(&selection.start, rows)?.is_some();
         let first = self.grid_ref(ghostty_viewport_point(start_col, start_row))?;
         let cell_len = |cell: &ffi::GhosttyGridRef| -> Result<usize, Error> {
             if matches!(
@@ -1718,6 +1865,7 @@ impl Terminal {
             false,
         )?;
         let mut regions: Vec<LinkRegion> = Vec::new();
+        let top = self.viewport_top()?;
         let mut visit =
             |row: u32, left: u16, right: u16, mut byte: usize| -> Result<usize, Error> {
                 let mut cell = self.grid_ref(ghostty_viewport_point(0, row))?;
@@ -1754,11 +1902,23 @@ impl Terminal {
         // Rows joined across a hard break come first, then the Ghostty token,
         // then the continuation rows, each walked with its byte offset.
         let mut offset = 0;
+        // Segments are screen rows; only the ones in view are underlined.
+        let in_view = |row: u32| row.checked_sub(top).filter(|row| *row < u32::from(rows));
         for segment in &joined.before {
-            visit(segment.row, segment.start_col, segment.end_col, offset)?;
+            if let Some(row) = in_view(segment.row) {
+                visit(row, segment.start_col, segment.end_col, offset)?;
+            }
             offset += segment.text.len();
         }
         let mut byte = joined.before_len + prefix.len().saturating_sub(cell_len(&first)?);
+        if joined.skipped_marker {
+            // The marker is in the selection but not in the text.
+            if start_visible {
+                start_col += 1;
+            } else {
+                byte = byte.saturating_sub(1);
+            }
+        }
         for row in start_row..=end_row {
             let left = if row == start_row { start_col } else { 0 };
             let right = if row == end_row { end_col } else { cols - 1 };
@@ -1766,7 +1926,9 @@ impl Terminal {
         }
         offset = joined.before_len + joined.base_len;
         for segment in &joined.after {
-            visit(segment.row, segment.start_col, segment.end_col, offset)?;
+            if let Some(row) = in_view(segment.row) {
+                visit(row, segment.start_col, segment.end_col, offset)?;
+            }
             offset += segment.text.len();
         }
         Ok(regions)
@@ -2604,6 +2766,8 @@ fn grid_ref_graphemes_into(
 const LINK_JOIN_MAX_ROWS: usize = 8;
 /// Columns an agent TUI may leave unused at the right edge when it wraps.
 const LINK_JOIN_SLACK: i32 = 3;
+/// The widest side padding a lone wrapped URL is recognised with.
+const LINK_LONE_MAX_INDENT: i32 = 8;
 
 struct LinkRowCell {
     col: u16,
@@ -2622,9 +2786,26 @@ struct JoinedLink {
     text: String,
     clicked_byte: usize,
     base_len: usize,
+    /// The selection starts with a diff marker that `text` leaves out.
+    skipped_marker: bool,
     before_len: usize,
     before: Vec<LinkRowSegment>,
     after: Vec<LinkRowSegment>,
+}
+
+/// Columns of the box borders around a cell, for text inside boxes and tables.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LinkBorders {
+    left: Option<u16>,
+    right: Option<u16>,
+}
+
+/// One row read for joining: its cells and the content inside one box cell.
+struct LinkRow {
+    row: u32,
+    cells: Vec<LinkRowCell>,
+    span: (usize, usize),
+    after_gutter: bool,
 }
 
 fn has_web_scheme(text: &str) -> bool {
@@ -2647,29 +2828,98 @@ fn is_border_cell(cell: &LinkRowCell) -> bool {
     matches!(cell.text.as_str(), "│" | "┃" | "║")
 }
 
-/// Cell index range of a row's content, ignoring blanks and one box border
-/// character (plus its padding) at either edge.
-fn link_content_span(cells: &[LinkRowCell]) -> Option<(usize, usize)> {
-    let (mut lo, mut hi) = (0, cells.len());
+fn link_borders(cells: &[LinkRowCell], col: u16) -> LinkBorders {
+    LinkBorders {
+        left: cells
+            .iter()
+            .filter(|c| c.col < col && is_border_cell(c))
+            .map(|c| c.col)
+            .next_back(),
+        right: cells
+            .iter()
+            .find(|c| c.col > col && is_border_cell(c))
+            .map(|c| c.col),
+    }
+}
+
+/// Cell index range of a row's content between `borders`, ignoring blanks.
+fn link_content_span(cells: &[LinkRowCell], borders: LinkBorders) -> Option<(usize, usize)> {
+    let mut lo = borders
+        .left
+        .map_or(0, |left| cells.iter().take_while(|c| c.col <= left).count());
+    let mut hi = borders.right.map_or(cells.len(), |right| {
+        cells.iter().take_while(|c| c.col < right).count()
+    });
     while lo < hi && is_blank_cell(&cells[lo]) {
         lo += 1;
-    }
-    if lo < hi && is_border_cell(&cells[lo]) {
-        lo += 1;
-        while lo < hi && is_blank_cell(&cells[lo]) {
-            lo += 1;
-        }
     }
     while hi > lo && is_blank_cell(&cells[hi - 1]) {
         hi -= 1;
     }
-    if hi > lo && is_border_cell(&cells[hi - 1]) {
-        hi -= 1;
-        while hi > lo && is_blank_cell(&cells[hi - 1]) {
-            hi -= 1;
-        }
-    }
     (lo < hi).then_some((lo, hi))
+}
+
+/// Cell indexes of a diff marker that both rows carry in the same column, after an
+/// optional line number. On the lower row the text follows it directly, which tells a
+/// wrapped diff line from a list item.
+fn link_gutter(
+    upper: &[LinkRowCell],
+    upper_span: (usize, usize),
+    lower: &[LinkRowCell],
+    lower_span: (usize, usize),
+) -> Option<(usize, usize)> {
+    let marker = |cells: &[LinkRowCell], (mut lo, hi): (usize, usize)| {
+        while lo < hi
+            && (is_blank_cell(&cells[lo]) || cells[lo].text.chars().all(|c| c.is_ascii_digit()))
+        {
+            lo += 1;
+        }
+        (lo < hi && matches!(cells[lo].text.as_str(), "+" | "-")).then_some(lo)
+    };
+    let upper_at = marker(upper, upper_span)?;
+    let lower_at = marker(lower, lower_span)?;
+    (upper[upper_at].col == lower[lower_at].col
+        && upper[upper_at].text == lower[lower_at].text
+        && lower_at + 1 < lower_span.1
+        && !is_blank_cell(&lower[lower_at + 1]))
+    .then_some((upper_at, lower_at))
+}
+
+/// Whether a line number precedes the diff marker at `cells[marker]`.
+fn link_line_numbered(cells: &[LinkRowCell], span: (usize, usize), marker: usize) -> bool {
+    cells[span.0..marker]
+        .iter()
+        .any(|c| c.text.chars().any(|c| c.is_ascii_digit()))
+}
+
+/// A URL alone in its two-row block, wrapped a padding short of the pane edge: no
+/// other row shows the wrap width, so ask more of both rows. The URL starts its row
+/// and ends about as far from the right edge as it starts from the left, and the
+/// next row is one run, at the same indent, that reads as part of a URL.
+fn link_lone_wrap(upper: &LinkRow, lower: &LinkRow, run_len: usize, cols: u16) -> bool {
+    let (ulo, uhi) = upper.span;
+    let (lo, hi) = lower.span;
+    let indent = i32::from(upper.cells[ulo].col);
+    let gap = i32::from(cols) - 1 - i32::from(upper.cells[uhi - 1].col);
+    if !(1..=LINK_LONE_MAX_INDENT).contains(&indent)
+        || gap > indent + LINK_JOIN_SLACK
+        || lower.cells[lo].col != upper.cells[ulo].col
+        || lo + run_len != hi
+    {
+        return false;
+    }
+    let head = &upper.cells[ulo..uhi];
+    if link_leading_run(&upper.cells, ulo) != head.len() {
+        return false;
+    }
+    let text = |cells: &[LinkRowCell]| cells.iter().map(|c| c.text.as_str()).collect::<String>();
+    let tail = text(&lower.cells[lo..hi]);
+    has_web_scheme(&text(head))
+        && !tail.contains("://")
+        && (tail.contains(['/', '?', '=', '&', '%', '#'])
+            || upper.cells[uhi - 1]
+                .text
+                .ends_with(['-', '/', '?', '&', '=', '_', '#', '%']))
 }
 
 fn link_leading_run(cells: &[LinkRowCell], lo: usize) -> usize {
@@ -2702,6 +2952,7 @@ fn link_run_must_wrap(
     row_tail: &[LinkRowCell],
     run_len: usize,
     cols: u16,
+    after_gutter: bool,
 ) -> bool {
     let (run, after) = row_tail.split_at(run_len);
     let room = i32::from(cols) - 1 - i32::from(upper_last.col);
@@ -2710,9 +2961,15 @@ fn link_run_must_wrap(
     if run_text.contains("://") {
         return false;
     }
+    // Nor is a list bullet.
+    if matches!(run_text.as_str(), "-" | "+" | "*") && !after.iter().all(is_blank_cell) {
+        return false;
+    }
     // It could not have fit, and the row above either reaches the right edge
     // (hard break at the width) or ends where word wrappers split a URL.
-    let breaks_here = upper_last.text.chars().all(|c| "-/.?&=_#:~+,;".contains(c));
+    let breaks_here = upper_last.text.chars().all(|c| "-/.?&=_#:~+,;".contains(c))
+        // A wrapped diff line splits a URL before its next separator too.
+        || (after_gutter && run_text.starts_with(['/', '?', '&', '#']));
     if (run.len() as i32) < room - LINK_JOIN_SLACK {
         return false;
     }

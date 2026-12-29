@@ -2632,6 +2632,167 @@ mod tests {
         );
     }
 
+    fn link_terminal(cols: u16, rows: u16, lines: &[&str]) -> crate::ghostty::Terminal {
+        let mut terminal = crate::ghostty::Terminal::new(cols, rows, 1024 * 1024).unwrap();
+        terminal.write(lines.join("\r\n").as_bytes());
+        terminal
+    }
+
+    /// Activation and hover underline at each point must agree on the whole link.
+    fn assert_link(
+        terminal: &crate::ghostty::Terminal,
+        points: &[(u16, u32)],
+        url: Option<&str>,
+        regions: &[(u16, u16, u16)],
+    ) {
+        for &(col, row) in points {
+            let target = terminal.viewport_link_target(col, row).unwrap();
+            assert_eq!(
+                target.and_then(url_from_link_target).as_deref(),
+                url,
+                "({col}, {row})"
+            );
+            assert_eq!(
+                terminal
+                    .viewport_link_regions(col, row, url_byte_range)
+                    .unwrap()
+                    .iter()
+                    .map(|r| (r.row, r.start_col, r.end_col))
+                    .collect::<Vec<_>>(),
+                regions,
+                "regions at ({col}, {row})"
+            );
+        }
+    }
+
+    #[test]
+    fn link_activation_joins_a_lone_two_row_url_broken_before_the_pane_edge() {
+        let head = "https://example.com/docs/guides/getting-st";
+        let url = "https://example.com/docs/guides/getting-started?tab=2";
+        let terminal = link_terminal(48, 3, &[&format!("  {head}"), "  arted?tab=2"]);
+        assert_link(
+            &terminal,
+            &[(5, 0), (4, 1)],
+            Some(url),
+            &[(0, 2, 43), (1, 2, 12)],
+        );
+    }
+
+    #[test]
+    fn link_activation_keeps_a_lone_url_row_apart_from_words_below() {
+        let head = "https://example.com/docs/guides/getting-st";
+        for below in [
+            "  done",
+            "  and/or both",
+            "  readme.md",
+            "  https://example.org/x",
+        ] {
+            let terminal = link_terminal(48, 3, &[&format!("  {head}"), below]);
+            assert_link(&terminal, &[(5, 0)], Some(head), &[(0, 2, 43)]);
+        }
+        // A short URL row is not evidence of a wrap.
+        let terminal = link_terminal(48, 3, &["  https://ex.com/a", "  path/to/file"]);
+        assert_link(
+            &terminal,
+            &[(5, 0)],
+            Some("https://ex.com/a"),
+            &[(0, 2, 17)],
+        );
+    }
+
+    #[test]
+    fn link_activation_leaves_a_diff_marker_out_of_a_wrapped_url() {
+        let url = "https://github.com/example/tool/blob/main/#some-part";
+        let terminal = link_terminal(
+            60,
+            3,
+            &[
+                "  12 +  see (https://github.com/example/tool/blob/main",
+                "     +/#some-part).",
+            ],
+        );
+        let regions = [(0, 13, 53), (1, 6, 16)];
+        assert_link(&terminal, &[(20, 0), (8, 1)], Some(url), &regions);
+        assert_link(&terminal, &[(5, 1)], None, &[]);
+    }
+
+    #[test]
+    fn link_activation_keeps_separate_diff_lines_apart() {
+        let head = "https://example.com/docs/abcdefghij";
+        let url = Some(head);
+        // Each numbered line is its own line of the file.
+        let comment = format!("12 +// {head}");
+        for below in ["13 +// more/words", "13 +/build", "13 +#main"] {
+            let terminal = link_terminal(43, 3, &[&comment, below]);
+            assert_link(&terminal, &[(20, 0)], url, &[(0, 7, 41)]);
+        }
+        // Without line numbers nothing says the second line is a wrap.
+        for below in ["+/build", "+#main", "+?query=1", "+more/words"] {
+            let terminal = link_terminal(37, 3, &[&format!("+{head}"), below]);
+            assert_link(&terminal, &[(20, 0)], url, &[(0, 1, 35)]);
+        }
+    }
+
+    #[test]
+    fn link_activation_joins_a_diff_line_wrapped_over_three_rows() {
+        let url = "https://example.com/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbb/cc";
+        let terminal = link_terminal(
+            34,
+            4,
+            &[
+                &format!("7 +{}", &url[..31]),
+                &format!("  +{}", &url[31..62]),
+                &format!("  +{}", &url[62..]),
+            ],
+        );
+        assert_link(
+            &terminal,
+            &[(10, 0), (10, 1), (4, 2)],
+            Some(url),
+            &[(0, 3, 33), (1, 3, 33), (2, 3, 2 + (url.len() - 62) as u16)],
+        );
+    }
+
+    #[test]
+    fn link_activation_keeps_list_markers_and_added_lines_apart() {
+        let url = "https://example.com/abcdefghijklmnopqrstuvwxyz1234";
+        for below in ["- next/item", "+ more/words"] {
+            let marker = &below[..1];
+            let terminal = link_terminal(52, 3, &[&format!("{marker} {url}"), below]);
+            assert_link(&terminal, &[(5, 0)], Some(url), &[(0, 2, 51)]);
+        }
+    }
+
+    #[test]
+    fn link_activation_reads_the_rows_scrolled_out_of_view() {
+        // Hard breaks, unlike soft wraps, need the other rows read from scrollback.
+        let url = "https://example.com/aaaa/bbbbbbbbbbbbbbbbbbbb/cc";
+        let lines = [&url[..20], &url[20..40], &url[40..], "", ""];
+        let mut terminal = link_terminal(20, 2, &lines[..3]);
+        assert_link(&terminal, &[(3, 1)], Some(url), &[(0, 0, 19), (1, 0, 7)]);
+        terminal.scroll_viewport_row(0);
+        assert_link(&terminal, &[(3, 0)], Some(url), &[(0, 0, 19), (1, 0, 19)]);
+    }
+
+    #[test]
+    fn link_activation_joins_a_url_inside_a_table_cell() {
+        let url = "https://example.com/abcdefg/hijk";
+        let terminal = link_terminal(
+            50,
+            3,
+            &[
+                "│ docs │ https://example.com/abcdefg/ │ open │",
+                "│      │ hijk                         │ 12   │",
+            ],
+        );
+        assert_link(
+            &terminal,
+            &[(12, 0), (10, 1)],
+            Some(url),
+            &[(0, 9, 36), (1, 9, 12)],
+        );
+    }
+
     #[test]
     fn link_activation_joins_agent_hard_broken_url_from_either_row() {
         let mut terminal = crate::ghostty::Terminal::new(40, 3, 1024).unwrap();

@@ -1,3 +1,4 @@
+use super::link_click::PaneCells;
 use super::*;
 use crate::api::schema::{PaneLinkActivateParams, PaneLinkRegion};
 use crate::protocol::SurfaceRect;
@@ -28,6 +29,8 @@ pub(super) struct LinkHover {
     target: LinkHoverTarget,
     pub(super) regions: Vec<PaneLinkRegion>,
     resolved: bool,
+    /// The cells around the pointer as they were when `target` was taken.
+    seen: PaneCells,
 }
 
 impl ClientShellState {
@@ -47,7 +50,8 @@ impl ClientShellState {
             && self.pane_mouse_gesture.is_none()
     }
 
-    fn link_hover_target_current(&self, target: &LinkHoverTarget) -> bool {
+    /// Same pane, place and scroll position as when `target` was taken; output may have moved on.
+    fn link_hover_geometry_current(&self, target: &LinkHoverTarget) -> bool {
         self.link_hover_allowed()
             && self.pane_surface.as_ref().is_some_and(|surface| {
                 self.snapshot.as_ref().is_some_and(|snapshot| {
@@ -56,7 +60,6 @@ impl ClientShellState {
                 }) && surface.panes.iter().any(|pane| {
                     pane.pane_id == target.pane_id
                         && pane.inner_rect == target.source_rect
-                        && pane.content_revision == target.content_revision
                         && pane.scroll.map(|scroll| scroll.offset_from_bottom)
                             == target.offset_from_bottom
                 })
@@ -68,24 +71,57 @@ impl ClientShellState {
                 .any(|hit| hit.pane_id == target.pane_id && hit.inner_rect == target.inner_rect)
     }
 
-    /// Whether `point` is on a link the hover already resolved. A plain click there
-    /// opens the link; clicks elsewhere go to the pane with no extra round trip.
-    pub(super) fn hovered_link_at(&self, point: (u16, u16)) -> bool {
-        self.link_hover.as_ref().is_some_and(|hover| {
-            let rect = hover.target.inner_rect;
-            contains(rect, point)
-                && self.link_hover_target_current(&hover.target)
-                && hover.regions.iter().any(|region| {
-                    region_contains(region, point.0 - rect.x, point.1 - rect.y)
+    fn link_hover_target_current(&self, target: &LinkHoverTarget) -> bool {
+        self.link_hover_geometry_current(target)
+            && self.pane_surface.as_ref().is_some_and(|surface| {
+                surface.panes.iter().any(|pane| {
+                    pane.pane_id == target.pane_id
+                        && pane.content_revision == target.content_revision
                 })
-        })
+            })
+    }
+
+    /// Whether the cells of `regions` still read as they did when the hover was taken.
+    fn link_cells_unchanged(&self, hover: &LinkHover, regions: &[PaneLinkRegion]) -> bool {
+        !regions.is_empty()
+            && self.link_hover_geometry_current(&hover.target)
+            && self.pane_surface.as_ref().is_some_and(|surface| {
+                hover
+                    .seen
+                    .unchanged(surface, hover.target.source_rect, regions)
+            })
+    }
+
+    /// A hover stays while the pane's output is the same, or changed only away from the link.
+    fn link_hover_current(&self, hover: &LinkHover) -> bool {
+        self.link_hover_target_current(&hover.target)
+            || self.link_cells_unchanged(hover, &hover.regions)
+    }
+
+    /// The resolved regions of the hovered link, when `point` is on it.
+    pub(super) fn hovered_link_regions(&self, point: (u16, u16)) -> Option<&[PaneLinkRegion]> {
+        let hover = self.link_hover.as_ref()?;
+        let rect = hover.target.inner_rect;
+        (contains(rect, point)
+            && self.link_hover_current(hover)
+            && hover
+                .regions
+                .iter()
+                .any(|region| region_contains(region, point.0 - rect.x, point.1 - rect.y)))
+        .then_some(&hover.regions)
+    }
+
+    /// Whether `point` is on a link the hover already resolved.
+    #[cfg(test)]
+    pub(super) fn hovered_link_at(&self, point: (u16, u16)) -> bool {
+        self.hovered_link_regions(point).is_some()
     }
 
     pub(super) fn invalidate_link_hover(&mut self) {
         if self
             .link_hover
             .as_ref()
-            .is_some_and(|hover| !self.link_hover_target_current(&hover.target))
+            .is_some_and(|hover| !self.link_hover_current(hover))
         {
             self.clear_link_hover();
         }
@@ -93,8 +129,7 @@ impl ClientShellState {
 
     pub(super) fn update_link_hover(&mut self, mouse: MouseEvent, outcome: &mut ClientShellInput) {
         // Links underline whenever the pointer is over them, with or without Ctrl.
-        if mouse.kind != MouseEventKind::Moved || !self.link_hover_allowed()
-        {
+        if mouse.kind != MouseEventKind::Moved || !self.link_hover_allowed() {
             outcome.repaint |= self.clear_link_hover();
             return;
         }
@@ -129,6 +164,33 @@ impl ClientShellState {
             outcome.repaint |= self.clear_link_hover();
             return;
         }
+        let Some(seen) = self
+            .pane_surface
+            .as_ref()
+            .map(|surface| PaneCells::around(surface, target.source_rect, target.row))
+        else {
+            return;
+        };
+        // New output elsewhere in the pane: keep the underline and resolve again, so a link
+        // that grew is underlined in full.
+        let kept = self.link_hover.as_ref().is_some_and(|hover| {
+            hover.target.content_revision != target.content_revision
+                && hover.target.pane_id == target.pane_id
+                && hover
+                    .regions
+                    .iter()
+                    .any(|region| region_contains(region, target.col, target.row))
+                && self.link_cells_unchanged(hover, &hover.regions)
+        });
+        if kept {
+            if let Some(hover) = self.link_hover.as_mut() {
+                hover.target = target;
+                hover.seen = seen;
+                hover.resolved = false;
+            }
+            self.request_link_hover(outcome);
+            return;
+        }
         if self.link_hover.as_ref().is_some_and(|hover| {
             hover.target.same_content(&target)
                 && (hover.target == target
@@ -149,6 +211,7 @@ impl ClientShellState {
             target,
             regions,
             resolved,
+            seen,
         });
         self.request_link_hover(outcome);
     }
@@ -205,12 +268,7 @@ impl ClientShellState {
             .err()
             .is_some_and(|error| error.code.as_deref() == Some("endpoint_cancelled"));
         let mut outcome = ClientShellInput::default();
-        if self.link_hover_target_current(&target)
-            && self
-                .link_hover
-                .as_ref()
-                .is_some_and(|hover| hover.target == target)
-        {
+        if let Some(mut hover) = self.link_hover.take_if(|hover| hover.target == target) {
             let regions = match result {
                 Ok(crate::api::schema::ResponseResult::PaneLinkResolved { regions })
                     if regions.len() <= usize::from(target.inner_rect.height)
@@ -221,18 +279,26 @@ impl ClientShellState {
                         })
                         && regions
                             .iter()
-                            .any(|region| region_contains(region, target.col, target.row)) =>
+                            .any(|region| region_contains(region, target.col, target.row))
+                        && (self.link_hover_target_current(&target)
+                            || self.link_cells_unchanged(&hover, &regions)) =>
                 {
-                    regions
+                    Some(regions)
                 }
-                _ => Vec::new(),
+                // The request lost a race with new output: what is underlined still holds.
+                Err(_) if self.link_cells_unchanged(&hover, &hover.regions) => None,
+                _ => Some(Vec::new()),
             };
-            outcome.repaint = !regions.is_empty();
-            self.link_hover = Some(LinkHover {
-                target,
-                regions,
-                resolved: true,
-            });
+            if let Some(regions) = regions {
+                outcome.repaint = regions != hover.regions;
+                hover.regions = regions;
+            }
+            hover.resolved = true;
+            if self.link_hover_current(&hover)
+                || (hover.regions.is_empty() && self.link_hover_target_current(&target))
+            {
+                self.link_hover = Some(hover);
+            }
         }
         if !cancelled {
             self.request_link_hover(&mut outcome);
@@ -321,12 +387,28 @@ impl ClientShellState {
         &self,
         patch: &crate::protocol::PaneSurfacePatch,
     ) -> bool {
+        // Only a patch that touches the underlined cells, or scrolls them away, needs a full
+        // compose; output elsewhere in the pane keeps the fast path. A link reaching past the
+        // copied rows cannot be compared after a patch, so it composes in full too.
         self.link_hover.as_ref().is_some_and(|hover| {
+            let source = hover.target.source_rect;
             !hover.regions.is_empty()
-                && patch
-                    .panes
-                    .iter()
-                    .any(|pane| pane.pane_id == hover.target.pane_id)
+                && patch.panes.iter().any(|pane| {
+                    pane.pane_id == hover.target.pane_id
+                        && (pane.scroll.map(|scroll| scroll.offset_from_bottom)
+                            != hover.target.offset_from_bottom
+                            || !hover.seen.covers(&hover.regions)
+                            || hover.regions.iter().any(|region| {
+                                let y = source.y.saturating_add(region.row);
+                                let start = source.x.saturating_add(region.start_col);
+                                let end = source.x.saturating_add(region.end_col);
+                                patch.rows.iter().any(|row| {
+                                    row.y == y
+                                        && row.x <= end
+                                        && usize::from(row.x) + row.cells.len() > usize::from(start)
+                                })
+                            }))
+                })
         })
     }
 
@@ -338,7 +420,7 @@ impl ClientShellState {
         let Some(hover) = self
             .link_hover
             .as_ref()
-            .filter(|hover| self.link_hover_target_current(&hover.target))
+            .filter(|hover| self.link_hover_current(hover))
         else {
             return;
         };
