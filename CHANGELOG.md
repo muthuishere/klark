@@ -7,7 +7,7 @@
 
 ### Changed
 - Hub: going back to an agent already opened shows its chat at once, and only the new rows are fetched (the last 20 chats are kept in memory, forgotten at sign-out). The pane event stream takes an optional `after=<row id>`, so opening a chat no longer sends it twice.
-- Hub: a message you send shows immediately, marked "sending…", until the transcript has it.
+- Hub: a message you send shows immediately, marked "sending…", until the transcript has it (after 30 s: "sent, not in the chat yet", as when the agent is busy). Chats read off the screen (older machines) are unchanged.
 - Hub: a hidden tab stops polling machines and catches up when shown; an unchanged machine tree no longer redraws the page.
 - `@muthuishere/klark-hub-ui`: `Transport` gains optional `resumes` and `events(..., { after })`; new `clearChatCache`, and `Sidebar searchKey={false}` for a host that owns Cmd/Ctrl+K. The sidebar's key hint says Ctrl K outside macOS.
 
