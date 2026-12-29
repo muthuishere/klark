@@ -60,6 +60,7 @@ Most used, without reading further:
 | which models / switch agent X to model Y | `klark agent models <target\|claude\|devin>`; `klark agent model <target> <model>` (Claude switches by restart on the same conversation, since its live `/model` also changes Claude's saved default; `--live` types `/model` anyway; `--restart`, `--wait`; other agent types via `models.toml` in the klark config dir) |
 | message an agent | `klark msg send <session/agent> "<text>"`; answer one: `klark msg reply "<text>"`; outside a klark pane add `--wait-reply 600` to get the answer printed |
 | feed new output to an agent (when asked) | `klark feed add <agent> "<instruction>" --stream "<cmd>"` (or `--follow <file>`, `--poll "<cmd>"`) |
+| show the person a file or picture | `klark preview <path>[:line]`: a read-only viewer for the pane it runs in (`q` closes); they can also click any existing path you print |
 | share this pane | `klark expose url` |
 | screenshots, window control or `aos` denied in a pane (macOS) | `klark doctor --json`: exit 1 names what klark itself is missing; then have the person run `klark doctor` (it opens a page and waits) |
 

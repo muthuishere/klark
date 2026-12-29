@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Clicking a file or folder path printed in a pane opens it: text, code and Markdown in a read-only popup (at the line of `path:12`), PNG, JPEG, WebP and GIF pictures in the same popup, a folder in a new tab, anything else with its name, type and size. The pane's right-click menu on a path previews it, copies it and shows it in the file manager. `terminal.path_clicks` is `preview` (default), `system` or `off`. New `klark preview <path>[:line]`; new API methods `pane.path.resolve` and `pane.path.open` (ADR 0017).
 - Hub keyboard shortcuts: Cmd/Ctrl+K jumps to any agent by name, machine or folder (the ones that need you first); `j`/`k` or Alt+Down/Up go to the next or previous agent in the list; `n` to the next one that needs you; `/` to the message box and Esc out of it; `t` switches chat and terminal; `?` lists the keys (also in the account menu), where single-letter keys can be switched off. The live terminal keeps its keys, and typing in a box is left alone.
 
 ### Changed
