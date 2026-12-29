@@ -287,6 +287,21 @@ type Sent struct {
 	any    bool
 }
 
+// Resume marks the rows up to the id `after` as already held by the viewer, so the first event carries only the
+// newer ones. Only jsonl chats resume (their rows are append-only); false means the first event is the whole chat.
+func (c *Sent) Resume(st ChatState, after string) bool {
+	if after == "" || st.Source != "jsonl" {
+		return false
+	}
+	for i := len(st.Rows) - 1; i >= 0; i-- {
+		if st.Rows[i].ID == after {
+			c.any, c.source, c.n, c.rev = true, st.Source, i+1, st.Rev-1
+			return true
+		}
+	}
+	return false
+}
+
 // Next is the event to send for st, or ok=false when the stream already has this revision.
 func (c *Sent) Next(st ChatState) (ev Event, ok bool) {
 	if c.any && st.Rev == c.rev {

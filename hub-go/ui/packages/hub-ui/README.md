@@ -39,6 +39,10 @@ function Agent({ machine, pane }: { machine: string; pane: string }) {
 }
 ```
 
+A transport with `resumes: true` (`httpTransport` is one) sends the current chat on every connect and honours
+`events(..., { after })`; `useChat` then keeps the last 20 chats in memory and fetches only newer rows. Call
+`clearChatCache()` when the signed-in user changes.
+
 `Sidebar` lists `MachineTree[]` (from `transport.machines()` + `transport.tree(id)`), grouped by project folder with
 blocked agents first: props `items`, `current`, `hrefFor`, `onOpen`, `filter`/`onFilterChange`, `store`,
 `renderGroupExtra`, `header`, `footer`. `Terminal` (a `ref` with `write` / `reset` / `resize`) draws the pane at its own

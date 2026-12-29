@@ -750,6 +750,37 @@ func next(t *testing.T, ch <-chan sseEvent, name string) sseEvent {
 	}
 }
 
+func TestPaneStreamResumesAfterARow(t *testing.T) {
+	a, ts := newApp(t, nil)
+	a.Runtime.TreePoll = 50 * time.Millisecond
+	a.Runtime.FeedPoll = 50 * time.Millisecond
+	fm := connect(t, ts.URL, machineToken, "", 5, machineBehaviour("rev1"))
+	defer fm.stop()
+	c := newClient(t, ts.URL)
+	c.login("admin", "adminadmin")
+
+	first := func(query string) (ev struct {
+		Rows    []map[string]any
+		Replace bool
+	}) {
+		ch, stop := openSSE(t, c, "/api/machines/mac/panes/p1/events"+query)
+		defer stop()
+		if err := json.Unmarshal([]byte(next(t, ch, "chat").data), &ev); err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	if ev := first(""); !ev.Replace || len(ev.Rows) != 2 {
+		t.Fatalf("whole chat: %+v", ev)
+	}
+	if ev := first("?after=a"); ev.Replace || len(ev.Rows) != 1 || ev.Rows[0]["id"] != "b" {
+		t.Fatalf("after a: %+v", ev)
+	}
+	if ev := first("?after=nope"); !ev.Replace || len(ev.Rows) != 2 {
+		t.Fatalf("unknown row: %+v", ev)
+	}
+}
+
 func TestPaneStreamIsLazyAndCountsViewers(t *testing.T) {
 	a, ts := newApp(t, nil)
 	a.Runtime.TreePoll = 50 * time.Millisecond

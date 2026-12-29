@@ -21,7 +21,12 @@ export interface Transport {
   tree(m: string): Promise<Tree>;
   getChat(m: string, a: string): Promise<ChatPayload>;
   /** Opens the live stream; returns close. */
-  events(m: string, a: string, opts: { frames?: boolean }, h: EventHandlers): () => void;
+  events(m: string, a: string, opts: { frames?: boolean; after?: () => string | undefined }, h: EventHandlers): () => void;
+  /**
+   * True when events() sends the current chat on every (re)connect and honours `opts.after` (the id of the last row
+   * held; asked at each connect). useChat then shows a cached chat at once and fetches only what is new.
+   */
+  resumes?: boolean;
   /** Types text and presses enter. */
   send(m: string, a: string, text: string): Promise<void>;
   input(m: string, a: string, text: string): Promise<void>;
@@ -83,11 +88,15 @@ export function httpTransport(basePath = '/', o: HttpTransportOptions = {}): Tra
     return data as T;
   }
   const t: Transport = {
+    resumes: true,
     machines: () => req<MachineInfo[]>(`${base}api/machines`),
     tree: (m) => req<Tree>(`${base}api/machines/${enc(m)}/tree`),
     feeds: (m) => req<{ feeds: FeedInfo[] }>(`${base}api/machines/${enc(m)}/feeds`).then((r) => r.feeds ?? []),
     getChat: (m, a) => req<ChatPayload>(`${pane(m, a)}/chat`),
-    events: (m, a, { frames }, h) => connectSSE(`${pane(m, a)}/events${frames ? '?frames=1' : ''}`, {
+    events: (m, a, { frames, after }, h) => connectSSE(() => {
+      const q = [frames ? 'frames=1' : '', after?.() ? `after=${enc(after()!)}` : ''].filter(Boolean).join('&');
+      return `${pane(m, a)}/events${q ? '?' + q : ''}`;
+    }, {
       events: ['chat', 'frame', 'size', 'offer'],
       EventSourceCtor: o.EventSource,
       onState: h.state,
