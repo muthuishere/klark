@@ -1,0 +1,123 @@
+---
+title: How feeds work
+description: The path from a source to an agent, when a message is sent, limits, errors and restarts.
+---
+
+Your agent sets this up when you [ask for a feed](/feeds/overview/). This page explains what happens after that.
+
+<figure>
+<svg viewBox="0 0 760 250" role="img" aria-labelledby="fd-t" style="width:100%;height:auto;font-family:var(--sl-font-mono);font-size:13px" fill="none" stroke="currentColor">
+  <title id="fd-t">A source goes to one background worker, which finds what is new and applies the filter. Each agent has its own queue, and gets a message when it is idle.</title>
+  <defs><marker id="fd-a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="currentColor" stroke="none"/></marker></defs>
+  <rect x="190" y="30" width="270" height="190" rx="8" stroke="var(--sl-color-text-accent)" stroke-dasharray="4 4"/>
+  <rect x="10" y="90" width="130" height="70" rx="6"/>
+  <rect x="210" y="90" width="105" height="70" rx="6"/>
+  <rect x="340" y="90" width="100" height="70" rx="6"/>
+  <rect x="505" y="40" width="100" height="60" rx="6"/>
+  <rect x="505" y="150" width="100" height="60" rx="6"/>
+  <rect x="655" y="40" width="95" height="60" rx="6"/>
+  <rect x="655" y="150" width="95" height="60" rx="6"/>
+  <g marker-end="url(#fd-a)">
+    <path d="M140 125H208"/><path d="M315 125H338"/><path d="M440 115L503 72"/><path d="M440 135L503 178"/><path d="M605 70H653"/><path d="M605 180H653"/>
+  </g>
+  <g fill="currentColor" stroke="none" text-anchor="middle">
+    <text x="75" y="121">source</text><text x="75" y="140" font-size="11">file or command</text>
+    <text x="325" y="54" fill="var(--sl-color-text-accent)">one worker per feed</text>
+    <text x="262" y="130">what is new</text><text x="390" y="121">filter</text><text x="390" y="140" font-size="11">optional</text>
+    <text x="555" y="75">queue</text><text x="555" y="185">queue</text>
+    <text x="702" y="75">reviewer</text><text x="702" y="185">api</text>
+    <text x="629" y="125" font-size="11">sent when idle</text>
+  </g>
+</svg>
+</figure>
+
+1. **Source.** A worker process in the background runs your command or reads the file. There is one per feed, however
+   many agents listen.
+2. **What is new.** `--follow` and `--stream` pass on new lines. `--poll` compares each run with the last good one.
+3. **Filter.** If you gave one, it decides whether the batch is worth sending.
+4. **Queue.** Each agent has its own, so a busy agent does not hold up another.
+5. **Message.** klark types it into the agent's pane when the agent is idle.
+
+## When a message is sent
+
+All of these must be true:
+
+- something new is waiting for that agent;
+- the agent is idle;
+- the gap since this feed's last message to it has passed (30 seconds by default);
+- the source has been quiet for 2 seconds, or the oldest line has waited a full gap.
+
+So a single error arrives after about 2 seconds, a whole stack trace arrives together, and a noisy log becomes one
+message per gap.
+
+**A busy agent** gets everything that piled up in one message when it is idle again. **Text you have typed but not
+sent** is kept: klark puts it back after the message. klark also checks that the agent is still the program running in
+the pane, so a feed never types into a plain shell.
+
+## Limits
+
+| what | limit | if there is more |
+|---|---|---|
+| lines in one message | 4096 bytes (`--max-bytes`) | the newest lines are shown; `klark feed batch <id> <n>` prints all of them |
+| saved cut batches | the last 5 | older ones are deleted |
+| waiting for one agent | 64 KiB | the oldest lines are dropped, and the message says how many |
+| one line | 4 KiB | it is cut |
+| one poll run | 5 intervals, at least 60 seconds | it is ended and counts as failed |
+| one filter run | 30 seconds | the batch is sent anyway |
+
+## When something goes wrong
+
+| what happens | what the agent gets |
+|---|---|
+| a poll command fails | one `error` notice with the exit code and last error lines, then at most one an hour |
+| it works again | `recovered` |
+| a stream command ends, even normally | `ended`; the feed stops |
+| the filter fails | the batch, with a `filter error` notice |
+
+A notice looks like this:
+
+```text
+[klark feed check · test] Tell me if the check breaks.
+error: test failed with exit code 7.
+cannot reach shop
+(to stop receiving this: klark feed leave check)
+```
+
+## Feeds stop themselves
+
+| when | what stops |
+|---|---|
+| an agent got more than 30 messages in an hour (`--max-per-hour`) | that agent's subscription |
+| nothing was sent for 7 days of running time (`--idle-stop`) | the feed |
+| a stream command ended | the feed |
+
+The agent is told why, and `klark feed start <id>` runs it again. After two stops for too many messages within
+24 hours, only you can start it, from your own shell.
+
+## Restarts
+
+Feeds are saved and come back when the klark server starts:
+
+- `--follow` continues where it stopped, so lines written in between arrive once.
+- `--poll` compares with its last output, so you get what changed in between.
+- `--stream` starts its command again and misses what happened in between.
+
+An agent is found by its name, so name agents that have feeds. Until the agent is back, the feed waits and its command
+does not run.
+
+After a restart, the command gets the environment of a new pane. Put the variables it needs in your shell profile. Use
+`--no-restore` for a feed that should not come back.
+
+## Files
+
+Feeds are kept in the `feeds` folder of klark's config folder (`~/.config/klark/feeds`), readable only by you:
+
+| file | holds |
+|---|---|
+| `<id>.json` | the feed: its command, settings and agents |
+| `<id>.status.json` | its state and counters |
+| `<id>.prev` | the last poll output |
+| `<id>.<n>.pending` | lines waiting for one agent |
+| `<id>.log` | the worker's log |
+
+Use the [commands](/feeds/cli/) to change a feed; do not edit these files. Feeds reach agents on this machine only.

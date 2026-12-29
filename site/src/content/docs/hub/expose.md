@@ -53,12 +53,12 @@ hidden, and input, reads, transcripts, files and messages to it are refused.
 Inside a pane:
 
 ```sh
-klark expose url
+klark expose url --hub http://hub.lan:7470
 # http://hub.lan:7470/go?machine=laptop&pane=w1%3Ap1
 ```
 
 The link is built locally; nothing is sent. Options: `--pane <id>` (default
-`KLARK_PANE_ID`), `--hub <url>`, `--name <machine>`, `--agents <list>`. Pass the
+`KLARK_PANE_ID`), `--hub <url>` (or set `KLARK_HUB_URL`), `--name <machine>`, `--agents <list>`. Pass the
 same `--agents` list as the running `klark expose`, so a hidden pane is caught
 with an error instead of a dead link.
 

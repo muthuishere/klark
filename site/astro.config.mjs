@@ -18,6 +18,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'klark',
+			components: { SiteTitle: './src/components/SiteTitle.astro' },
 			// Open in the light Paper theme (the hub's default) unless the visitor chose one.
 			head: [
 				{
@@ -45,23 +46,60 @@ export default defineConfig({
 					items: [
 						{ slug: 'start/quickstart' },
 						{ slug: 'start/install' },
+						{ slug: 'agents/skill' },
 						{ slug: 'start/sessions' },
 						{ slug: 'start/panes-and-tabs' },
+					],
+				},
+				{
+					label: 'Using klark',
+					items: [
+						{ slug: 'start/navigate' },
+						{ slug: 'start/keys' },
+						{ slug: 'start/worktrees' },
+						{ slug: 'start/ssh-machines' },
 					],
 				},
 				{
 					label: 'Agents',
 					items: [
 						{ slug: 'agents/detection' },
+						{ slug: 'agents/control' },
 						{ slug: 'agents/messaging' },
 						{ slug: 'agents/lifecycle' },
 						{ slug: 'agents/limits' },
-						{ slug: 'agents/skill' },
+					],
+				},
+				{
+					label: 'Feeds',
+					items: [
+						{ slug: 'feeds/overview' },
+						{ slug: 'feeds/scenarios' },
+						{ slug: 'feeds/how-it-works' },
+						{ slug: 'feeds/cli' },
+					],
+				},
+				{
+					label: 'Automate',
+					items: [
+						{ slug: 'automate/hooks' },
+						{ slug: 'automate/tasks' },
+					],
+				},
+				{
+					label: 'Customize',
+					items: [
+						{ slug: 'customize/config' },
+						{ slug: 'customize/themes' },
+						{ slug: 'customize/sidebar' },
+						{ slug: 'customize/notifications' },
+						{ slug: 'customize/plugins' },
 					],
 				},
 				{
 					label: 'Hub',
 					items: [
+						{ slug: 'hub/start' },
 						{ slug: 'hub/run' },
 						{ slug: 'hub/kubernetes' },
 						{ slug: 'hub/sign-in' },
@@ -93,7 +131,7 @@ export default defineConfig({
 				},
 				{
 					label: 'Help',
-					items: [{ slug: 'help/faq' }],
+					items: [{ slug: 'help/faq' }, { slug: 'help/macos-permissions' }],
 				},
 			],
 		}),
