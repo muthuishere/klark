@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="klark" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="104" fill="#1e2329"/>
+  <g fill="none" stroke="#fbfaf7" stroke-width="52" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M150 132v248"/>
+    <path d="M272 214L166 306"/>
+    <path d="M204 276L280 380"/>
+  </g>
+  <rect x="334" y="106" width="88" height="300" fill="#5a8de6"/>
+</svg>
