@@ -2702,6 +2702,43 @@ mod tests {
     }
 
     #[test]
+    fn link_activation_keeps_separate_diff_lines_apart() {
+        let head = "https://example.com/docs/abcdefghij";
+        let url = Some(head);
+        // Each numbered line is its own line of the file.
+        let comment = format!("12 +// {head}");
+        for below in ["13 +// more/words", "13 +/build", "13 +#main"] {
+            let terminal = link_terminal(43, 3, &[&comment, below]);
+            assert_link(&terminal, &[(20, 0)], url, &[(0, 7, 41)]);
+        }
+        // Without line numbers nothing says the second line is a wrap.
+        for below in ["+/build", "+#main", "+?query=1", "+more/words"] {
+            let terminal = link_terminal(37, 3, &[&format!("+{head}"), below]);
+            assert_link(&terminal, &[(20, 0)], url, &[(0, 1, 35)]);
+        }
+    }
+
+    #[test]
+    fn link_activation_joins_a_diff_line_wrapped_over_three_rows() {
+        let url = "https://example.com/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbb/cc";
+        let terminal = link_terminal(
+            34,
+            4,
+            &[
+                &format!("7 +{}", &url[..31]),
+                &format!("  +{}", &url[31..62]),
+                &format!("  +{}", &url[62..]),
+            ],
+        );
+        assert_link(
+            &terminal,
+            &[(10, 0), (10, 1), (4, 2)],
+            Some(url),
+            &[(0, 3, 33), (1, 3, 33), (2, 3, 2 + (url.len() - 62) as u16)],
+        );
+    }
+
+    #[test]
     fn link_activation_keeps_list_markers_and_added_lines_apart() {
         let url = "https://example.com/abcdefghijklmnopqrstuvwxyz1234";
         for below in ["- next/item", "+ more/words"] {

@@ -1526,6 +1526,34 @@ impl Terminal {
         Ok(borders.right.is_none() && ends.len() == 2 && link_lone_wrap(upper, lower, run, cols))
     }
 
+    /// Whether `row`, a wrapped diff row with the marker at `cells[marker]`, continues a
+    /// numbered line above it.
+    fn link_diff_line_starts_above(
+        &self,
+        row: u32,
+        cells: &[LinkRowCell],
+        marker: usize,
+        borders: LinkBorders,
+        cols: u16,
+    ) -> Result<bool, Error> {
+        for above in (row.saturating_sub(LINK_JOIN_MAX_ROWS as u32)..row).rev() {
+            let line = self.link_row_cells(above, cols)?;
+            let Some(span) = link_content_span(&line, borders) else {
+                break;
+            };
+            let Some(at) = (span.0..span.1).find(|at| line[*at].col == cells[marker].col) else {
+                break;
+            };
+            if line[at].text != cells[marker].text {
+                break;
+            }
+            if link_line_numbered(&line, span, at) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Rows `row` and `row + 1` inside the cell around `col`, with a diff gutter left
     /// out. None when they do not share that cell or one of them is empty.
     fn link_row_pair(
@@ -1553,6 +1581,22 @@ impl Terminal {
             return Ok(None);
         };
         let gutter = link_gutter(&upper, upper_span, &lower, lower_span);
+        // Two marked rows are two lines of the diff unless the line numbers say the lower
+        // one is the rest of the upper.
+        if let Some((upper_marker, lower_marker)) = gutter {
+            if link_line_numbered(&lower, lower_span, lower_marker)
+                || !(link_line_numbered(&upper, upper_span, upper_marker)
+                    || self.link_diff_line_starts_above(
+                        row,
+                        &upper,
+                        upper_marker,
+                        borders,
+                        cols,
+                    )?)
+            {
+                return Ok(None);
+            }
+        }
         if let Some((upper_marker, lower_marker)) = gutter {
             upper_span.0 = upper_marker + 1;
             while upper_span.0 < upper_span.1 && is_blank_cell(&upper[upper_span.0]) {
@@ -2839,6 +2883,13 @@ fn link_gutter(
         && lower_at + 1 < lower_span.1
         && !is_blank_cell(&lower[lower_at + 1]))
     .then_some((upper_at, lower_at))
+}
+
+/// Whether a line number precedes the diff marker at `cells[marker]`.
+fn link_line_numbered(cells: &[LinkRowCell], span: (usize, usize), marker: usize) -> bool {
+    cells[span.0..marker]
+        .iter()
+        .any(|c| c.text.chars().any(|c| c.is_ascii_digit()))
 }
 
 /// A URL alone in its two-row block, wrapped a padding short of the pane edge: no
