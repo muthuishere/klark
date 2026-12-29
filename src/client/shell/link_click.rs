@@ -262,14 +262,13 @@ fn local_link(
             start = last;
         }
         // The head may be scrolled off the top; only the server can tell.
-        if !found
-            && !(scrolled_past
-                && line.starts_segment(&start)
-                && guard.iter().any(|(_, row, _)| *row == 0)
-                && current
-                    .text(token.clone())
-                    .contains(['/', '?', '=', '&', '#', '%']))
-        {
+        let head_may_be_above = scrolled_past
+            && line.starts_segment(&start)
+            && guard.iter().any(|(_, row, _)| *row == 0)
+            && current
+                .text(token.clone())
+                .contains(['/', '?', '=', '&', '#', '%']);
+        if !(found || head_may_be_above) {
             return None;
         }
     }
