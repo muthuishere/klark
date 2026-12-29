@@ -12,7 +12,7 @@ Klark runs coding agents in panes, grouped into workspaces and worktrees. Works 
 | the person wants | run |
 |---|---|
 | see agents / find one for a repo, branch or task | `klark msg ls --local` / `klark agent find "<words>"` |
-| **create** an agent for a task | the three steps below |
+| **create** an agent for a task | the two steps below |
 | **go to** an agent or its worktree | `klark agent focus <name>` |
 | go to a worktree with no agent, or a closed one | `klark worktree open --cwd <repo> --branch <branch> --focus` |
 | **rename** an agent / its sidebar label | `klark agent rename <old> <new>` / `klark workspace rename <workspace id> "<label>"` |
@@ -28,13 +28,13 @@ Agent names: lowercase letters, digits, `-` and `_`, starting with a letter, at 
 
 ## Create an agent
 
-1. `klark agent find "<repo or task>"`. Something live fits: message it instead. `not_found`, or the person asked for a new one: go on.
-2. `klark worktree create --cwd <repo root> --branch <kind>/<slug> --label "<slug>" --agent <kind> --no-focus`
-   `<kind>` is what the person named (`claude`, `codex`, `grok`, `agy` for Google, ...). The agent is named after the label. Use `--focus` if they want to go there.
-3. `klark msg send <slug> "<the whole task, and what to report back>"`. It can answer you directly.
+1. `klark agent find "<repo or task>"`. If something live fits, message it instead, unless the person asked for a new one.
+2. `klark worktree create --cwd <repo root> --branch <kind>/<slug> --label "<slug>" --agent <kind> --no-focus --prompt "<the whole task, and what to report back>"`
+   `<kind>` is what the person named (`claude`, `codex`, `grok`, `agy` for Google, ...). The agent is named after the label. A long task: `--prompt-file <file>`. `--focus` takes them there.
 
-If klark says the agent is waiting on a startup prompt, tell the person: `klark agent focus <slug>`. Don't answer a trust question for them.
-A project that doesn't exist yet, a folder without git, or a helper on this same checkout: `references/create.md`.
+Running it again is safe: same worktree and agent, no second task.
+If klark says the agent waits on a startup prompt, tell the person: `klark agent focus <slug>`. The task goes out once they answer. Don't answer a trust question yourself.
+A new project, a folder without git, or a helper on this checkout: `references/create.md`.
 
 ## Text that klark types to you
 
@@ -52,11 +52,11 @@ A project that doesn't exist yet, a folder without git, or a helper on this same
 - Message only agents, never a plain shell or editor. Don't answer another agent's dialog.
 - Use `--no-focus` unless the person wants to go there.
 - "Worktree" means `klark worktree`, never `git worktree add`.
-- Close or remove only what you created or were asked to. Add `--force` or `--trust-repository` only when the person says so.
+- Close or remove only what you created or were asked to. Add `--force`, `--trust` or `--trust-repository` only when the person says so.
 - Never run bare `klark`, `klark server stop`, or kill klark: live agents run in it.
 - Start a feed only when the person asks for one.
 - No secrets or tokens in messages, commands or output.
-- An error names its fix. If it doesn't, then use `<command> --help`.
+- An error names its fix; if not, use `<command> --help`.
 
 ## Less common: read only the one file you need
 
