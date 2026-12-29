@@ -3,15 +3,24 @@
 ## Unreleased
 
 ### Added
+- `klark worktree create --agent KIND --prompt "<task>"` (or `--prompt-file <file>`, `-` for stdin) creates the worktree and the agent and hands over the task in one command. `klark agent start` takes the same two flags. `--name` names the agent.
+- Running `klark worktree create` again is safe: it returns the existing worktree and agent, says when the task was sent, and never sends it twice. `--if-exists error` fails instead. A different task for that agent is refused with the command that sends it.
+- `[agents] auto_trust = "known"` (default; also `"off"` and `"all"`) and `--trust` for one launch: klark answers the folder trust prompt of Claude, Codex and Antigravity, then sends the task. `known` covers a git worktree of a repository that agent already trusts and a new folder klark made; everything else waits for you, and running the same command again with `--trust` answers it. In a worktree, the agent then trusts the whole repository.
+- `klark workspace create --new-folder <path>` makes a new empty folder and opens a workspace in it. It fails when the folder exists.
+- `klark agent get` shows `startup_task` (`held`, `sent`, `failed`), `trust_pending` and `trust_answered`.
 - Hub keyboard shortcuts: Cmd/Ctrl+K jumps to any agent by name, machine or folder (the ones that need you first); `j`/`k` or Alt+Down/Up go to the next or previous agent in the list; `n` to the next one that needs you; `/` to the message box and Esc out of it; `t` switches chat and terminal; `?` lists the keys (also in the account menu), where single-letter keys can be switched off. The live terminal keeps its keys, and typing in a box is left alone.
 
 ### Changed
+- Starting an agent goes on as soon as the shell and the agent are ready instead of after fixed waits: Claude from about 6.9 s to 1.7 s, Codex from about 7.4 s to 2 s (E-14).
+- Input for an agent that is still starting (typing, `agent prompt`, `klark msg`) is kept and delivered in order when it is ready, instead of being refused as busy or lost.
+- The klark agent skill is shorter (900 words) and creates an agent with its task in one command.
 - Hub: going back to an agent already opened shows its chat at once, and only the new rows are fetched (the last 20 chats are kept in memory, forgotten at sign-out). The pane event stream takes an optional `after=<row id>`, so opening a chat no longer sends it twice.
 - Hub: a message you send shows immediately, marked "sending…", until the transcript has it (after 30 s: "sent, not in the chat yet", as when the agent is busy). Chats read off the screen (older machines) are unchanged.
 - Hub: a hidden tab stops polling machines and catches up when shown; an unchanged machine tree no longer redraws the page.
 - `@muthuishere/klark-hub-ui`: `Transport` gains optional `resumes` and `events(..., { after })`; new `clearChatCache`, and `Sidebar searchKey={false}` for a host that owns Cmd/Ctrl+K. The sidebar's key hint says Ctrl K outside macOS.
 
 ### Fixed
+- `klark server reload-config` applies the `[agents]` section. It used to put `close_idle_after` and `keep_closed` back to their defaults, and `klark config check` called the section unknown.
 - Hub: a chat that reached 2,000 rows stopped showing anything new, even after a reload. It now keeps the latest 2,000 and goes on.
 - Hub: when a message does not reach the machine, Enter is no longer pressed in the pane anyway.
 - Clicking a link works in a pane that keeps printing (an agent spinner or timer). Output elsewhere in the pane no longer drops the underline or the click, and an activation that loses a race with new output is retried while the clicked cells still read the same.

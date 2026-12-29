@@ -1,7 +1,7 @@
 //! Answers the folder trust prompt of an agent klark is starting, when
 //! `agent_trust` allows it. Only for a pending launch, for one dialog, never
 //! after anything else was written to the pane, and only by reading: one key,
-//! then the screen again.
+//! then the screen again. Only a new start with `--trust` begins anew.
 //!
 //! Claude builds its dialog twice: about 150 ms after it is first drawn the
 //! marker is back on "No, exit", and an Enter in between is lost or taken for

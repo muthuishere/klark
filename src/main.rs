@@ -142,6 +142,16 @@ const DEFAULT_CONFIG: &str = r##"# klark configuration
 # Render pane images in Kitty graphics-compatible outer terminals.
 # kitty_graphics = true
 
+[agents]
+# When klark answers an agent's "do you trust this folder?" prompt for you:
+# "known" for a git worktree of a repository that agent already trusts and for a
+# new folder klark made, "off" for never, "all" for any folder. --trust on
+# "klark worktree create" and "klark agent start" answers it for one launch.
+# auto_trust = "known"
+
+# Close agents that have been idle this long, e.g. "3h". Off by default.
+# close_idle_after = ""
+
 [update]
 # Update channel used by background version checks and `klark update`.
 # Stable builds default to "stable". Windows preview builds default to "preview"

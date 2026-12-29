@@ -19,13 +19,20 @@ import tempfile
 import time
 
 
-def private_env(root):
+def private_env(root, answer_trust=False):
     drop = ("KLARK_", "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CLAUDE_EFFORT")
     env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
     env["XDG_CONFIG_HOME"] = os.path.join(root, "config")
     env["XDG_STATE_HOME"] = os.path.join(root, "state")
     # A starting klark installs its bundled skill into the real home folder.
     env["KLARK_NO_SKILL_INSTALL"] = "1"
+    # A background update would replace the build being measured.
+    folder = os.path.join(root, "config", "klark")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "config.toml"), "w") as config:
+        config.write("[update]\nversion_check = false\nmanifest_check = false\n")
+        if not answer_trust:
+            config.write('[agents]\nauto_trust = "off"\n')
     return env
 
 
@@ -35,6 +42,8 @@ def main():
     ap.add_argument("--repo", required=True)
     ap.add_argument("--agents", default="claude,codex,agy")
     ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--answer-trust", action="store_true",
+                    help="let klark answer trust prompts; the agent then saves the folder in its own settings")
     ap.add_argument("--json")
     ap.add_argument("--extra", default="", help="extra worktree create arguments")
     args = ap.parse_args()
@@ -42,9 +51,9 @@ def main():
     klark = os.path.abspath(args.klark)
     # Short path: a unix socket path is limited to about 100 bytes.
     root = tempfile.mkdtemp(prefix="kb-", dir="/tmp")
-    env = private_env(root)
+    env = private_env(root, args.answer_trust)
     config = os.path.join(root, "config", "klark")
-    os.makedirs(config)
+    os.makedirs(config, exist_ok=True)
     os.makedirs(os.path.join(root, "state"))
 
     def run(*cmd):

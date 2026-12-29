@@ -230,9 +230,9 @@ impl App {
         let key = record_key(checkout);
         let mut agents = Vec::new();
         for (ws_idx, workspace) in self.state.workspaces.iter().enumerate() {
-            if !workspace
+            if workspace
                 .worktree_space()
-                .is_some_and(|space| record_key(&space.checkout_path) == key)
+                .is_none_or(|space| record_key(&space.checkout_path) != key)
             {
                 continue;
             }
