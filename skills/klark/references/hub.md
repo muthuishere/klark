@@ -1,6 +1,6 @@
 # Klark: hub, exposing, sharing and files
 
-Part of the klark skill; the rules in `SKILL.md` (KLARK_ENV check, safety) apply. Error messages: `messaging.md`, "When it fails".
+Part of the klark skill; the rules in `SKILL.md` (KLARK_ENV check, safety) apply. Error messages: `errors.md`.
 
 ## Linking to a hub (`klark hub`)
 
@@ -60,3 +60,7 @@ Needs `klark expose` running with a hub (`KLARK_HUB_URL`, `KLARK_HUB_TOKEN`). Ma
 ## Links to files
 
 `klark link <file>...` prints a hub viewer link per file (code, markdown, images, PDF, with download); nothing is uploaded. `klark offer <path>` puts a file on the pane's hub page as a download.
+
+## Files
+
+Inside a klark pane, the person may be reading you through klarkhub. Whenever you show, list, create or are asked to send a file, write its full absolute path on its own (for example `/Users/me/Downloads/ganesha-speech.mp3`). The hub makes that path a link that opens the file viewer and downloads it from this machine (up to 10 MB). Do not shorten it to `~/…` or a bare file name, and do not route it through another channel (email, chat bots) unless asked. When the person asks for a link, or may be reading elsewhere (phone, chat), run `klark link <file>...` and paste the links it prints: each opens the hub's viewer (code, markdown, images, PDF) with a download button; nothing is uploaded. For a file the person should get right away as a download on the pane page, run `klark offer <path>`.
