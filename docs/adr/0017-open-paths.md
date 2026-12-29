@@ -22,7 +22,10 @@ the readings of the text under the pointer (quoted, with `:line:column`,
 `~`, `file://`, OSC 8 `file://` links) against the pane's foreground directory,
 and keeps the first that exists. The line is copied on the app loop; every stat
 runs on its own thread with a two second deadline, and at most four lookups may
-be stuck at once. Network share paths (`\\\\host\\share`) are never looked up.
+be stuck at once. Text never leads to a network share path (`\\\\host\\share`): on
+Windows either slash counts, as do the `\\\\?\\` and `\\\\.\\` prefixes, `file://` links that
+decode to any of these and `~` followed by one. The one exception is a relative
+name read from a pane whose folder is already on that share.
 
 **Stats happen only for a click, a menu, or a pointer that has rested** for
 150 ms. Nothing on the render or PTY paths looks at the filesystem.
@@ -32,6 +35,13 @@ drags as before; a release where it started asks to open. An app that reads the
 mouse keeps its clicks, and the pane's right-click menu is the way in there. Web
 links keep winning: where the client thinks a click may be on one, a path is
 opened only after the server has said it is not.
+
+**A click waits out the double-click window.** A path opens 350 ms after the
+press, the window in which a second press selects a word; the time the server
+spent looking counts towards it. A second press, a drag, a key, the wheel, an
+overlay or changed cells call it off, so a double-click selects and opens
+nothing. Folder tabs and `system` mode wait the same way. Choosing Preview from
+the menu does not wait.
 
 **The preview is a program, `klark preview`, run in the popup pane.** It runs
 where the file is, so it works for remote machines, and images use the Kitty
@@ -64,7 +74,6 @@ other three, and writing decoders is not worth it. It is pure Rust.
   already type in the panes.
 - A click on a name that exists opens it, including a word such as `docs` in
   prose when the folder is there. `path_clicks = "off"` turns this off.
-- The first click of a double-click has already opened a path; the second is not
-  treated as another click.
+- A click opens 350 ms after the press, not at once (see above).
 - Unquoted names with spaces, and paths a program broke over lines itself
   (not soft-wrapped), are not recognised.

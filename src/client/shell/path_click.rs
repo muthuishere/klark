@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use super::link_click::PaneCells;
+use super::state::DOUBLE_CLICK_WINDOW;
 use super::*;
 use crate::api::schema::{
     Method, PaneLinkActivateParams, PaneLinkRegion, PanePathKind, PanePathOpenParams,
@@ -15,6 +16,9 @@ use crate::config::PathClicksConfig;
 use crate::protocol::SurfaceRect;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
+/// How long a click waits before its path opens, so that the second press of a double-click
+/// can still call it off: the double-click window itself, counted from the press.
+const OPEN_DELAY: Duration = DOUBLE_CLICK_WINDOW;
 /// How long the pointer rests on a cell before the server is asked about it.
 const HOVER_REST: Duration = Duration::from_millis(150);
 const RESOLVE_METHOD: &str = "pane.path.resolve";
@@ -54,14 +58,29 @@ pub(super) struct PathHover {
 #[derive(Debug)]
 pub(super) enum PathIntent {
     Hover,
-    /// A click; dropped when a later press moved the serial on.
-    Open(u64),
+    /// A click; dropped when a later press, key or wheel moved the serial on. `due` is when
+    /// it may open.
+    Open {
+        serial: u64,
+        due: Instant,
+    },
     Menu,
+}
+
+/// A clicked path the server has found, waiting out the double-click window.
+struct PathOpen {
+    point: PathPoint,
+    regions: Vec<PaneLinkRegion>,
+    target: PanePathTarget,
+    serial: u64,
+    due: Instant,
 }
 
 #[derive(Default)]
 pub(super) struct PathClicks {
-    press: Option<PathPoint>,
+    /// The pressed cell and when the button went down.
+    press: Option<(PathPoint, Instant)>,
+    open: Option<PathOpen>,
     hover: Option<PathHover>,
     serial: u64,
     last_press: Option<ClientPaneClick>,
@@ -181,6 +200,14 @@ impl ClientShellState {
         on_web_link: bool,
         outcome: &mut ClientShellInput,
     ) {
+        // Anything the hand does after a click, other than moving, calls its open off.
+        if !matches!(
+            mouse.kind,
+            MouseEventKind::Moved | MouseEventKind::Up(MouseButton::Left)
+        ) && !matches!(mouse.kind, MouseEventKind::Drag(MouseButton::Left) if self.path_clicks.press.is_some())
+        {
+            self.cancel_path_open();
+        }
         let screen = (mouse.column, mouse.row);
         let free = self.mode == ClientShellMode::Terminal
             && self.overlay.is_none()
@@ -192,9 +219,6 @@ impl ClientShellState {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 self.move_path_hover_away(outcome);
-                self.path_clicks.press = None;
-                // A newer press overrules a click still being looked up.
-                self.path_clicks.serial = self.path_clicks.serial.wrapping_add(1);
                 let click = self
                     .path_point(screen, false)
                     .filter(|_| free && !on_web_link && mouse.modifiers.is_empty());
@@ -216,7 +240,7 @@ impl ClientShellState {
                     .is_some_and(|previous| previous.is_double_click_for(&now));
                 self.path_clicks.last_press = Some(now);
                 if !repeated {
-                    self.path_clicks.press = Some(point);
+                    self.path_clicks.press = Some((point, Instant::now()));
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -224,22 +248,32 @@ impl ClientShellState {
                     .path_clicks
                     .press
                     .as_ref()
-                    .is_some_and(|press| press.screen() != screen)
+                    .is_some_and(|(press, _)| press.screen() != screen)
                 {
-                    self.path_clicks.press = None;
+                    self.cancel_path_open();
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                let Some(press) = self.path_clicks.press.take() else {
+                let Some((press, pressed_at)) = self.path_clicks.press.take() else {
                     return;
                 };
                 if free && press.screen() == screen {
-                    let serial = self.path_clicks.serial;
-                    self.request_path(press, PathIntent::Open(serial), outcome);
+                    let intent = PathIntent::Open {
+                        serial: self.path_clicks.serial,
+                        due: pressed_at + OPEN_DELAY,
+                    };
+                    self.request_path(press, intent, outcome);
                 }
             }
             _ => self.move_path_hover_away(outcome),
         }
+    }
+
+    /// Drops a click that has not opened yet: pressed, being looked up or waiting.
+    pub(super) fn cancel_path_open(&mut self) {
+        self.path_clicks.press = None;
+        self.path_clicks.open = None;
+        self.path_clicks.serial = self.path_clicks.serial.wrapping_add(1);
     }
 
     fn move_path_hover_away(&mut self, outcome: &mut ClientShellInput) {
@@ -268,14 +302,27 @@ impl ClientShellState {
         });
     }
 
-    /// When the client loop should next wake for a resting pointer.
-    pub(super) fn path_hover_deadline(&self) -> Option<Instant> {
+    fn path_hover_deadline(&self) -> Option<Instant> {
         self.path_clicks.hover.as_ref().and_then(|hover| hover.due)
     }
 
-    /// Asks about the cell the pointer has rested on.
-    pub(crate) fn tick_path_hover(&mut self, now: Instant) -> ClientShellInput {
+    /// When the client loop should next wake: for a resting pointer or a waiting click.
+    pub(super) fn path_deadline(&self) -> Option<Instant> {
+        self.path_clicks
+            .open
+            .as_ref()
+            .map(|open| open.due)
+            .into_iter()
+            .chain(self.path_hover_deadline())
+            .min()
+    }
+
+    /// Opens a click whose wait is over, and asks about the cell the pointer has rested on.
+    pub(crate) fn tick_path_clicks(&mut self, now: Instant) -> ClientShellInput {
         let mut outcome = ClientShellInput::default();
+        if let Some(open) = self.path_clicks.open.take_if(|open| open.due <= now) {
+            self.finish_path_open(open, &mut outcome);
+        }
         let rested = self.path_hover_deadline().is_some_and(|due| due <= now);
         let busy = self
             .pending_requests
@@ -346,17 +393,20 @@ impl ClientShellState {
                 hover.regions = regions;
                 (true, Vec::new())
             }
-            PathIntent::Open(serial) => {
-                let free = serial == self.path_clicks.serial
-                    && self.mode == ClientShellMode::Terminal
-                    && self.overlay.is_none()
-                    && self.popup_terminal_id.is_none();
-                if !free {
+            PathIntent::Open { serial, due } => {
+                if serial != self.path_clicks.serial {
                     return (false, Vec::new());
                 }
-                let mut outcome = ClientShellInput::default();
-                self.open_path(&point.pane_id, target, &mut outcome);
-                (outcome.repaint, outcome.actions)
+                self.path_clicks.open = Some(PathOpen {
+                    point,
+                    regions,
+                    target,
+                    serial,
+                    due,
+                });
+                // A slow lookup may have used the wait up already.
+                let mut outcome = self.tick_path_clicks(Instant::now());
+                (outcome.repaint, std::mem::take(&mut outcome.actions))
             }
             PathIntent::Menu => {
                 let Some(ClientShellOverlay::ContextMenu(menu)) = self.overlay.as_mut() else {
@@ -378,6 +428,19 @@ impl ClientShellState {
                 }
                 (true, Vec::new())
             }
+        }
+    }
+
+    /// Opens a waiting click, unless what it was made on has gone since.
+    fn finish_path_open(&mut self, open: PathOpen, outcome: &mut ClientShellInput) {
+        let free = open.serial == self.path_clicks.serial
+            && self.mode == ClientShellMode::Terminal
+            && self.overlay.is_none()
+            && self.popup_terminal_id.is_none()
+            && !self.popup_pending
+            && self.path_cells_unchanged(&open.point, &open.regions);
+        if free {
+            self.open_path(&open.point.pane_id, open.target, outcome);
         }
     }
 

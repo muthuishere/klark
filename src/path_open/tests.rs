@@ -172,3 +172,66 @@ fn a_fifo_is_classified_without_being_waited_on() {
     assert_eq!(classify(&path), Some((PanePathKind::Other, false)));
     assert!(sniff(&path).is_err());
 }
+
+/// The rule Windows applies, over text only, so that every system checks it.
+#[test]
+fn text_never_leads_windows_to_a_network_path() {
+    let cwd = Some(r"C:\work");
+    for text in [
+        r"\\host\share\f",
+        "//host/share/f",
+        r"/\host\share\f",
+        r"\/host\share\f",
+        r"\\?\C:\f",
+        r"\\?\UNC\host\share\f",
+        r"\\.\PhysicalDrive0",
+        "//./pipe/x",
+        r"\??\UNC\host\share",
+        r"~/\\host\share",
+        "~///host/share",
+        r"~\\\host",
+    ] {
+        assert!(!windows_may_look_up(text, text, cwd), "{text}");
+    }
+    for url in [
+        "file:////host/share/f",
+        "file:///%5C%5Chost/share/f",
+        "file:///%2F%5Chost/share",
+        "file:///%5C%5C%3F%5CC:/f",
+        "file://localhost//./pipe/x",
+    ] {
+        let decoded = file_url_path(url, None).unwrap();
+        assert!(!windows_may_look_up(&decoded, &decoded, cwd), "{url}");
+    }
+    // Anything that ends up on a share the pane is not on.
+    assert!(!windows_may_look_up("a.txt", r"\\host\share\a.txt", cwd));
+    assert!(!windows_may_look_up(
+        "~/a.txt",
+        r"\\nas\home\a.txt",
+        Some(r"\\nas\home")
+    ));
+    assert!(!windows_may_look_up(
+        "a",
+        r"\\other\share\a",
+        Some(r"\\host\share")
+    ));
+    // A name read from a folder on the share stays there.
+    let share = Some(r"\\Host\Share\dir");
+    assert!(windows_may_look_up(
+        "a.txt",
+        r"\\host\share\dir\a.txt",
+        share
+    ));
+    assert!(windows_may_look_up("/a.txt", "//host/share/a.txt", share));
+    assert!(windows_may_look_up("a", r"\\?\UNC\host\share\a", share));
+    for (text, full) in [
+        ("a.txt", r"C:\work\a.txt"),
+        (r"C:\x", r"C:\x"),
+        ("~/a", r"C:\Users\me\a"),
+    ] {
+        assert!(windows_may_look_up(text, full, cwd), "{text}");
+    }
+    assert!(on_the_same_share(r"\\host\share\a", r"\\HOST\share"));
+    assert!(!on_the_same_share(r"\\host\other\a", r"\\host\share"));
+    assert!(!on_the_same_share(r"C:\a", r"C:\"));
+}

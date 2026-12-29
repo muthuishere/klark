@@ -192,8 +192,8 @@ pub(crate) fn candidates(text: &str, at: usize) -> Vec<Candidate> {
     let mut out = Vec::new();
     for span in spans {
         push_candidate(&mut out, text, span, at);
-        // `"a file.rs":12` carries its line after the closing quote.
     }
+    // `"a file.rs":12` carries its line after the closing quote.
     if let Some(quoted) = quoted_around(text, at) {
         if let Some((line, column, _)) = line_suffix(&text[(quoted.end + 1).min(text.len())..]) {
             if let Some(first) = out.iter_mut().find(|c| c.range == quoted) {
@@ -247,6 +247,55 @@ pub(crate) fn file_url_path(url: &str, hostname: Option<&str>) -> Option<String>
     Some(path)
 }
 
+/// Where Windows would go for a path with two leading separators of either kind, or a
+/// `\??\` prefix: `server\share`, or the device or drive after `\\?\` and `\\.\`.
+fn network_root(path: &str) -> Option<String> {
+    let separator = |c: char| c == '/' || c == '\\';
+    let mut chars = path.chars();
+    let (first, second) = (chars.next()?, chars.next()?);
+    let rest = if separator(first) && separator(second) {
+        &path[2..]
+    } else if separator(first) && path[1..].starts_with("??") {
+        &path[1..]
+    } else {
+        return None;
+    };
+    let mut parts = rest.split(separator);
+    let head = parts.next().unwrap_or_default();
+    let next = parts.next().unwrap_or_default();
+    let root = match head {
+        "?" | "." | "??" if next.eq_ignore_ascii_case("UNC") => format!(
+            "{}\\{}",
+            parts.next().unwrap_or_default(),
+            parts.next().unwrap_or_default()
+        ),
+        _ => format!("{head}\\{next}"),
+    };
+    Some(root.to_lowercase())
+}
+
+/// Whether Windows may look up `full`, which `text` named from the folder `cwd`. Looking a
+/// network path up sends the user's credentials to its host, so text never leads to one:
+/// only a name read from a pane that is already on that share does.
+pub(crate) fn windows_may_look_up(text: &str, full: &str, cwd: Option<&str>) -> bool {
+    // `~///host` and `~/\\host` would replace the home folder instead of extending it.
+    let past_home = text
+        .strip_prefix('~')
+        .and_then(|rest| rest.strip_prefix(['/', '\\']));
+    if past_home.is_some_and(|rest| rest.starts_with(['/', '\\'])) || network_root(text).is_some() {
+        return false;
+    }
+    match network_root(full) {
+        None => true,
+        Some(root) => !text.starts_with('~') && cwd.and_then(network_root) == Some(root),
+    }
+}
+
+/// Whether `path`, written in full, is on the network share that `cwd` is already on.
+pub(crate) fn on_the_same_share(path: &str, cwd: &str) -> bool {
+    network_root(path).is_some_and(|root| network_root(cwd) == Some(root))
+}
+
 /// The absolute path a candidate names, seen from a pane whose directory is `cwd`.
 /// Network share paths are refused: merely looking one up sends credentials to its host.
 pub(crate) fn expand(
@@ -263,9 +312,6 @@ pub(crate) fn expand(
     if text.is_empty() || text.contains('\0') || text.starts_with("\\\\") {
         return None;
     }
-    if cfg!(windows) && text.starts_with("//") {
-        return None;
-    }
     let path = if text == "~" {
         home?.to_path_buf()
     } else if let Some(rest) = text.strip_prefix("~/") {
@@ -273,11 +319,16 @@ pub(crate) fn expand(
     } else {
         PathBuf::from(&text)
     };
-    if path.is_absolute() {
-        Some(path)
+    let path = if path.is_absolute() {
+        path
     } else {
-        Some(cwd?.join(path))
+        cwd?.join(path)
+    };
+    let cwd = cwd.map(Path::to_string_lossy);
+    if cfg!(windows) && !windows_may_look_up(&text, &path.to_string_lossy(), cwd.as_deref()) {
+        return None;
     }
+    Some(path)
 }
 
 /// The image format a file starts like, among those the preview draws.

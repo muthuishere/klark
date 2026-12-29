@@ -2,7 +2,8 @@ use super::*;
 use crate::api::schema::{Method, PanePathKind, PanePathTarget, ResponseResult};
 use crate::config::PathClicksConfig;
 
-const METHODS: [&str; 5] = [
+const METHODS: [&str; 6] = [
+    "pane.selection.read",
     "pane.link.resolve",
     "pane.link.activate",
     "pane.path.resolve",
@@ -96,7 +97,7 @@ fn target(kind: PanePathKind, openable: bool) -> PanePathTarget {
 }
 
 /// Answers with the path in columns 4 to 11.
-fn answer(
+fn answer_now(
     state: &mut ClientShellState,
     id: &str,
     target: PanePathTarget,
@@ -115,6 +116,18 @@ fn answer(
     )
 }
 
+/// Answers, then lets the double-click window pass.
+fn answer(
+    state: &mut ClientShellState,
+    id: &str,
+    target: PanePathTarget,
+) -> (bool, Vec<ClientShellAction>) {
+    let (repaint, mut actions) = answer_now(state, id, target);
+    let later = state.tick_path_clicks(std::time::Instant::now() + DOUBLE_CLICK);
+    actions.extend(later.actions);
+    (repaint || later.repaint, actions)
+}
+
 fn method(actions: &[ClientShellAction]) -> Method {
     match actions {
         [ClientShellAction::Endpoint { request, .. }] => request.method.clone(),
@@ -123,6 +136,8 @@ fn method(actions: &[ClientShellAction]) -> Method {
 }
 
 const TEXT: &str = "see notes.md here";
+
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(350);
 
 #[test]
 fn a_click_opens_on_release_in_a_preview() {
@@ -236,12 +251,12 @@ fn a_resting_pointer_underlines_a_path() {
     let mut state = state(TEXT);
     let moved = send(&mut state, MouseEventKind::Moved, 6);
     assert_eq!(path_request(&moved), None, "not before the pointer rests");
-    let early = state.tick_path_hover(std::time::Instant::now());
+    let early = state.tick_path_clicks(std::time::Instant::now());
     assert_eq!(path_request(&early), None);
     // The web link lookup for the same cell has answered.
     state.pending_requests.clear();
     let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    let id = path_request(&state.tick_path_hover(later)).expect("rested");
+    let id = path_request(&state.tick_path_clicks(later)).expect("rested");
     let (repaint, actions) = answer(&mut state, &id, target(PanePathKind::File, true));
     assert!(repaint && actions.is_empty());
     let frame = state.compose(106, 20).unwrap();
@@ -316,4 +331,71 @@ fn a_path_the_link_lookup_turned_down_still_opens() {
     };
     let replayed = state.replay_mouse_events(events.clone());
     assert!(path_request(&replayed).is_some());
+}
+
+#[test]
+fn a_single_click_opens_only_after_the_double_click_window() {
+    let mut state = state(TEXT);
+    let before = std::time::Instant::now();
+    let id = click(&mut state, 6).unwrap();
+    let (_, actions) = answer_now(&mut state, &id, target(PanePathKind::File, true));
+    assert!(actions.is_empty(), "not opened at once");
+    let due = state.path_deadline().expect("the loop is woken for it");
+    assert!(due >= before + DOUBLE_CLICK);
+    assert!(state.timer_delay(due) == std::time::Duration::ZERO);
+    let early = state.tick_path_clicks(before + DOUBLE_CLICK / 2);
+    assert!(early.actions.is_empty());
+    let opened = state.tick_path_clicks(due);
+    assert!(matches!(
+        &requests(&opened)[..],
+        [(_, Method::PanePathOpen(_))]
+    ));
+    assert_eq!(state.path_deadline(), None);
+}
+
+#[test]
+fn a_double_click_selects_the_word_and_opens_nothing() {
+    let mut state = state(TEXT);
+    let id = click(&mut state, 6).unwrap();
+    let (_, actions) = answer_now(&mut state, &id, target(PanePathKind::File, true));
+    assert!(actions.is_empty());
+    let second = send(&mut state, MouseEventKind::Down(MouseButton::Left), 6);
+    assert!(
+        state.word_selection_gesture.is_some(),
+        "the word is selected"
+    );
+    assert_eq!(path_request(&second), None);
+    let up = send(&mut state, MouseEventKind::Up(MouseButton::Left), 6);
+    assert_eq!(path_request(&up), None);
+    let later = state.tick_path_clicks(std::time::Instant::now() + DOUBLE_CLICK);
+    assert!(later.actions.is_empty());
+}
+
+#[test]
+fn a_key_or_the_wheel_calls_a_waiting_click_off() {
+    let key = |state: &mut ClientShellState| {
+        state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+            crossterm::event::KeyCode::Char('x'),
+            KeyModifiers::empty(),
+        ))]);
+    };
+    let wheel = |state: &mut ClientShellState| {
+        send(state, MouseEventKind::ScrollUp, 6);
+    };
+    for input in [&key as &dyn Fn(&mut ClientShellState), &wheel] {
+        // While the server is still looking, and while the click waits.
+        for answered_first in [false, true] {
+            let mut state = state(TEXT);
+            let id = click(&mut state, 6).unwrap();
+            if answered_first {
+                answer_now(&mut state, &id, target(PanePathKind::File, true));
+                input(&mut state);
+            } else {
+                input(&mut state);
+                answer_now(&mut state, &id, target(PanePathKind::File, true));
+            }
+            let later = state.tick_path_clicks(std::time::Instant::now() + DOUBLE_CLICK);
+            assert!(later.actions.is_empty(), "answered first: {answered_first}");
+        }
+    }
 }

@@ -859,10 +859,13 @@ pub(super) struct ClientPaneClick {
     pub(super) at: std::time::Instant,
 }
 
+/// Two presses on a pane cell this close together are a double-click.
+pub(super) const DOUBLE_CLICK_WINDOW: std::time::Duration = std::time::Duration::from_millis(350);
+
 impl ClientPaneClick {
     pub(super) fn is_double_click_for(&self, next: &Self) -> bool {
         self.pane_id == next.pane_id
-            && next.at.duration_since(self.at) <= std::time::Duration::from_millis(350)
+            && next.at.duration_since(self.at) <= DOUBLE_CLICK_WINDOW
             && self.viewport_row.abs_diff(next.viewport_row) <= 1
             && self.col.abs_diff(next.col) <= 1
     }
@@ -2009,7 +2012,7 @@ impl ClientShellState {
         self.selection_autoscroll_deadline
             .into_iter()
             .chain(self.selection_repaint_deadline)
-            .chain(self.path_hover_deadline())
+            .chain(self.path_deadline())
             .min()
             .map(|deadline| deadline.saturating_duration_since(now).min(default))
             .unwrap_or(default)

@@ -87,12 +87,23 @@ pub(crate) fn run(args: &[String]) -> ! {
     let home =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
     let hostname = crate::platform::hostname();
-    let Some(path) = crate::path_open::expand(
-        &options.path,
-        cwd.as_deref(),
-        home.as_deref(),
-        hostname.as_deref(),
-    ) else {
+    // A full path on the share this program already runs on (the popup of a pane there)
+    // reaches no new host.
+    let same_share = cfg!(windows)
+        && cwd.as_deref().is_some_and(|cwd| {
+            crate::path_open::on_the_same_share(&options.path, &cwd.to_string_lossy())
+        });
+    let found = if same_share {
+        Some(PathBuf::from(&options.path))
+    } else {
+        crate::path_open::expand(
+            &options.path,
+            cwd.as_deref(),
+            home.as_deref(),
+            hostname.as_deref(),
+        )
+    };
+    let Some(path) = found else {
         eprintln!("klark preview: cannot read that path");
         std::process::exit(1);
     };

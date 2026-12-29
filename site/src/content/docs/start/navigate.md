@@ -138,6 +138,10 @@ never for programs, scripts, app bundles or files with the execute bit. Files
 over 10 MB, pictures over 40 megapixels and files that look like credentials are
 not shown.
 
+A path opens a third of a second after the click, so that a double-click can
+still select the word under it and open nothing; typing, scrolling or dragging
+in that moment calls the open off too.
+
 A drag that starts on a path selects text as usual. A program that uses the
 mouse itself (`vim`, `lazygit`) keeps its clicks: right-click the path there to
 preview it, copy it or show it in the file manager.
