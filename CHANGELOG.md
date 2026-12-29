@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Hub keyboard shortcuts: Cmd/Ctrl+K jumps to any agent by name, machine or folder (the ones that need you first); `j`/`k` or Alt+Down/Up go to the next or previous agent in the list; `n` to the next one that needs you; `/` to the message box and Esc out of it; `t` switches chat and terminal; `?` lists the keys (also in the account menu), where single-letter keys can be switched off. The live terminal keeps its keys, and typing in a box is left alone.
+
+### Changed
+- Hub: going back to an agent already opened shows its chat at once, and only the new rows are fetched (the last 20 chats are kept in memory, forgotten at sign-out). The pane event stream takes an optional `after=<row id>`, so opening a chat no longer sends it twice.
+- Hub: a message you send shows immediately, marked "sending…", until the transcript has it.
+- Hub: a hidden tab stops polling machines and catches up when shown; an unchanged machine tree no longer redraws the page.
+- `@muthuishere/klark-hub-ui`: `Transport` gains optional `resumes` and `events(..., { after })`; new `clearChatCache`, and `Sidebar searchKey={false}` for a host that owns Cmd/Ctrl+K. The sidebar's key hint says Ctrl K outside macOS.
+
+### Fixed
+- Hub: when a message does not reach the machine, Enter is no longer pressed in the pane anyway.
+
 ## 0.14.0
 
 ### Added
