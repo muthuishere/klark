@@ -1,6 +1,7 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HubPane } from '../src/components/HubPane';
+import { useChat } from '../src/useChat';
 import { clearChatCache } from '../src/chatCache';
 import { httpTransport, type EventHandlers, type Transport } from '../src/transport';
 import type { ChatItem, PaneInfo } from '../src/types';
@@ -59,6 +60,23 @@ describe('a chat seen before', () => {
   });
 });
 
+describe('the chat and terminal toggle', () => {
+  beforeEach(() => { clearChatCache(); sessionStorage.clear(); });
+  it.each([true, false])('keeps the chat shown and does not fetch it again (resumes: %s)', async (resumes) => {
+    const { t, log, streams } = fake();
+    t.resumes = resumes;
+    const Probe = ({ frames }: { frames: boolean }) => { const c = useChat(t, 'mac', 'a', frames); return <div>{c.items.map((i) => i.text).join()}|{c.blocked?.question}</div>; };
+    const v = render(<Probe frames={false} />);
+    await screen.findByText(/history of a/);
+    await waitFor(() => expect(streams.a).toBeDefined());
+    act(() => streams.a.chat?.({ rows: [], source: 'jsonl', blocked: { question: 'allow?' } }));
+    v.rerender(<Probe frames />);
+    expect(screen.getByText('history of a|allow?')).toBeInTheDocument();
+    expect(log.chat).toEqual(['a']);
+    expect(log.after).toHaveLength(2);
+  });
+});
+
 describe('sending', () => {
   beforeEach(() => { clearChatCache(); sessionStorage.clear(); });
 
@@ -74,6 +92,33 @@ describe('sending', () => {
     streams.a.chat?.({ rows: [row('a9', 'ship it', 'user')], source: 'jsonl' });
     await waitFor(() => expect(screen.queryByText('sending…')).toBeNull());
     expect(screen.getAllByText('ship it')).toHaveLength(1);
+  });
+
+  it('keeps a message a busy agent has not logged yet, and says so', async () => {
+    const { t, streams } = fake();
+    render(pane(t, 'a'));
+    await screen.findByText('history of a');
+    await waitFor(() => expect(streams.a).toBeDefined());
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByRole('textbox'), 'later{enter}');
+    await act(() => vi.advanceTimersByTimeAsync(31000));
+    expect(screen.getByText('sent, not in the chat yet')).toBeInTheDocument();
+    expect(screen.getByText('later')).toBeInTheDocument();
+    act(() => streams.a.chat?.({ rows: [row('a9', 'later', 'user')], source: 'jsonl' }));
+    vi.useRealTimers();
+    await waitFor(() => expect(screen.queryByText('sent, not in the chat yet')).toBeNull());
+    expect(screen.getAllByText('later')).toHaveLength(1);
+  });
+
+  it('adds no bubble of its own to a chat read off the screen', async () => {
+    const { t, log } = fake();
+    t.getChat = async () => ({ rows: [row('s1', 'on screen')], source: 'screen' });
+    render(pane(t, 'a'));
+    await screen.findByText('on screen');
+    await userEvent.type(screen.getByRole('textbox'), 'hi{enter}');
+    await waitFor(() => expect(log.typed).toEqual(['hi', 'enter']));
+    expect(screen.queryByText('sending…')).toBeNull();
   });
 
   it('takes the message back, and presses nothing, when it did not arrive', async () => {

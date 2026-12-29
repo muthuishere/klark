@@ -71,7 +71,8 @@ function sizeLabel(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const PENDING_MS = 30000;
+const LATE_MS = 30000;
+const GIVE_UP_MS = 10 * 60000;
 let pendingSeq = 0;
 interface Pending { pane: string; at: number; want: string; seen: Set<string>; item: ChatItem }
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -123,7 +124,11 @@ export function HubPane({
   }, [chat.items, paneKey]);
   useEffect(() => {
     if (!pending.length) return;
-    const t = setTimeout(() => setPending((cur) => cur.filter((p) => Date.now() - p.at < PENDING_MS)), PENDING_MS - (Date.now() - pending[0].at) + 50);
+    // An agent that is busy logs a message only when it takes it up: say so, keep it, give up much later.
+    const due = Math.min(...pending.map((p) => p.at + (p.item.pending === 'late' ? GIVE_UP_MS : LATE_MS)));
+    const t = setTimeout(() => setPending((cur) => cur
+      .filter((p) => Date.now() - p.at < GIVE_UP_MS)
+      .map((p) => (p.item.pending !== 'late' && Date.now() - p.at >= LATE_MS ? { ...p, item: { ...p.item, id: p.item.id + '-late', pending: 'late' as const } } : p))), Math.max(0, due - Date.now()) + 50);
     return () => clearTimeout(t);
   }, [pending]);
   const agent = info ? paneAgent(info) : '';
@@ -142,7 +147,8 @@ export function HubPane({
     setAttachments([]);
     if (!full) return;
     let id = '';
-    if (view === 'chat' && !full.startsWith('/')) {
+    // A chat read off the screen has no stable rows to hand over to, so it shows only what the screen shows.
+    if (view === 'chat' && chat.source !== 'screen' && !full.startsWith('/')) {
       id = 'pending-' + ++pendingSeq;
       const p: Pending = { pane: paneKey, at: Date.now(), want: squash(text || full), seen: new Set(chat.items.map((i) => i.id)), item: { id, role: 'user', kind: 'user', text: full, pending: true } };
       setPending((cur) => [...cur, p]);
@@ -151,7 +157,7 @@ export function HubPane({
     try {
       await transport.input(machine, pane, full);
     } catch (e) {
-      setPending((cur) => cur.filter((p) => p.item.id !== id));
+      setPending((cur) => cur.filter((p) => !id || (p.item.id !== id && p.item.id !== id + '-late')));
       notSent(e as Error);
       return; // never press Enter on text that did not arrive
     }

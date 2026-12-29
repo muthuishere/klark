@@ -9,6 +9,8 @@ import type { Blocked, ChatItem, ChatPayload, Offer } from './types';
 export interface ChatData {
   items: ChatItem[]; offers: Offer[]; loading: boolean; error: string | null; live: SseState;
   size: { cols: number; rows: number }; blocked: Blocked | null; reload: () => Promise<void>;
+  /** Where the rows come from: the agent's log (`jsonl`), else its screen (`screen`); "" until known. */
+  source?: string;
 }
 
 /** How long a cached chat waits for the stream before it is fetched too (a proxy may hold the stream back). */
@@ -31,6 +33,7 @@ export function useChat(transport: Transport, machine: string, agent: string, fr
   const [held, setHeld] = useState<State>(initial);
   const state = held.key === key ? held : initial(); // never another agent's rows, not even for one frame
   const [live, setLive] = useState<SseState>('connecting');
+  const shown = useRef<{ transport: Transport; key: string }>(); // the agent the stream was last opened for
   const [size, setSize] = useState({ cols: 120, rows: 40 });
   const current = useRef(key);
   current.current = key;
@@ -63,11 +66,14 @@ export function useChat(transport: Transport, machine: string, agent: string, fr
 
   useEffect(() => {
     const cached = transport.resumes ? peekChat(transport, key) : undefined;
+    // The same agent again (the terminal was toggled): only the stream is reopened; what is shown stays.
+    const same = shown.current?.transport === transport && shown.current.key === key;
+    shown.current = { transport, key };
     let dead = false;
     let close: (() => void) | undefined;
     let fallback: ReturnType<typeof setTimeout> | undefined;
     let first = true; // the first event of a connection says what the chat is now
-    setHeld(initial());
+    if (!same) setHeld(initial());
     const after = () => {
       const c = peekChat(transport, key);
       return c?.source === 'jsonl' ? c.items[c.items.length - 1]?.id : undefined;
@@ -97,12 +103,13 @@ export function useChat(transport: Transport, machine: string, agent: string, fr
       });
     };
     // The terminal cannot wait for the chat, and a transport that cannot resume has nothing to wait for.
-    if (!transport.resumes || (frames && !cached)) { void load(); open(); }
+    if (same) open();
+    else if (!transport.resumes || (frames && !cached)) { void load(); open(); }
     else if (cached) { open(); fallback = setTimeout(() => void fetchChat(true), STREAM_WAIT_MS); }
     else void fetchChat(false).then(open);
     return () => { dead = true; clearTimeout(fallback); close?.(); };
     // `initial` and `held` are read once per agent.
   }, [transport, machine, agent, key, frames, load, fetchChat, term, update]);
 
-  return { items: state.items, offers: state.offers, loading: state.loading, error: state.error, blocked: state.blocked, live, size, reload: load };
+  return { items: state.items, offers: state.offers, loading: state.loading, error: state.error, blocked: state.blocked, source: state.source, live, size, reload: load };
 }

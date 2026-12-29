@@ -58,7 +58,7 @@ function ChatRowImpl({ row }: { row: ChatRowModel }) {
   const first = row.items[0];
   switch (row.kind) {
     case 'user':
-      return <div className={'msg user' + (first.pending ? ' pending' : '')} data-id={row.key} title={fmt(first.time)}><div className={'bubble' + (first.op === 'slash' ? ' slash' : '')}>{first.text ?? stripTags(first.html)}</div>{first.pending && <span className="sending" role="status">sending…</span>}</div>;
+      return <div className={'msg user' + (first.pending ? ' pending' : '')} data-id={row.key} title={fmt(first.time)}><div className={'bubble' + (first.op === 'slash' ? ' slash' : '')}>{first.text ?? stripTags(first.html)}</div>{first.pending && <span className="sending" role="status">{first.pending === 'late' ? 'sent, not in the chat yet' : 'sending…'}</span>}</div>;
     case 'text':
       return <div className="msg asst" data-id={row.key} title={fmt(first.time)}><Body item={first} /></div>;
     case 'block': {
