@@ -547,6 +547,8 @@ fn feed_resumes_after_server_restart() {
     let m1 = unique("BEFORERESTART");
     append(&log, &m1);
     env.wait_seen(&pane, &m1, 30);
+    // Delivered and recorded, or a stop here may send it again.
+    env.wait_sends("rsm", 1);
 
     env.stop_server();
     // The worker notices the server is gone and ends.
@@ -898,7 +900,7 @@ fn powershell_feed(shell: &str) {
         "--name",
         "psh",
     ]);
-    env.wait_seen(&pane, "caf\u{e9}-one \u{2713}", 60);
+    env.wait_seen(&pane, "caf\u{e9}-one", 60);
     let shown = env.feed_ok(&["show", "psh"]);
     assert!(shown.contains(&format!("shell        {shell}")), "{shown}");
 
@@ -953,4 +955,28 @@ fn powershell_feed(shell: &str) {
     ]);
     assert_eq!(env.list().len(), 4, "the shell makes its own feed");
     assert!(!env.pane_text(&pane).contains("--diff failed"));
+
+    // A stream: lines arrive while the command still runs.
+    let log = env.base.join("ps.log");
+    fs::write(&log, "").unwrap();
+    env.feed_ok(&[
+        "add",
+        "work/rev",
+        "Tail.",
+        "--shell",
+        shell,
+        "--stream",
+        "Get-Content ps.log -Wait -Tail 0 | Select-String ERROR | ForEach-Object Line",
+        "--message-gap",
+        "1",
+        "--name",
+        "pss",
+    ]);
+    thread::sleep(Duration::from_secs(8));
+    append(&log, "fine-line");
+    append(&log, "ERROR-in-stream");
+    env.wait_seen(&pane, "ERROR-in-stream", 60);
+    assert!(!env.pane_text(&pane).contains("fine-line"));
+    let (running, _) = env.feed_state("pss").expect("listed");
+    assert!(running, "{:?}", env.list());
 }

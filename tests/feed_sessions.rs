@@ -73,8 +73,7 @@ impl Env {
 
     fn cmd(&self) -> Command {
         let mut c = Command::new(BIN);
-        c.env("XDG_STATE_HOME", &self.config)
-            .env("XDG_CONFIG_HOME", &self.config)
+        c.env("XDG_STATE_HOME", &self.config).env("XDG_CONFIG_HOME", &self.config)
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_DATA_HOME", self.base.join("data"))
             .env("SHELL", "/bin/sh")
@@ -3023,44 +3022,29 @@ fn restart_mid_flood_loses_and_doubles_nothing() {
 /// and it is part of what makes two feeds the same.
 #[test]
 fn a_named_shell_runs_the_commands_and_makes_its_own_feed() {
-    if !Path::new("/bin/bash").exists() {
-        return;
-    }
+    use std::os::unix::fs::PermissionsExt;
     let mut env = Env::new();
     env.start_server("work");
     let pane = env.fake_agent("work");
-    // `[[ ]]` and `${BASH_VERSION}` are bash, not sh.
-    let poll = "echo shell-${BASH_VERSION:+bash}";
+    // A shell only `--shell` reaches: it marks what runs through it.
+    let shell = env.base.join("marking-sh");
+    fs::write(&shell, "#!/bin/sh\nFEEDSH=mine exec /bin/sh \"$@\"\n").unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    let shell = shell.display().to_string();
+    let poll = "echo source-${FEEDSH:-default}";
+    let diff = "f() { echo diff-${FEEDSH:-default}; cat \"$2\"; }; f";
+    // Drops the batch unless the filter itself runs in the named shell.
+    let filter = "test \"$FEEDSH\" = mine";
     env.feed_ok(&[
-        "add",
-        "work/rev",
-        "x",
-        "--poll",
-        poll,
-        "--interval",
-        "1",
-        "--shell",
-        "/bin/bash",
-        "--filter",
-        "[[ $(cat) == *shell-bash* ]]",
-        "--diff",
-        "cat",
-        "--name",
-        "sh1",
+        "add", "work/rev", "x", "--poll", poll, "--interval", "1", "--shell", &shell, "--filter",
+        filter, "--diff", diff, "--name", "sh1",
     ]);
-    env.wait_text("work", &pane, "shell-bash", 15);
+    env.wait_text("work", &pane, "source-mine", 15);
+    assert!(env.pane_text("work", &pane).contains("diff-mine"));
     let shown = env.feed_ok(&["show", "sh1"]);
-    assert!(shown.contains("shell        /bin/bash"), "{shown}");
+    assert!(shown.contains(&format!("shell        {shell}")), "{shown}");
     env.feed_ok(&[
-        "add",
-        "work/rev",
-        "x",
-        "--poll",
-        poll,
-        "--interval",
-        "1",
-        "--diff",
-        "cat",
+        "add", "work/rev", "x", "--poll", poll, "--interval", "1", "--diff", diff,
     ]);
     assert_eq!(env.list().len(), 2, "another shell, another feed");
 }

@@ -10,6 +10,7 @@
 - Windows: a `--diff` command received the two file paths in quotes cmd does not understand.
 - Windows: the feed log stopped rotating after 1 MB and grew without limit.
 - Windows: the name shown for a followed file or a program given by a `\` path was the whole path.
+- Windows: a followed file that a writer held locked for a moment could be sent again from the start.
 - Windows: `klark feed --help` shows cmd and PowerShell examples instead of `tail` and `grep`.
 
 ## 0.14.0
