@@ -549,6 +549,11 @@ pub struct PaneProcessInfo {
     pub foreground_process_group_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tty: Option<String>,
+    /// The shell leads the foreground process group and the PTY is in
+    /// non-canonical mode, as a line editor at its prompt leaves it. Absent
+    /// where that cannot be known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_at_prompt: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub foreground_processes: Vec<PaneProcessInfoProcess>,
 }

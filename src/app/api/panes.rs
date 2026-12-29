@@ -540,6 +540,11 @@ impl App {
         let shell_pid = runtime.child_pid();
         let foreground_job = shell_pid.and_then(crate::detect::foreground_job);
         let foreground_process_group_id = foreground_job.as_ref().map(|job| job.process_group_id);
+        let shell_at_prompt = shell_at_prompt(
+            runtime.pty_canonical_input(),
+            shell_pid,
+            foreground_process_group_id,
+        );
         let foreground_processes = foreground_job
             .map(|job| {
                 job.processes
@@ -565,6 +570,7 @@ impl App {
                     shell_pid,
                     foreground_process_group_id,
                     tty: None,
+                    shell_at_prompt,
                     foreground_processes,
                 },
             },
@@ -2324,6 +2330,16 @@ fn split_path_id(idx: usize, path: &[bool]) -> String {
     format!("split_{idx}_{path}")
 }
 
+/// The `shell_at_prompt` fact of `pane.process_info`; `None` when the terminal
+/// mode or either process is unknown.
+fn shell_at_prompt(
+    canonical_input: Option<bool>,
+    shell_pid: Option<u32>,
+    foreground_process_group_id: Option<u32>,
+) -> Option<bool> {
+    Some(!canonical_input? && shell_pid? == foreground_process_group_id?)
+}
+
 fn invalid_agent(id: String) -> String {
     encode_error(id, "invalid_agent", "agent label must not be empty")
 }
@@ -2334,6 +2350,19 @@ fn validate_optional_resume_argv(argv: Option<&[String]>) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shell_at_prompt_needs_line_editor_mode_and_a_foreground_shell() {
+        use super::shell_at_prompt;
+        assert_eq!(shell_at_prompt(Some(false), Some(10), Some(10)), Some(true));
+        // rc files still running
+        assert_eq!(shell_at_prompt(Some(true), Some(10), Some(10)), Some(false));
+        // a full-screen program owns the terminal
+        assert_eq!(shell_at_prompt(Some(false), Some(10), Some(20)), Some(false));
+        assert_eq!(shell_at_prompt(None, Some(10), Some(10)), None);
+        assert_eq!(shell_at_prompt(Some(false), None, Some(10)), None);
+        assert_eq!(shell_at_prompt(Some(false), Some(10), None), None);
+    }
+
     use super::*;
     use crate::{
         api::schema::{ErrorResponse, SplitDirection, SuccessResponse},

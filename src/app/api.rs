@@ -500,6 +500,7 @@ impl App {
                         terminal.full_lifecycle_hook_authority_active(),
                     );
                     runtime.set_self_reported_agent_active(terminal.self_reported_agent_active());
+                    runtime.set_managed_launch_deadline(terminal.managed_startup_deadline());
                 }
             }
         }

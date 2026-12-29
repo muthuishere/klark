@@ -1527,6 +1527,12 @@ impl AppState {
                 })
                 .into_iter()
                 .collect(),
+            AppEvent::AgentStartupObserved { pane_id, ready } => self
+                .update_terminal_state(pane_id, |terminal| {
+                    terminal.observe_managed_startup(ready)
+                })
+                .into_iter()
+                .collect(),
             AppEvent::StateChanged {
                 pane_id,
                 agent,

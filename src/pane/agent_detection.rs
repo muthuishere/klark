@@ -1,4 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use tokio::sync::Notify;
 
 use crate::detect::{Agent, AgentDetection, AgentState};
 
@@ -11,6 +14,60 @@ pub(super) const STABLE_VISIBLE_SIGNAL_REFRESH: std::time::Duration =
     std::time::Duration::from_millis(800);
 pub(super) const AGENT_STARTUP_GRACE_WINDOW: std::time::Duration =
     std::time::Duration::from_secs(3);
+
+const MANAGED_LAUNCH_TICK: Duration = Duration::from_millis(50);
+
+/// Tells a pane's detector that klark is waiting for an agent it started to
+/// show its startup evidence. Holds the launch deadline, so it lapses on its
+/// own when nothing else ends the launch.
+pub(super) struct ManagedLaunchSignal {
+    epoch: Instant,
+    /// Milliseconds after `epoch`; zero means no launch.
+    deadline_ms: AtomicU64,
+    pub(super) wake: Notify,
+}
+
+impl Default for ManagedLaunchSignal {
+    fn default() -> Self {
+        Self {
+            epoch: Instant::now(),
+            deadline_ms: AtomicU64::new(0),
+            wake: Notify::new(),
+        }
+    }
+}
+
+impl ManagedLaunchSignal {
+    pub(super) fn set(&self, deadline: Option<Instant>) {
+        let value = deadline.map_or(0, |deadline| {
+            u64::try_from(deadline.saturating_duration_since(self.epoch).as_millis())
+                .unwrap_or(u64::MAX)
+                .max(1)
+        });
+        if self.deadline_ms.swap(value, Ordering::AcqRel) == 0 && value != 0 {
+            self.wake.notify_one();
+        }
+    }
+
+    pub(super) fn pending(&self, now: Instant) -> bool {
+        let value = self.deadline_ms.load(Ordering::Acquire);
+        value != 0 && now.saturating_duration_since(self.epoch) < Duration::from_millis(value)
+    }
+}
+
+pub(super) fn detection_tick(tick: Duration, launch_pending: bool) -> Duration {
+    if launch_pending {
+        tick.min(MANAGED_LAUNCH_TICK)
+    } else {
+        tick
+    }
+}
+
+/// How long to leave a newly detected agent's screen unread. A pending launch
+/// reads at once: its manifest says which screen means ready.
+pub(super) fn startup_grace_deadline(now: Instant, launch_pending: bool) -> Option<Instant> {
+    (!launch_pending).then(|| now + AGENT_STARTUP_GRACE_WINDOW)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DetectionPublishState {
@@ -360,6 +417,36 @@ pub(super) fn detection_update_for_publish_with_osc(
     (!detection.skip_state_update).then_some(detection)
 }
 
+/// Whether this frame shows a launching agent ready for input, per its
+/// manifest's `[startup]`; `None` when the manifest has none.
+pub(super) fn startup_observation(
+    agent: Option<Agent>,
+    content: &str,
+    osc_title: &str,
+    osc_progress: &str,
+    detection: &AgentDetection,
+) -> Option<bool> {
+    let matched = crate::detect::manifest::startup_matches(
+        agent?,
+        crate::detect::manifest::DetectionInput {
+            screen: content,
+            osc_title,
+            osc_progress,
+        },
+    )?;
+    Some(matched && !matches!(detection.state, AgentState::Blocked | AgentState::Working))
+}
+
+/// An idle-looking frame without startup evidence may be replaced by a startup
+/// dialog, so it is not reported as idle while the launch is pending.
+pub(super) fn hold_startup_idle(
+    observation: Option<bool>,
+    detection: &AgentDetection,
+    process_exited: bool,
+) -> bool {
+    observation == Some(false) && detection.state == AgentState::Idle && !process_exited
+}
+
 pub(super) fn codex_prompt_ready(content: &str) -> bool {
     // The composer can remain visible during a turn; this is startup evidence only.
     let recent: String = content
@@ -495,6 +582,47 @@ mod tests {
             current_detection_content_seq: Some(current_seq),
             last_screen_scan_detection_content_seq: Some(10),
         }
+    }
+
+    #[test]
+    fn hand_started_agents_keep_the_grace_window() {
+        let now = Instant::now();
+        assert_eq!(
+            startup_grace_deadline(now, false),
+            Some(now + AGENT_STARTUP_GRACE_WINDOW)
+        );
+        assert_eq!(startup_grace_deadline(now, true), None);
+    }
+
+    #[test]
+    fn only_a_pending_launch_ticks_fast() {
+        let signal = ManagedLaunchSignal::default();
+        let now = Instant::now();
+        let normal = Duration::from_millis(300);
+        assert!(!signal.pending(now));
+        assert_eq!(detection_tick(normal, signal.pending(now)), normal);
+
+        signal.set(Some(now + Duration::from_secs(60)));
+        assert_eq!(
+            detection_tick(normal, signal.pending(now)),
+            MANAGED_LAUNCH_TICK
+        );
+        // It lapses at the deadline even if nothing clears it.
+        assert!(!signal.pending(now + Duration::from_secs(61)));
+
+        signal.set(None);
+        assert_eq!(detection_tick(normal, signal.pending(now)), normal);
+    }
+
+    #[test]
+    fn startup_idle_is_held_only_while_evidence_is_missing() {
+        let idle = screen_detection(AgentState::Idle);
+        let blocked = screen_detection(AgentState::Blocked);
+        assert!(hold_startup_idle(Some(false), &idle, false));
+        assert!(!hold_startup_idle(Some(false), &blocked, false));
+        assert!(!hold_startup_idle(Some(false), &idle, true));
+        assert!(!hold_startup_idle(Some(true), &idle, false));
+        assert!(!hold_startup_idle(None, &idle, false));
     }
 
     #[test]

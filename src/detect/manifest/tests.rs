@@ -948,3 +948,77 @@ fn karya_bundled_manifest_classifies_idle_working_blocked_and_overlay() {
         assert!(explain(Agent::Karya, overlay).skip_state_update);
     });
 }
+
+fn startup_matches_text(manifest: &str, screen: &str) -> Option<bool> {
+    let loaded = loaded_manifest(
+        parse_manifest(manifest).expect("manifest"),
+        ManifestSource::Bundled,
+        None,
+        None,
+        false,
+    )
+    .expect("compiled");
+    loaded_startup_matches(
+        &loaded,
+        DetectionInput {
+            screen,
+            osc_title: "",
+            osc_progress: "",
+        },
+    )
+}
+
+#[test]
+fn startup_table_uses_the_rule_region_and_gates() {
+    let manifest = local_manifest("blocked", "allow?")
+        + r#"
+[startup]
+region = "bottom_non_empty_lines(2)"
+contains = ["composer"]
+line_regex = ['^status ']
+any = [{ regex = ['ready|set'] }]
+not = [{ contains = ["allow?"] }]
+"#;
+    assert_eq!(
+        startup_matches_text(&manifest, "composer\nstatus ready"),
+        Some(true)
+    );
+    assert_eq!(startup_matches_text(&manifest, "composer"), Some(false));
+    assert_eq!(
+        startup_matches_text(&manifest, "composer allow?\nstatus ready"),
+        Some(false)
+    );
+    assert_eq!(
+        startup_matches_text(&manifest, "composer\nstatus ready\none\ntwo"),
+        Some(false)
+    );
+}
+
+#[test]
+fn a_manifest_without_startup_parses_and_has_no_answer() {
+    let manifest = local_manifest("idle", "composer");
+    assert!(parse_manifest(&manifest).expect("manifest").startup.is_none());
+    assert_eq!(startup_matches_text(&manifest, "composer"), None);
+}
+
+#[test]
+fn startup_table_is_validated() {
+    let base = local_manifest("idle", "composer");
+    for bad in [
+        "[startup]\nregion = \"nowhere\"\ncontains = [\"a\"]\n",
+        "[startup]\nnot = [{ contains = [\"a\"] }]\n",
+        "[startup]\nregex = ['(']\n",
+        "[startup]\ncontains = [\"a\"]\nstate = \"idle\"\n",
+    ] {
+        assert!(parse_manifest(&format!("{base}{bad}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn bundled_agents_with_startup_evidence_parse() {
+    for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {
+        let manifest = bundled_manifest(agent).expect("bundled manifest");
+        assert!(manifest.startup.is_some(), "{}", agent_label(agent));
+        bundled_loaded_manifest(agent, manifest, None, None, false);
+    }
+}

@@ -125,6 +125,7 @@ struct LoadedManifest {
     manifest: AgentManifest,
     // Keep Regex search caches warm across manifest loads and pane polling.
     compiled_rules: Arc<[CompiledRule]>,
+    compiled_startup: Option<Arc<CompiledGate>>,
     source: ManifestSource,
     warning: Option<String>,
     cached_remote_version: Option<String>,
@@ -148,6 +149,42 @@ pub(crate) struct AgentManifest {
     aliases: Vec<String>,
     #[serde(default)]
     rules: Vec<ManifestRule>,
+    #[serde(default)]
+    startup: Option<ManifestStartup>,
+}
+
+/// `[startup]`: the screen shows the agent is past its startup screens and
+/// takes input. Same region and gate matchers as a rule.
+#[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct ManifestStartup {
+    #[serde(default = "default_region")]
+    region: String,
+    #[serde(default)]
+    all: Vec<ManifestGate>,
+    #[serde(default)]
+    any: Vec<ManifestGate>,
+    #[serde(default, rename = "not")]
+    not_gate: Vec<ManifestGate>,
+    #[serde(default)]
+    contains: Vec<String>,
+    #[serde(default)]
+    regex: Vec<String>,
+    #[serde(default)]
+    line_regex: Vec<String>,
+}
+
+impl ManifestStartup {
+    fn gate(&self) -> ManifestGate {
+        ManifestGate {
+            all: self.all.clone(),
+            any: self.any.clone(),
+            not_gate: self.not_gate.clone(),
+            contains: self.contains.clone(),
+            regex: self.regex.clone(),
+            line_regex: self.line_regex.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -587,6 +624,37 @@ fn load_manifest(agent: Agent) -> Option<LoadedManifest> {
         .and_then(|(_, loaded)| loaded.clone())
 }
 
+fn with_cached_manifest<T>(agent: Agent, read: impl FnOnce(&LoadedManifest) -> T) -> Option<T> {
+    let lock = manifest_cache();
+    let guard = match lock.read() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard
+        .manifests
+        .iter()
+        .find(|(cached_agent, _)| *cached_agent == agent)
+        .and_then(|(_, loaded)| loaded.as_ref())
+        .map(read)
+}
+
+/// Whether the agent's manifest says how to tell that startup is over.
+pub(crate) fn has_startup(agent: Agent) -> bool {
+    with_cached_manifest(agent, |loaded| loaded.compiled_startup.is_some()).unwrap_or(false)
+}
+
+/// Whether the screen matches the manifest's `[startup]`; `None` without one.
+pub(crate) fn startup_matches(agent: Agent, input: DetectionInput<'_>) -> Option<bool> {
+    with_cached_manifest(agent, |loaded| loaded_startup_matches(loaded, input)).flatten()
+}
+
+fn loaded_startup_matches(loaded: &LoadedManifest, input: DetectionInput<'_>) -> Option<bool> {
+    let startup = loaded.manifest.startup.as_ref()?;
+    let gate = loaded.compiled_startup.as_ref()?;
+    let text = region(input, &startup.region);
+    Some(compiled_gate_matches(gate, text, &text.to_lowercase()))
+}
+
 fn load_manifest_uncached(agent: Agent) -> Option<LoadedManifest> {
     let bundled = bundled_manifest(agent)?;
     let mut remote = read_remote_manifest(agent, &bundled);
@@ -694,9 +762,16 @@ fn loaded_manifest(
     local_override_shadowing_remote: bool,
 ) -> Result<LoadedManifest, String> {
     let compiled_rules = compile_manifest(&manifest)?.into();
+    let compiled_startup = manifest
+        .startup
+        .as_ref()
+        .map(|startup| compile_gate(&startup.gate()).map(Arc::new))
+        .transpose()
+        .map_err(|err| format!("startup could not be compiled: {err}"))?;
     Ok(LoadedManifest {
         manifest,
         compiled_rules,
+        compiled_startup,
         source,
         warning,
         cached_remote_version,
@@ -957,6 +1032,22 @@ fn validate_manifest(manifest: &AgentManifest) -> Result<(), String> {
         }
         validate_rule_gate(rule, &mut complexity)
             .map_err(|err| format!("rule {} has invalid matcher gates: {err}", rule.id))?;
+    }
+
+    if let Some(startup) = &manifest.startup {
+        validate_region_name(&startup.region)
+            .map_err(|err| format!("startup uses invalid region: {err}"))?;
+        if startup.region.trim().starts_with("top_non_empty_lines(")
+            && manifest
+                .min_engine_version
+                .is_some_and(|version| version < TOP_NON_EMPTY_LINES_ENGINE_VERSION)
+        {
+            return Err(format!(
+                "startup uses top_non_empty_lines but min_engine_version is below {TOP_NON_EMPTY_LINES_ENGINE_VERSION}"
+            ));
+        }
+        validate_gate(&startup.gate(), "startup", 0, &mut complexity)
+            .map_err(|err| format!("startup has invalid matcher gates: {err}"))?;
     }
 
     Ok(())

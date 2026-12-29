@@ -7,12 +7,17 @@ use crate::api::schema::{
 };
 
 const AGENT_START_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// How often a started agent is asked whether it is ready.
+const NAMED_AGENT_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// How often a new pane's shell is asked whether it is at its prompt.
+const NEW_PANE_SHELL_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const PANE_SHELL_READINESS_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `start_in_pane` waits for a new pane's shell to finish starting up.
 const NEW_PANE_SHELL_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Consecutive idle samples (AGENT_START_POLL_INTERVAL apart, so about a second) needed
-/// before the shell counts as settled: a new shell is briefly alone before its rc files
-/// start spawning helpers, so a short window passes too early.
+/// before a shell that never reports being at its prompt counts as settled: a new shell
+/// is briefly alone before its rc files start spawning helpers, so a short window passes
+/// too early. Shells without a line editor (dash) rely on this.
 const NEW_PANE_SHELL_IDLE_SAMPLES: u32 = 10;
 
 pub(crate) mod bindings;
@@ -776,7 +781,7 @@ fn wait_for_named_agent(
         if response.get("error").is_some() {
             response = resolve_agent_target_unchecked(fallback_pane_id, poll_id)?;
             if response.get("error").is_some() {
-                std::thread::sleep(AGENT_START_POLL_INTERVAL);
+                std::thread::sleep(NAMED_AGENT_POLL_INTERVAL);
                 continue;
             }
         }
@@ -824,7 +829,7 @@ fn wait_for_named_agent(
         if let Some(outcome) = outcome {
             return Ok(outcome);
         }
-        std::thread::sleep(AGENT_START_POLL_INTERVAL);
+        std::thread::sleep(NAMED_AGENT_POLL_INTERVAL);
     }
 }
 
@@ -856,7 +861,7 @@ fn pane_shell_is_initializing(pane_id: &str) -> std::io::Result<bool> {
 /// or `timeout` passes. Returns whether it settled; on timeout the caller tries anyway.
 fn wait_for_idle_shell(pane_id: &str, timeout: Duration) -> std::io::Result<bool> {
     let deadline = Instant::now() + timeout;
-    let mut idle_samples = 0;
+    let mut readiness = ShellReadiness::default();
     loop {
         let response = super::send_request(&Request {
             id: "cli:agent:start:idle_shell".into(),
@@ -864,18 +869,41 @@ fn wait_for_idle_shell(pane_id: &str, timeout: Duration) -> std::io::Result<bool
                 pane_id: Some(pane_id.to_owned()),
             }),
         })?;
-        if process_info_shows_idle_shell(&response["result"]["process_info"]) {
-            idle_samples += 1;
-            if idle_samples >= NEW_PANE_SHELL_IDLE_SAMPLES {
-                return Ok(true);
-            }
-        } else {
-            idle_samples = 0;
+        let now = Instant::now();
+        if readiness.observe(&response["result"]["process_info"], now) {
+            return Ok(true);
         }
-        if Instant::now() >= deadline {
+        if now >= deadline {
             return Ok(false);
         }
-        std::thread::sleep(AGENT_START_POLL_INTERVAL);
+        std::thread::sleep(NEW_PANE_SHELL_POLL_INTERVAL);
+    }
+}
+
+/// Decides from successive `pane.process_info` results whether a new shell is ready.
+#[derive(Default)]
+struct ShellReadiness {
+    idle_samples: u32,
+    last_sample: Option<Instant>,
+}
+
+impl ShellReadiness {
+    fn observe(&mut self, process_info: &serde_json::Value, now: Instant) -> bool {
+        if !process_info_shows_idle_shell(process_info) {
+            *self = Self::default();
+            return false;
+        }
+        if process_info["shell_at_prompt"].as_bool() == Some(true) {
+            return true;
+        }
+        if self
+            .last_sample
+            .is_none_or(|last| now.duration_since(last) >= AGENT_START_POLL_INTERVAL)
+        {
+            self.idle_samples += 1;
+            self.last_sample = Some(now);
+        }
+        self.idle_samples >= NEW_PANE_SHELL_IDLE_SAMPLES
     }
 }
 
@@ -1072,6 +1100,44 @@ mod tests {
         assert!(!process_info_shows_idle_shell(&info(10, &[30, 10])));
         assert!(!process_info_shows_idle_shell(&info(10, &[])));
         assert!(!process_info_shows_idle_shell(&serde_json::json!({})));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_at_its_prompt_is_ready_at_once() {
+        let info = serde_json::json!({
+            "shell_pid": 10,
+            "foreground_process_group_id": 10,
+            "foreground_processes": [{"pid": 10, "name": "zsh"}],
+            "shell_at_prompt": true,
+        });
+        assert!(super::ShellReadiness::default().observe(&info, std::time::Instant::now()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_without_a_line_editor_needs_spaced_idle_samples() {
+        use std::time::{Duration, Instant};
+        // dash never leaves canonical mode; an older server sends no field at all.
+        for at_prompt in [serde_json::json!(false), serde_json::Value::Null] {
+            let info = serde_json::json!({
+                "shell_pid": 10,
+                "foreground_process_group_id": 10,
+                "foreground_processes": [{"pid": 10, "name": "dash"}],
+                "shell_at_prompt": at_prompt,
+            });
+            let start = Instant::now();
+            let mut readiness = super::ShellReadiness::default();
+            // Polls every 20 ms: the tenth sample 100 ms apart lands at 900 ms.
+            let ready_at = (0..100)
+                .map(|poll| Duration::from_millis(poll * 20))
+                .find(|at| readiness.observe(&info, start + *at));
+            assert_eq!(ready_at, Some(Duration::from_millis(900)));
+
+            // A busy poll starts the count again.
+            assert!(!readiness.observe(&serde_json::json!({}), start));
+            assert!(!readiness.observe(&info, start + Duration::from_secs(2)));
+        }
     }
 
     #[test]

@@ -190,6 +190,12 @@ impl App {
             .get_mut(&terminal_id)
             .is_some_and(|terminal| terminal.reconcile_managed_agent_at(Instant::now(), false));
         if changed {
+            if let (Some(terminal), Some(runtime)) = (
+                self.state.terminals.get(&terminal_id),
+                self.terminal_runtimes.get(&terminal_id),
+            ) {
+                runtime.set_managed_launch_deadline(terminal.managed_startup_deadline());
+            }
             self.state.mark_session_dirty();
             self.schedule_session_save();
             self.emit_pane_updated(resolved.ws_idx, resolved.pane_id);
@@ -356,7 +362,13 @@ impl App {
             .get_mut(&terminal_id)
             .ok_or_else(|| AgentStartError::TargetUnavailable(params.pane_id.clone()))?;
         terminal.begin_managed_agent(name.clone(), kind, now, AGENT_START_SETTLE_DELAY, timeout);
+        if crate::detect::manifest::has_startup(kind) {
+            terminal.require_managed_startup_evidence();
+        }
+        // Set before the command is typed, so the detector sees the process start.
+        runtime.set_managed_launch_deadline(terminal.managed_startup_deadline());
         if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
+            runtime.set_managed_launch_deadline(None);
             terminal.clear_agent_name();
             return Err(AgentStartError::InputFailed(err.to_string()));
         }

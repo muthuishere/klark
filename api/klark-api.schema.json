@@ -8484,6 +8484,13 @@
             "pane_id": {
               "type": "string"
             },
+            "shell_at_prompt": {
+              "description": "The shell leads the foreground process group and the PTY is in\nnon-canonical mode, as a line editor at its prompt leaves it. Absent\nwhere that cannot be known.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "shell_pid": {
               "format": "uint32",
               "minimum": 0,

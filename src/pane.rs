@@ -36,10 +36,11 @@ mod xtgettcap;
 
 use self::agent_detection::{
     codex_prompt_ready, decide_detection_screen_read, decide_screen_detection_publish,
-    detection_update_for_publish_with_osc, mark_detection_content_changed,
-    observe_detection_content_change, DetectionPublishDecision, DetectionScreenReadDecision,
-    DetectionScreenReadInput, DetectionTextCache, PendingIdleConfirmation,
-    ScreenDetectionPublishInput, AGENT_PENDING_IDLE_RECHECK, AGENT_STARTUP_GRACE_WINDOW,
+    detection_tick, detection_update_for_publish_with_osc, hold_startup_idle,
+    mark_detection_content_changed, observe_detection_content_change, startup_grace_deadline,
+    startup_observation, DetectionPublishDecision, DetectionScreenReadDecision,
+    DetectionScreenReadInput, DetectionTextCache, ManagedLaunchSignal, PendingIdleConfirmation,
+    ScreenDetectionPublishInput, AGENT_PENDING_IDLE_RECHECK,
 };
 use self::background_agent::{AgentJobStatus, AgentJobTracker};
 #[cfg(test)]
@@ -305,6 +306,24 @@ async fn publish_agent_process_detected_event(
             err = %e,
             "failed to deliver AgentProcessDetected event"
         );
+    }
+}
+
+async fn publish_startup_observation(
+    state_events: &mpsc::Sender<AppEvent>,
+    pane_id: PaneId,
+    ready: bool,
+    last_ready: &mut bool,
+) {
+    if ready == *last_ready {
+        return;
+    }
+    *last_ready = ready;
+    if let Err(err) = state_events
+        .send(AppEvent::AgentStartupObserved { pane_id, ready })
+        .await
+    {
+        warn!(pane = pane_id.raw(), %err, "failed to deliver agent startup observation");
     }
 }
 
@@ -934,6 +953,7 @@ fn spawn_basic_detection_task(
     detection_content_seq: Arc<AtomicU64>,
     full_lifecycle_authority_active: Arc<AtomicBool>,
     self_reported_agent_active: Arc<AtomicBool>,
+    managed_launch: Arc<ManagedLaunchSignal>,
     state_events: mpsc::Sender<AppEvent>,
 ) -> (
     tokio::task::AbortHandle,
@@ -967,6 +987,7 @@ fn spawn_basic_detection_task(
         let mut last_codex_prompt_ready = false;
         let mut last_self_reported_shell_check = None;
         let mut agent_job = AgentJobTracker::default();
+        let mut last_startup_ready = false;
 
         loop {
             let sleep_duration = if pending_idle.active() {
@@ -974,8 +995,13 @@ fn spawn_basic_detection_task(
             } else {
                 std::time::Duration::from_millis(300)
             };
+            let sleep_duration = detection_tick(
+                sleep_duration,
+                managed_launch.pending(std::time::Instant::now()),
+            );
             tokio::select! {
                 _ = tokio::time::sleep(sleep_duration) => {}
+                _ = managed_launch.wake.notified() => {}
                 _ = detect_reset.notified() => {
                     publish_codex_prompt_observation(
                         &state_events, pane_id, Some(Agent::Codex), "", None, false,
@@ -1000,10 +1026,13 @@ fn spawn_basic_detection_task(
                     agent_startup_grace_until = None;
                     pending_idle.clear();
                     agent_job = AgentJobTracker::default();
+                    last_startup_ready = false;
                 }
             }
 
             let now = std::time::Instant::now();
+            let launching = managed_launch.pending(now);
+            last_startup_ready &= launching;
             let suppressed_agent = active_pending_release(&pending_release_for_task, now);
             if suppressed_agent.is_none() && release_was_active {
                 has_process_probe = false;
@@ -1030,6 +1059,8 @@ fn spawn_basic_detection_task(
                 .flatten();
             let process_group_changed =
                 foreground_group_changed(foreground_pgid, last_foreground_pgid);
+            // A launching agent is looked for on every tick.
+            let awaiting_launch = launching && agent.is_none();
             let should_check_process = pid > 0 && {
                 let process_probe_input = ProcessProbeInput {
                     current_agent: agent,
@@ -1043,11 +1074,12 @@ fn spawn_basic_detection_task(
                     pending_restore_probe: false,
                     elapsed_since_process_check: now.duration_since(last_process_check),
                 };
-                should_check_foreground_process(
-                    lifecycle_authority_active,
-                    agent_job.in_background(),
-                    process_probe_input,
-                )
+                awaiting_launch
+                    || should_check_foreground_process(
+                        lifecycle_authority_active,
+                        agent_job.in_background(),
+                        process_probe_input,
+                    )
             };
 
             if should_check_process {
@@ -1101,13 +1133,14 @@ fn spawn_basic_detection_task(
                     if agent_changed {
                         pending_idle.clear();
                         last_codex_prompt_ready = false;
+                        last_startup_ready = false;
                         last_screen_scan_detection_content_seq = None;
                         // A replacement agent must not inherit OSC evidence
                         // from the previous process; a first acquisition keeps
                         // the evidence its own process already emitted.
                         clear_osc_evidence_for_agent_transition(&terminal, previous_agent);
                         if let Some(agent) = agent {
-                            agent_startup_grace_until = Some(now + AGENT_STARTUP_GRACE_WINDOW);
+                            agent_startup_grace_until = startup_grace_deadline(now, launching);
                             state = AgentState::Unknown;
                             last_visible_idle = false;
                             last_visible_blocker = false;
@@ -1199,6 +1232,29 @@ fn spawn_basic_detection_task(
                 pending_idle.clear();
                 continue;
             };
+            let startup = launching
+                .then(|| {
+                    startup_observation(
+                        agent,
+                        content,
+                        &osc_title,
+                        &osc_progress,
+                        &screen_detection,
+                    )
+                })
+                .flatten();
+            if hold_startup_idle(startup, &screen_detection, process_exited) {
+                pending_idle.clear();
+                last_screen_scan_detection_content_seq = None;
+                publish_startup_observation(
+                    &state_events,
+                    pane_id,
+                    false,
+                    &mut last_startup_ready,
+                )
+                .await;
+                continue;
+            }
             sync_content_change_acquisition(
                 agent_presence.current_agent(),
                 suppressed_agent,
@@ -1251,6 +1307,11 @@ fn spawn_basic_detection_task(
                     )
                     .await;
                 }
+            }
+            // Sent after the state, so a startup dialog is never overtaken.
+            if let Some(ready) = startup {
+                publish_startup_observation(&state_events, pane_id, ready, &mut last_startup_ready)
+                    .await;
             }
         }
     });
@@ -1620,6 +1681,7 @@ pub struct PaneRuntime {
     full_lifecycle_authority_active: Arc<AtomicBool>,
     self_reported_agent_active: Arc<AtomicBool>,
     detect_reset_notify: Arc<Notify>,
+    managed_launch: Arc<ManagedLaunchSignal>,
     pending_release: Arc<Mutex<Option<PendingAgentRelease>>>,
     preserve_processes_on_drop: bool,
     // Task handles for deterministic shutdown
@@ -1653,6 +1715,15 @@ impl PaneRuntimeIo {
             PaneRuntimeIo::TestChannel { .. } => {
                 Err(std::io::Error::other("test runtime has no PTY master fd"))
             }
+        }
+    }
+
+    #[cfg(unix)]
+    fn pty_canonical_input(&self) -> Option<bool> {
+        match self {
+            PaneRuntimeIo::Actor(actor) => actor.canonical_input(),
+            #[cfg(test)]
+            PaneRuntimeIo::TestChannel { .. } => None,
         }
     }
 
@@ -2813,6 +2884,7 @@ impl PaneRuntime {
 
         let full_lifecycle_authority_active = Arc::new(AtomicBool::new(false));
         let self_reported_agent_active = Arc::new(AtomicBool::new(false));
+        let managed_launch = Arc::<ManagedLaunchSignal>::default();
         let (detect_handle, detect_reset_notify, pending_release) = spawn_basic_detection_task(
             pane_id,
             child_pid.clone(),
@@ -2821,6 +2893,7 @@ impl PaneRuntime {
             detection_content_seq.clone(),
             full_lifecycle_authority_active.clone(),
             self_reported_agent_active.clone(),
+            managed_launch.clone(),
             events,
         );
 
@@ -2842,6 +2915,7 @@ impl PaneRuntime {
             full_lifecycle_authority_active,
             self_reported_agent_active,
             detect_reset_notify,
+            managed_launch,
             pending_release,
             preserve_processes_on_drop: true,
             compression,
@@ -3009,6 +3083,7 @@ impl PaneRuntime {
         };
 
         // --- Detection task ---
+        let managed_launch = Arc::<ManagedLaunchSignal>::default();
         let (detect_handle, detect_reset_notify, pending_release) = if agent_detection
             == AgentDetection::Enabled
         {
@@ -3025,6 +3100,7 @@ impl PaneRuntime {
             let text_content_seq = content_seq.clone();
             let detection_content_seq = detection_content_seq.clone();
             let full_lifecycle_authority_active_for_task = full_lifecycle_authority_active.clone();
+            let managed_launch_for_task = managed_launch.clone();
             let self_reported_agent_active_for_task = self_reported_agent_active.clone();
             let render_notify = render_notify.clone();
             let render_dirty = render_dirty.clone();
@@ -3059,6 +3135,7 @@ impl PaneRuntime {
                 let mut last_codex_prompt_ready = false;
                 let mut last_self_reported_shell_check = None;
                 let mut agent_job = AgentJobTracker::default();
+                let mut last_startup_ready = false;
 
                 tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -3076,8 +3153,10 @@ impl PaneRuntime {
                     } else {
                         TICK_IDENTIFIED
                     };
+                    let tick = detection_tick(tick, managed_launch_for_task.pending(now_for_tick));
                     tokio::select! {
                         _ = tokio::time::sleep(tick) => {}
+                        _ = managed_launch_for_task.wake.notified() => {}
                         _ = detect_reset.notified() => {
                             publish_codex_prompt_observation(
                                 &state_events, pane_id, Some(Agent::Codex), "", None, false,
@@ -3102,10 +3181,13 @@ impl PaneRuntime {
                             agent_startup_grace_until = None;
                             pending_idle.clear();
                             agent_job = AgentJobTracker::default();
+                            last_startup_ready = false;
                         }
                     }
 
                     let now = Instant::now();
+                    let launching = managed_launch_for_task.pending(now);
+                    last_startup_ready &= launching;
                     let suppressed_agent = active_pending_release(&pending_release_for_task, now);
                     if suppressed_agent.is_none() && release_was_active {
                         has_process_probe = false;
@@ -3166,16 +3248,19 @@ impl PaneRuntime {
                     }
                     let process_group_changed =
                         foreground_group_changed(foreground_pgid, last_foreground_pgid);
+                    // A launching agent is looked for on every tick.
+                    let awaiting_launch = launching && agent.is_none();
                     let should_check_process = pid > 0 && {
                         let process_probe_input = ProcessProbeInput {
                             foreground_pgid,
                             ..process_probe_input
                         };
-                        should_check_foreground_process(
-                            lifecycle_authority_active,
-                            agent_job.in_background(),
-                            process_probe_input,
-                        )
+                        awaiting_launch
+                            || should_check_foreground_process(
+                                lifecycle_authority_active,
+                                agent_job.in_background(),
+                                process_probe_input,
+                            )
                     };
 
                     let mut agent_changed = false;
@@ -3239,6 +3324,7 @@ impl PaneRuntime {
                                 {
                                     pending_idle.clear();
                                     last_codex_prompt_ready = false;
+                                    last_startup_ready = false;
                                     last_screen_scan_detection_content_seq = None;
                                     // A replacement agent must not inherit OSC
                                     // evidence from the previous process; a first
@@ -3250,7 +3336,7 @@ impl PaneRuntime {
                                     );
                                     if let Some(agent) = agent {
                                         agent_startup_grace_until =
-                                            Some(now + AGENT_STARTUP_GRACE_WINDOW);
+                                            startup_grace_deadline(now, launching);
                                         state = AgentState::Unknown;
                                         last_visible_idle = false;
                                         last_visible_blocker = false;
@@ -3374,6 +3460,29 @@ impl PaneRuntime {
                         pending_idle.clear();
                         continue;
                     };
+                    let startup = launching
+                        .then(|| {
+                            startup_observation(
+                                agent,
+                                content,
+                                &osc_title,
+                                &osc_progress,
+                                &screen_detection,
+                            )
+                        })
+                        .flatten();
+                    if hold_startup_idle(startup, &screen_detection, process_exited) {
+                        pending_idle.clear();
+                        last_screen_scan_detection_content_seq = None;
+                        publish_startup_observation(
+                            &state_events,
+                            pane_id,
+                            false,
+                            &mut last_startup_ready,
+                        )
+                        .await;
+                        continue;
+                    }
                     sync_content_change_acquisition(
                         agent_presence.current_agent(),
                         suppressed_agent,
@@ -3427,6 +3536,16 @@ impl PaneRuntime {
                             .await;
                         }
                     }
+                    // Sent after the state, so a startup dialog is never overtaken.
+                    if let Some(ready) = startup {
+                        publish_startup_observation(
+                            &state_events,
+                            pane_id,
+                            ready,
+                            &mut last_startup_ready,
+                        )
+                        .await;
+                    }
                 }
             });
             (
@@ -3456,6 +3575,7 @@ impl PaneRuntime {
             full_lifecycle_authority_active,
             self_reported_agent_active,
             detect_reset_notify,
+            managed_launch,
             pending_release,
             preserve_processes_on_drop: false,
             compression,
@@ -3485,6 +3605,24 @@ impl PaneRuntime {
     pub fn set_self_reported_agent_active(&self, active: bool) {
         self.self_reported_agent_active
             .store(active, Ordering::Release);
+    }
+
+    /// `Some(deadline)` while klark waits for an agent it started here to show
+    /// its startup evidence.
+    pub(crate) fn set_managed_launch_deadline(&self, deadline: Option<std::time::Instant>) {
+        self.managed_launch.set(deadline);
+    }
+
+    /// Whether the PTY is in canonical (line) input mode, where that is known.
+    pub(crate) fn pty_canonical_input(&self) -> Option<bool> {
+        #[cfg(unix)]
+        {
+            self.io.pty_canonical_input()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
     }
 
     pub fn set_full_lifecycle_authority_active(&self, active: bool) {
@@ -4132,6 +4270,7 @@ impl PaneRuntime {
             self.detection_content_seq.clone(),
             self.full_lifecycle_authority_active.clone(),
             self.self_reported_agent_active.clone(),
+            self.managed_launch.clone(),
             events,
         );
         self.detect_handle = Some(handle);
@@ -4282,6 +4421,7 @@ impl PaneRuntime {
                 self_reported_agent_active: Arc::new(AtomicBool::new(false)),
                 input_draft: Arc::default(),
                 detect_reset_notify: Arc::new(Notify::new()),
+                managed_launch: Arc::default(),
                 pending_release: Arc::new(Mutex::new(None)),
                 preserve_processes_on_drop: true,
                 compression,
@@ -5658,6 +5798,7 @@ mod tests {
             detection_content_seq: Arc::new(AtomicU64::new(0)),
             full_lifecycle_authority_active: Arc::new(AtomicBool::new(false)),
             detect_reset_notify: Arc::new(Notify::new()),
+            managed_launch: Arc::default(),
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
             compression,
@@ -5699,6 +5840,7 @@ mod tests {
             detection_content_seq: Arc::new(AtomicU64::new(0)),
             full_lifecycle_authority_active: Arc::new(AtomicBool::new(false)),
             detect_reset_notify: Arc::new(Notify::new()),
+            managed_launch: Arc::default(),
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
             compression,

@@ -245,6 +245,14 @@ impl TerminalRuntime {
         self.0.agent_detection_reset_notify_for_test()
     }
 
+    pub(crate) fn set_managed_launch_deadline(&self, deadline: Option<std::time::Instant>) {
+        self.0.set_managed_launch_deadline(deadline);
+    }
+
+    pub(crate) fn pty_canonical_input(&self) -> Option<bool> {
+        self.0.pty_canonical_input()
+    }
+
     pub fn set_full_lifecycle_authority_active(&self, active: bool) {
         self.0.set_full_lifecycle_authority_active(active);
     }

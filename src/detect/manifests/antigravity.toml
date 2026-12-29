@@ -1,7 +1,7 @@
 id = "agy"
-version = "2026.10.05.1"
+version = "2026.12.29.1"
 min_engine_version = 1
-updated_at = "2026-10-05T00:00:00Z"
+updated_at = "2026-12-29T00:00:00Z"
 aliases = ["antigravity", "antigravity-cli"]
 
 # Evidence: Antigravity CLI 1.2.17 live pane reads, plus reporter captures
@@ -78,3 +78,14 @@ priority = 100
 region = "bottom_non_empty_lines(12)"
 visible_working = true
 line_regex = ['^\s*[\u2801-\u28FF]+\s+\S']
+
+# Past the startup screens: the idle footer, with no dialog or sign-in.
+[startup]
+region = "bottom_non_empty_lines(8)"
+contains = ["? for shortcuts"]
+not = [
+  { contains = ["signing in"] },
+  { contains = ["do you trust"] },
+  { contains = ["navigate"] },
+  { contains = ["esc to cancel"] },
+]
