@@ -77,6 +77,12 @@ pub(crate) fn command() -> Command {
                         .help("Agent to start in the new worktree (default: the calling pane's agent kind)"),
                 )
                 .arg(
+                    clap::Arg::new("trust")
+                        .long("trust")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Answer the agent's folder trust prompt for this launch; the agent then trusts the whole repository"),
+                )
+                .arg(
                     clap::Arg::new("no_agent")
                         .long("no-agent")
                         .action(clap::ArgAction::SetTrue)

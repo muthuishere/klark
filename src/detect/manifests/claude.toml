@@ -1,5 +1,5 @@
 id = "claude"
-version = "2026.12.29.1"
+version = "2026.12.29.2"
 min_engine_version = 2
 updated_at = "2026-12-29T00:00:00Z"
 aliases = ["claude-code"]
@@ -256,3 +256,31 @@ not = [
   { contains = ["↑/↓ to navigate"] },
   { line_regex = ['^\s*❯\s*\d+\.\s'] },
 ]
+
+# The folder trust dialog klark may answer (`[agents] auto_trust`). "No, exit"
+# is preselected, so a bare Enter quits.
+[trust]
+store = "claude"
+marker = "❯"
+footer = "enter to confirm · esc to cancel"
+
+# A linked worktree: accepting trusts the whole repository.
+[[trust.variants]]
+lines = [
+  { text = "Trust this repository?" },
+  { path = "repo" },
+  { text = "Opened from", path = "folder" },
+  { text = "Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions" },
+]
+options = ["No, exit", "Yes, I trust this repository"]
+accept = 1
+
+# A main checkout or a plain folder.
+[[trust.variants]]
+lines = [
+  { text = "Trust this folder?" },
+  { path = "folder" },
+  { text = "Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions" },
+]
+options = ["No, exit", "Yes, I trust this folder"]
+accept = 1

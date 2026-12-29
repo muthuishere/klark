@@ -403,7 +403,9 @@ impl App {
         if let Some(session) = persisted_agent_session {
             terminal.set_managed_agent_launch_session(session);
         }
+        let typed = command.is_none();
         self.hold_startup_input(&terminal_id, command);
+        self.arm_trust(&terminal_id, ws_idx, kind, params.trust, typed);
         // First in the queue, and the server's from here on.
         if let Some(text) = params.prompt.filter(|prompt| !prompt.is_empty()) {
             self.hold_startup_task(&terminal_id, crate::pane::HeldTask { text, reply: None });
@@ -596,6 +598,8 @@ impl App {
             launch_pending: terminal.managed_agent_launch_pending(),
             interactive_ready: terminal.managed_agent_interactive_ready(),
             startup_task: terminal.startup_task,
+            trust_pending: self.trust_pending(&terminal.id),
+            trust_answered: terminal.managed_agent_kind().and(terminal.trust_answered),
             state_change_seq: terminal.last_agent_state_change_seq.unwrap_or(0),
             status_since: Some(terminal.agent_state_since),
             status_seconds: Some(crate::agent_lifecycle::now_secs().saturating_sub(terminal.agent_state_since)),

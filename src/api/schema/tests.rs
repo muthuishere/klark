@@ -95,6 +95,7 @@ fn agent_start_and_prompt_requests_round_trip() {
     let start = Request {
         id: "start".into(),
         method: Method::AgentStart(AgentStartParams {
+            trust: false,
             name: "reviewer".into(),
             kind: "pi".into(),
             pane_id: "w1:p2".into(),

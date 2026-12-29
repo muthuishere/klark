@@ -1446,6 +1446,10 @@
                 "null"
               ]
             },
+            "trust": {
+              "description": "Answer the agent's folder trust prompt for this launch.",
+              "type": "boolean"
+            },
             "wait_for_shell": {
               "description": "Accept a pane whose shell is still starting; the server types the\ncommand once the shell is at its prompt.",
               "type": "boolean"
@@ -4548,6 +4552,34 @@
           ],
           "type": "object"
         },
+        "WorkspaceNewFolderParams": {
+          "properties": {
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "focus": {
+              "default": false,
+              "type": "boolean"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "Absolute path of the folder to create; it must not exist.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
         "WorkspaceRenameParams": {
           "properties": {
             "label": {
@@ -6572,6 +6604,22 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "workspace.create_in_new_folder",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/WorkspaceNewFolderParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -6949,6 +6997,21 @@
               },
               "type": "object"
             },
+            "trust_answered": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentTrustAnswer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Klark answered the folder trust prompt of this launch, and why."
+            },
+            "trust_pending": {
+              "description": "The folder trust prompt is up and klark is about to answer it.",
+              "type": "boolean"
+            },
             "workspace_id": {
               "type": "string"
             }
@@ -7116,6 +7179,31 @@
             {
               "const": "different",
               "description": "The checkout's agent already has another task. This one was not sent.",
+              "type": "string"
+            }
+          ]
+        },
+        "AgentTrustAnswer": {
+          "description": "Why klark answered an agent's folder trust prompt.",
+          "oneOf": [
+            {
+              "const": "known_worktree",
+              "description": "A worktree of a repository the agent already trusted.",
+              "type": "string"
+            },
+            {
+              "const": "new_folder",
+              "description": "A new empty folder klark created for the launch.",
+              "type": "string"
+            },
+            {
+              "const": "all",
+              "description": "`[agents] auto_trust = \"all\"`.",
+              "type": "string"
+            },
+            {
+              "const": "flag",
+              "description": "The launch had `--trust`.",
               "type": "string"
             }
           ]

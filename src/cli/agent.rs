@@ -275,7 +275,12 @@ fn matched_rule_region_preview<'a>(
 ///
 /// The pane is brand new, so its shell may still be starting: the server waits for it
 /// (`wait_for_shell`) and types the command then.
-pub(super) fn start_in_pane(name: String, kind: String, pane_id: String) -> std::io::Result<i32> {
+pub(super) fn start_in_pane(
+    name: String,
+    kind: String,
+    pane_id: String,
+    trust: bool,
+) -> std::io::Result<i32> {
     agent_start_with(
         AgentStartParams {
             name,
@@ -286,6 +291,7 @@ pub(super) fn start_in_pane(name: String, kind: String, pane_id: String) -> std:
             wait_for_shell: true,
             prompt: None,
             checkout: None,
+            trust,
         },
         true,
     )
@@ -295,9 +301,17 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
     agent_start_with(params, false)
 }
 
+fn warn_if_trust_has_no_effect(trust: bool, kind: &str) {
+    let answered = crate::detect::parse_agent_label(kind)
+        .is_some_and(|kind| crate::detect::manifest::trust_dialog(kind).is_some());
+    if trust && !answered {
+        eprintln!("--trust has no effect: klark answers no trust prompt for {kind}");
+    }
+}
+
 /// `startup_prompt_ok`: an agent that started but stopped at a startup prompt (a new
-/// folder's trust question) is reported on stderr and counts as success. Klark never
-/// answers that prompt itself.
+/// folder's trust question) is reported on stderr and counts as success. The server
+/// answers a trust question only when `[agents] auto_trust` or `--trust` allows it.
 fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::io::Result<i32> {
     let AgentStartParams {
         name,
@@ -308,11 +322,13 @@ fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::i
         wait_for_shell,
         prompt,
         checkout,
+        trust,
     } = params;
     let Some(expected_kind) = crate::detect::parse_agent_label(&kind) else {
         eprintln!("unsupported interactive agent kind: {kind}");
         return Ok(2);
     };
+    warn_if_trust_has_no_effect(trust, &kind);
     let expected_kind = crate::detect::agent_label(expected_kind).to_string();
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000));
     let retryable_timeout = timeout > crate::app::AGENT_START_SETTLE_DELAY
@@ -348,6 +364,7 @@ fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::i
                 wait_for_shell,
                 prompt: prompt.clone(),
                 checkout,
+                trust,
             }),
         })?;
         if response.get("error").is_none() {
@@ -435,7 +452,9 @@ fn agent_start_with(params: AgentStartParams, startup_prompt_ok: bool) -> std::i
         {
             eprintln!(
                 "agent {name} started in pane {pane_id} and is waiting on a startup prompt \
-                 (usually whether to trust the new folder); answer it there: klark agent focus {name}"
+                 (usually whether to trust the new folder); answer it there: klark agent focus {name}; \
+                 --trust answers a trust prompt for one launch (in a git worktree the agent \
+                 then trusts the whole repository)"
             );
             Ok(0)
         }
@@ -843,6 +862,8 @@ fn wait_for_named_agent(
             Some(Err(agent_name_lost_error("cli:agent:start", name)))
         } else {
             match agent["agent_status"].as_str() {
+                // The server is answering the folder trust prompt.
+                Some("blocked") if agent["trust_pending"].as_bool() == Some(true) => None,
                 Some("blocked") => Some(Err(cli_agent_error(
                     "cli:agent:start",
                     "agent_not_ready",

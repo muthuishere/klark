@@ -519,6 +519,10 @@ impl TerminalRuntime {
         self.0.set_managed_startup_observing(observing);
     }
 
+    pub(crate) fn user_writes(&self) -> u64 {
+        self.0.user_writes()
+    }
+
     pub(crate) fn startup_hold(&self) -> std::sync::MutexGuard<'_, crate::pane::StartupHold> {
         self.0.startup_hold()
     }

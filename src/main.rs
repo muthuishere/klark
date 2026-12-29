@@ -15,6 +15,7 @@ mod agent_find;
 mod agent_index;
 mod agent_lifecycle;
 mod agent_resume;
+mod agent_trust;
 mod agent_view_eval;
 mod api;
 mod app;

@@ -157,6 +157,7 @@ mod tests {
             "release_notes.dismiss",
             "command.invoke",
             "workspace.create",
+            "workspace.create_in_new_folder",
             "workspace.focus",
             "workspace.rename",
             "workspace.move",

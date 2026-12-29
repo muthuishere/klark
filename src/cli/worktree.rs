@@ -26,13 +26,17 @@ enum AgentChoice {
     None,
 }
 
-/// Splits `--agent KIND`, `--agent=KIND` and `--no-agent` off the create args.
-fn split_agent_args(args: &[String]) -> Result<(AgentChoice, Vec<String>), String> {
+/// Splits `--agent KIND`, `--agent=KIND`, `--no-agent` and `--trust` off the create
+/// args. Only the exact word `--trust` counts: `--trust-repository` is another flag.
+fn split_agent_args(args: &[String]) -> Result<(AgentChoice, bool, Vec<String>), String> {
     let mut choice = AgentChoice::Inherit;
+    let mut trust = false;
     let mut rest = Vec::with_capacity(args.len());
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
-        if arg == "--no-agent" {
+        if arg == "--trust" {
+            trust = true;
+        } else if arg == "--no-agent" {
             choice = AgentChoice::None;
         } else if arg == "--agent" {
             let kind = iter.next().ok_or("--agent requires a KIND")?;
@@ -43,7 +47,7 @@ fn split_agent_args(args: &[String]) -> Result<(AgentChoice, Vec<String>), Strin
             rest.push(arg.clone());
         }
     }
-    Ok((choice, rest))
+    Ok((choice, trust, rest))
 }
 
 /// `--name`, `--prompt`, `--prompt-file` and `--if-exists`.
@@ -212,10 +216,13 @@ fn run_worktree_create(args: &[String]) -> std::io::Result<i32> {
     };
     let split = split_task_args(args)
         .and_then(|(task, rest)| split_agent_args(&rest).map(|split| (task, split)));
-    let (task_args, (choice, rest)) = match split {
+    let (task_args, (choice, trust, rest)) = match split {
         Ok(split) => split,
         Err(message) => return usage(message),
     };
+    if trust && choice == AgentChoice::None {
+        return usage("--trust starts no agent with --no-agent; drop one of them".into());
+    }
     let mut request = match bindings::request(&rest) {
         Ok(request) => request,
         Err(error) => return super::run_json_request(Err(error)),
@@ -289,6 +296,9 @@ fn run_worktree_create(args: &[String]) -> std::io::Result<i32> {
         );
     }
     let Some(kind) = kind else {
+        if trust {
+            eprintln!("--trust has no effect: no agent to start (use --agent KIND)");
+        }
         return Ok(0);
     };
     let Some(pane_id) = result["root_pane"]["pane_id"].as_str() else {
@@ -303,7 +313,7 @@ fn run_worktree_create(args: &[String]) -> std::io::Result<i32> {
     };
     // An older server ignores the checkout fields: start as before.
     if !supported {
-        return super::agent::start_in_pane(name, kind, pane_id.to_owned());
+        return super::agent::start_in_pane(name, kind, pane_id.to_owned(), trust);
     }
     super::agent::start_in_checkout(super::agent::CheckoutStart {
         name,
@@ -320,10 +330,11 @@ fn run_worktree_create(args: &[String]) -> std::io::Result<i32> {
             .to_owned(),
         new_pane: !already_open || result["new_workspace"].as_bool().unwrap_or(false),
         task,
+        trust,
     })
 }
 
-fn normalize_path_arg(value: &str) -> std::io::Result<String> {
+pub(crate) fn normalize_path_arg(value: &str) -> std::io::Result<String> {
     if super::target::is_remote() {
         if super::target::remote_path_is_absolute(value) || value == "~" || value.starts_with("~/")
         {
@@ -348,17 +359,17 @@ mod machine_tests {
     #[test]
     fn worktree_create_splits_agent_flags() {
         use super::{split_agent_args, AgentChoice};
-        let (choice, rest) =
+        let (choice, _, rest) =
             split_agent_args(&args(&["create", "--agent", "codex", "--branch", "x"])).unwrap();
         assert_eq!(choice, AgentChoice::Kind("codex".into()));
         assert_eq!(rest, args(&["create", "--branch", "x"]));
-        let (choice, _) = split_agent_args(&args(&["create", "--agent=devin"])).unwrap();
+        let (choice, _, _) = split_agent_args(&args(&["create", "--agent=devin"])).unwrap();
         assert_eq!(choice, AgentChoice::Kind("devin".into()));
-        let (choice, _) = split_agent_args(&args(&["create", "--agent", "google"])).unwrap();
+        let (choice, _, _) = split_agent_args(&args(&["create", "--agent", "google"])).unwrap();
         assert_eq!(choice, AgentChoice::Kind("agy".into()));
-        let (choice, _) = split_agent_args(&args(&["create", "--no-agent"])).unwrap();
+        let (choice, _, _) = split_agent_args(&args(&["create", "--no-agent"])).unwrap();
         assert_eq!(choice, AgentChoice::None);
-        let (choice, _) = split_agent_args(&args(&["create"])).unwrap();
+        let (choice, _, _) = split_agent_args(&args(&["create"])).unwrap();
         assert_eq!(choice, AgentChoice::Inherit);
         assert!(split_agent_args(&args(&["create", "--agent"])).is_err());
     }
@@ -408,6 +419,35 @@ mod machine_tests {
         };
         assert!(check_task_args(None, &bad_if_exists).is_err());
         assert!(check_task_args(None, &TaskArgs::default()).unwrap().if_open);
+    }
+
+    #[test]
+    fn worktree_create_keeps_trust_and_trust_repository_apart() {
+        use super::split_agent_args;
+        let (_, trust, rest) = split_agent_args(&args(&["create", "--trust-repository"])).unwrap();
+        assert!(!trust);
+        let request = super::bindings::request(&rest).unwrap();
+        let params = serde_json::to_value(request).unwrap()["params"].clone();
+        assert_eq!(params["trust_repository"], true);
+
+        let (_, trust, rest) = split_agent_args(&args(&["create", "--trust"])).unwrap();
+        assert!(trust);
+        assert_eq!(rest, args(&["create"]));
+        let request = super::bindings::request(&rest).unwrap();
+        let params = serde_json::to_value(request).unwrap()["params"].clone();
+        assert!(params.get("trust_repository").is_none());
+
+        for abbreviated in ["--trust-repo", "--trus"] {
+            let (_, trust, rest) = split_agent_args(&args(&["create", abbreviated])).unwrap();
+            assert!(!trust, "{abbreviated}");
+            assert!(super::bindings::request(&rest).is_err(), "{abbreviated}");
+        }
+    }
+
+    #[test]
+    fn worktree_create_refuses_trust_without_an_agent() {
+        let code = super::run_worktree_create(&args(&["create", "--trust", "--no-agent"]));
+        assert!(matches!(code, Ok(2)));
     }
 
     #[test]

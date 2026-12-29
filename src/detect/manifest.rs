@@ -151,6 +151,63 @@ pub(crate) struct AgentManifest {
     rules: Vec<ManifestRule>,
     #[serde(default)]
     startup: Option<ManifestStartup>,
+    #[serde(default)]
+    trust: Option<TrustDialogSpec>,
+}
+
+/// `[trust]`: the agent's folder trust dialog, how to accept it and where the
+/// agent records trusted folders. The screen must end with one variant's lines,
+/// its option rows and the footer.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TrustDialogSpec {
+    pub(crate) store: TrustStore,
+    /// What precedes the highlighted row.
+    pub(crate) marker: String,
+    pub(crate) footer: String,
+    /// The app draws one status line of its own under the footer.
+    #[serde(default)]
+    pub(crate) status_line: bool,
+    /// Tried in order.
+    pub(crate) variants: Vec<TrustVariant>,
+}
+
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TrustVariant {
+    pub(crate) lines: Vec<TrustLine>,
+    /// Every option row, in order, without the marker.
+    pub(crate) options: Vec<String>,
+    /// Which of `options` accepts.
+    pub(crate) accept: usize,
+}
+
+/// Fixed text, a path, or fixed text followed by a path. Either may wrap.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TrustLine {
+    #[serde(default)]
+    pub(crate) text: String,
+    #[serde(default)]
+    pub(crate) path: Option<TrustPath>,
+}
+
+/// Which folder a shown path must be.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TrustPath {
+    /// The agent's working folder.
+    Folder,
+    /// The main checkout of the worktree the agent works in.
+    Repo,
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TrustStore {
+    Claude,
+    Codex,
+    Agy,
 }
 
 /// `[startup]`: the screen shows the agent is past its startup screens and
@@ -643,6 +700,15 @@ pub(crate) fn has_startup(agent: Agent) -> bool {
     with_cached_manifest(agent, |loaded| loaded.compiled_startup.is_some()).unwrap_or(false)
 }
 
+/// The folder trust dialog of an agent klark may answer. Taken from the bundled
+/// manifest only: what Enter is pressed on is not for an override to redefine.
+pub(crate) fn trust_dialog(agent: Agent) -> Option<TrustDialogSpec> {
+    if !matches!(agent, Agent::Claude | Agent::Codex | Agent::Antigravity) {
+        return None;
+    }
+    bundled_manifest(agent)?.trust
+}
+
 /// Whether the screen matches the manifest's `[startup]`; `None` without one.
 pub(crate) fn startup_matches(agent: Agent, input: DetectionInput<'_>) -> Option<bool> {
     with_cached_manifest(agent, |loaded| loaded_startup_matches(loaded, input)).flatten()
@@ -1050,6 +1116,49 @@ fn validate_manifest(manifest: &AgentManifest) -> Result<(), String> {
             .map_err(|err| format!("startup has invalid matcher gates: {err}"))?;
     }
 
+    if let Some(trust) = &manifest.trust {
+        validate_trust(trust)?;
+    }
+
+    Ok(())
+}
+
+fn validate_trust(trust: &TrustDialogSpec) -> Result<(), String> {
+    let blank = |line: &str| line.trim().is_empty();
+    if blank(&trust.marker) || blank(&trust.footer) || trust.variants.is_empty() {
+        return Err("trust needs a marker, a footer and a variant".to_string());
+    }
+    for variant in &trust.variants {
+        if variant.options.len() < 2
+            || variant.accept >= variant.options.len()
+            || variant.options.iter().any(|option| blank(option))
+        {
+            return Err("trust needs two or more options and accept naming one".to_string());
+        }
+        // The first line anchors the dialog, and text ends each path.
+        let anchored = variant
+            .lines
+            .first()
+            .is_some_and(|line| line.path.is_none());
+        let empty = variant
+            .lines
+            .iter()
+            .any(|line| line.path.is_none() && blank(&line.text));
+        let unbounded = variant
+            .lines
+            .windows(2)
+            .any(|pair| pair[0].path.is_some() && blank(&pair[1].text));
+        let shows_folder = variant
+            .lines
+            .iter()
+            .any(|line| line.path == Some(TrustPath::Folder));
+        if !anchored || empty || unbounded || !shows_folder {
+            return Err(
+                "trust lines must start with text, separate paths with text and show the folder"
+                    .to_string(),
+            );
+        }
+    }
     Ok(())
 }
 

@@ -71,6 +71,7 @@ impl Fixture {
 
     fn params(&self, name: &str, any_name: bool, prompt: Option<&str>) -> AgentStartParams {
         AgentStartParams {
+            trust: false,
             name: name.into(),
             kind: "opencode".into(),
             pane_id: self.pane_id.clone(),

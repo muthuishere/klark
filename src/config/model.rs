@@ -503,6 +503,33 @@ pub struct AgentsConfig {
     pub close_idle_after: Option<String>,
     /// How long closed-agent records are kept (default 7d).
     pub keep_closed: Option<String>,
+    /// `off`, `known` (default) or `all`: see [`AutoTrust`].
+    pub auto_trust: Option<String>,
+}
+
+/// `[agents] auto_trust`: when klark answers the folder trust prompt of an
+/// agent it started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AutoTrust {
+    /// Never, unless the launch had `--trust`.
+    Off,
+    /// A worktree of a repository the agent already trusts, or a new empty
+    /// folder klark created for the launch.
+    #[default]
+    Known,
+    /// Any existing folder.
+    All,
+}
+
+impl AutoTrust {
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "off" => Some(Self::Off),
+            "known" => Some(Self::Known),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
 }
 
 impl AgentsConfig {
@@ -525,6 +552,28 @@ impl AgentsConfig {
     }
 }
 
+impl AgentsConfig {
+    /// An invalid value counts as the default.
+    pub fn auto_trust(&self) -> AutoTrust {
+        self.auto_trust
+            .as_deref()
+            .and_then(AutoTrust::parse)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn diagnostics(&self) -> Vec<String> {
+        self.auto_trust
+            .iter()
+            .filter(|text| AutoTrust::parse(text).is_none())
+            .map(|text| {
+                format!(
+                    "invalid agents.auto_trust {text:?}: expected \"off\", \"known\" or \"all\"; using \"known\""
+                )
+            })
+            .collect()
+    }
+}
+
 impl<'de> Deserialize<'de> for AgentsConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -542,6 +591,12 @@ impl<'de> Deserialize<'de> for AgentsConfig {
                 .get("keep_closed")
                 .and_then(toml::Value::as_str)
                 .map(str::to_owned),
+            // Kept whatever its type, so a wrong one is reported.
+            auto_trust: t.get("auto_trust").map(|value| {
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned)
+            }),
         })
     }
 }
@@ -1717,6 +1772,26 @@ mod tests {
 
     /// A bad `[feeds]` value (hand-edited) must not cost the rest of the
     /// config: that value keeps its default, everything else loads.
+    #[test]
+    fn agents_auto_trust_is_known_by_default_and_reports_bad_values() {
+        for (toml, expected, reported) in [
+            ("", AutoTrust::Known, false),
+            ("[agents]\nauto_trust = \"off\"\n", AutoTrust::Off, false),
+            (
+                "[agents]\nauto_trust = \"known\"\n",
+                AutoTrust::Known,
+                false,
+            ),
+            ("[agents]\nauto_trust = \"all\"\n", AutoTrust::All, false),
+            ("[agents]\nauto_trust = \"All\"\n", AutoTrust::Known, true),
+            ("[agents]\nauto_trust = true\n", AutoTrust::Known, true),
+        ] {
+            let config = toml::from_str::<Config>(toml).unwrap();
+            assert_eq!(config.agents.auto_trust(), expected, "{toml}");
+            assert_eq!(!config.agents.diagnostics().is_empty(), reported, "{toml}");
+        }
+    }
+
     #[test]
     fn agents_close_idle_after_is_off_by_default_and_tolerant() {
         let c = toml::from_str::<Config>("").unwrap();

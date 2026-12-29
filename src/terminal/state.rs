@@ -199,6 +199,8 @@ pub struct TerminalState {
     managed_unblocked_at: Option<Instant>,
     /// The task held for a launch, if any: see `AgentInfo::startup_task`.
     pub startup_task: Option<crate::api::schema::AgentStartupTask>,
+    /// Why klark answered the launch's folder trust prompt, if it did.
+    pub trust_answered: Option<crate::api::schema::AgentTrustAnswer>,
     codex_prompt_ready: bool,
     managed_agent_launch_session: Option<crate::agent_resume::PersistedAgentSession>,
     hook_report_sequences: HashMap<String, u64>,
@@ -250,6 +252,7 @@ impl TerminalState {
             managed_startup_evidence: None,
             managed_unblocked_at: None,
             startup_task: None,
+            trust_answered: None,
             codex_prompt_ready: false,
             managed_agent_launch_session: None,
             hook_report_sequences: HashMap::new(),
@@ -2328,6 +2331,7 @@ impl TerminalState {
         self.managed_startup_evidence = None;
         self.managed_unblocked_at = None;
         self.startup_task = None;
+        self.trust_answered = None;
         self.set_agent_name(name);
         self.agent_process_acquisition_pending = true;
         self.agent_name_owner = Some(AgentNameOwner {

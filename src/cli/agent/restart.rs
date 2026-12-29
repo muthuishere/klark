@@ -424,6 +424,7 @@ pub(super) fn start(
     let deadline = Instant::now() + Duration::from_secs(15);
     let response = loop {
         let response = request(Method::AgentStart(AgentStartParams {
+            trust: false,
             name: name.to_owned(),
             kind: kind.to_owned(),
             pane_id: pane_id.to_owned(),

@@ -88,6 +88,7 @@ fn start_request(pane_id: &str, argument: &str) -> Request {
     Request {
         id: "start".into(),
         method: Method::AgentStart(AgentStartParams {
+            trust: false,
             name: "worker".into(),
             kind: "codex".into(),
             pane_id: pane_id.into(),

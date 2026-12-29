@@ -213,6 +213,9 @@ cli_params! {
         /// instead of starting a second one, and send `prompt` to it only once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub checkout: Option<AgentCheckoutStart> => Field::new(None::<AgentCheckoutStart>),
+        /// Answer the agent's folder trust prompt for this launch.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub trust: bool => Field::new(false).input(bindings::trust()),
     }
 }
 
@@ -245,6 +248,20 @@ pub struct AgentTaskReport {
     /// Unix seconds when the task was submitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<u64>,
+}
+
+/// Why klark answered an agent's folder trust prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTrustAnswer {
+    /// A worktree of a repository the agent already trusted.
+    KnownWorktree,
+    /// A new empty folder klark created for the launch.
+    NewFolder,
+    /// `[agents] auto_trust = "all"`.
+    All,
+    /// The launch had `--trust`.
+    Flag,
 }
 
 cli_params! {
@@ -305,6 +322,12 @@ pub struct AgentInfo {
     /// The task held while the agent was starting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_task: Option<AgentStartupTask>,
+    /// The folder trust prompt is up and klark is about to answer it.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub trust_pending: bool,
+    /// Klark answered the folder trust prompt of this launch, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_answered: Option<AgentTrustAnswer>,
     #[serde(default)]
     pub state_change_seq: u64,
     /// Unix seconds when `agent_status` last changed.

@@ -102,6 +102,16 @@ pub(crate) fn keys() -> Input<Vec<String>> {
     .verbatim()
 }
 
+pub(crate) fn trust() -> Input<bool> {
+    Input::flag("trust", |slot, _| {
+        *slot = true;
+        Ok(())
+    })
+    .help(
+        "Answer the agent's folder trust prompt for this launch, whatever [agents] auto_trust says; in a git worktree the agent then trusts the whole repository",
+    )
+}
+
 pub(crate) fn agent_args() -> Input<Vec<String>> {
     Input::<Vec<String>>::positional("agent_args", 1, |slot, value| {
         slot.push(value.to_owned());

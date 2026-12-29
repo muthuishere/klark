@@ -504,6 +504,7 @@ impl App {
         });
 
         let reused = reuse.is_some();
+        let trust = params.trust;
         let (agent, argv) = match reuse {
             Some(agent) => (
                 agent,
@@ -529,6 +530,9 @@ impl App {
             return super::api::encode_error(id, "agent_not_found", "the agent's pane is gone");
         };
 
+        if reused && trust {
+            self.force_trust(&terminal_id);
+        }
         let send = matches!(plan, Some(TaskPlan::Send));
         // A new agent replaces the record, unless the recorded one still lives
         // or its task is in doubt.
@@ -630,6 +634,9 @@ impl App {
             || terminal.agent_name.as_deref() != Some(normalize_agent_name(&params.name).as_str())
         {
             return None;
+        }
+        if params.trust {
+            self.force_trust(&terminal_id);
         }
         if let Some(prompt) = params.prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
             let held = self.terminal_runtimes.get(&terminal_id).map(|runtime| {

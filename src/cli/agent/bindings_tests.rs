@@ -151,6 +151,17 @@ fn agent_projection_raw_vectors_and_start_defaults() {
 }
 
 #[test]
+fn agent_start_trust_is_only_the_exact_flag() {
+    assert_eq!(
+        params(&["start", "name", "--kind=codex", "--pane=1", "--trust"]),
+        serde_json::json!({"name":"name", "kind":"codex", "pane_id":"1", "trust":true})
+    );
+    for other in ["--trust-repository", "--trus"] {
+        assert!(parse(&["start", "name", "--kind=codex", "--pane=1", other]).is_err());
+    }
+}
+
+#[test]
 fn agent_get_accepts_json_as_a_no_op() {
     assert_eq!(params(&["get", "opaque", "--json"]), params(&["get", "opaque"]));
 }

@@ -146,7 +146,9 @@ pub(super) fn wait_for_start(
             Some("failed") if task => return Ok(Waited::Failed(last)),
             _ => {}
         }
-        if status == Some("blocked") && (launching || task) {
+        // While klark is answering a folder trust prompt there is nothing to report.
+        let answering = agent["trust_pending"].as_bool().unwrap_or(false);
+        if status == Some("blocked") && !answering && (launching || task) {
             return Ok(Waited::Held(last));
         }
         if !task {
@@ -183,6 +185,8 @@ pub(crate) struct CheckoutStart {
     /// The pane was made by this request, so its shell may still be starting.
     pub(crate) new_pane: bool,
     pub(crate) task: Option<Task>,
+    /// `--trust`: answer the folder trust prompt of this launch.
+    pub(crate) trust: bool,
 }
 
 fn request(method: Method) -> std::io::Result<Value> {
@@ -211,6 +215,7 @@ fn request_start(start: &CheckoutStart) -> std::io::Result<Value> {
             checkout: Some(AgentCheckoutStart {
                 any_name: start.any_name,
             }),
+            trust: start.trust,
         }))?;
         if new_pane || response["error"]["code"].as_str() != Some("agent_pane_busy") {
             return Ok(response);
@@ -260,6 +265,7 @@ fn sent_at_text(seconds: Option<u64>) -> String {
 
 /// Starts or finds the checkout's agent, hands over the task once and reports it.
 pub(crate) fn start_in_checkout(start: CheckoutStart) -> std::io::Result<i32> {
+    super::warn_if_trust_has_no_effect(start.trust, &start.kind);
     let mut response = request_start(&start)?;
     if response.get("error").is_some() {
         return crate::cli::print_response(&response);
@@ -309,7 +315,8 @@ pub(crate) fn start_in_checkout(start: CheckoutStart) -> std::io::Result<i32> {
                 };
                 eprintln!(
                     "agent {name} is waiting on a startup prompt (usually whether to trust the \
-                     new folder); {kept}. Answer it there: klark agent focus {name}"
+                     new folder); {kept}. Answer it there: klark agent focus {name}; or run the same command \
+                     with --trust (in a git worktree the agent then trusts the whole repository)"
                 );
             } else {
                 eprintln!("agent {name} is not ready yet; the task is held and is sent when it is");

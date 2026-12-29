@@ -1683,6 +1683,8 @@ fn screen_shows_agent_blocked(terminal: &PaneTerminal, agent: Agent) -> bool {
 pub struct PaneRuntime {
     input_draft: Arc<Mutex<InputDraft>>,
     startup_hold: Arc<Mutex<StartupHold>>,
+    /// Writes of input so far, so a caller can tell that nothing else was typed.
+    user_writes: std::sync::atomic::AtomicU64,
     pane_id: PaneId,
     terminal: Arc<PaneTerminal>,
     io: PaneRuntimeIo,
@@ -2920,6 +2922,7 @@ impl PaneRuntime {
         Ok(Self {
             input_draft: Arc::default(),
             startup_hold: Arc::default(),
+            user_writes: Default::default(),
             pane_id,
             terminal,
             io,
@@ -3582,6 +3585,7 @@ impl PaneRuntime {
         Ok(Self {
             input_draft: Arc::default(),
             startup_hold: Arc::default(),
+            user_writes: Default::default(),
             pane_id,
             terminal,
             io,
@@ -4023,7 +4027,12 @@ impl PaneRuntime {
     }
 
     pub fn try_send_bytes(&self, bytes: Bytes) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        self.user_writes.fetch_add(1, Ordering::AcqRel);
         self.io.try_send_bytes(bytes)
+    }
+
+    pub(crate) fn user_writes(&self) -> u64 {
+        self.user_writes.load(Ordering::Acquire)
     }
 
     pub fn input_draft(&self) -> std::sync::MutexGuard<'_, InputDraft> {
@@ -4053,6 +4062,7 @@ impl PaneRuntime {
         deadline: Option<std::time::Instant>,
         enter_guard: Option<crate::pty::enter_guard::EnterGuard>,
     ) -> std::io::Result<std::sync::mpsc::Receiver<std::io::Result<()>>> {
+        self.user_writes.fetch_add(1, Ordering::AcqRel);
         self.io
             .queue_user_input_submission(text, enter, delay, deadline, enter_guard)
     }
@@ -4110,7 +4120,8 @@ impl PaneRuntime {
         let Ok(bytes) = crate::ghostty::encode_focus(event) else {
             return false;
         };
-        if let Err(err) = self.try_send_bytes(Bytes::from(bytes)) {
+        // A focus report is not input: it goes around the write count.
+        if let Err(err) = self.io.try_send_bytes(Bytes::from(bytes)) {
             warn!(err = %err, ?event, "failed to forward pane focus event");
         }
         true
@@ -4471,6 +4482,7 @@ impl PaneRuntime {
                 self_reported_agent_active: Arc::new(AtomicBool::new(false)),
                 input_draft: Arc::default(),
                 startup_hold: Arc::default(),
+                user_writes: Default::default(),
                 detect_reset_notify: Arc::new(Notify::new()),
                 managed_launch: Arc::default(),
                 pending_release: Arc::new(Mutex::new(None)),
@@ -5832,6 +5844,7 @@ mod tests {
             self_reported_agent_active: Arc::new(AtomicBool::new(false)),
             input_draft: Arc::default(),
             startup_hold: Arc::default(),
+            user_writes: Default::default(),
             cwd_process_exited: Arc::new(AtomicBool::new(false)),
             persistence_cwd: Mutex::new(None),
             pane_id,
@@ -5875,6 +5888,7 @@ mod tests {
             self_reported_agent_active: Arc::new(AtomicBool::new(false)),
             input_draft: Arc::default(),
             startup_hold: Arc::default(),
+            user_writes: Default::default(),
             cwd_process_exited: Arc::new(AtomicBool::new(false)),
             persistence_cwd: Mutex::new(None),
             pane_id,

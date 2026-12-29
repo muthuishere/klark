@@ -28,6 +28,7 @@ mod popup;
 mod runtime;
 mod session;
 mod startup;
+mod startup_trust;
 pub mod state;
 pub(crate) mod tab_bar_status;
 mod terminal_targets;
@@ -159,6 +160,8 @@ pub struct App {
     pub(crate) startup_launches: HashMap<crate::terminal::TerminalId, startup::StartupLaunch>,
     pub(crate) startup_returns: HashMap<crate::terminal::TerminalId, startup::StartupReturn>,
     pub(crate) startup_deadline: Option<Instant>,
+    /// Folders klark created for a workspace, until an agent is started there.
+    pub(crate) new_folders: HashMap<String, std::path::PathBuf>,
     pub(crate) pending_host_appearance_deadline: Option<Instant>,
     pane_host_appearance: Option<crate::terminal_theme::HostAppearance>,
     startup_per_agent_delay: Duration,
@@ -560,6 +563,7 @@ impl App {
                 crate::agent_lifecycle::set_keep_closed(config.agents.keep_closed_secs());
                 config.agents.close_idle_after_secs()
             },
+            auto_trust: config.agents.auto_trust(),
             last_idle_close_check: std::time::Instant::now(),
             closed_agents_path: (!cfg!(test)).then(crate::agent_lifecycle::closed_log_path),
             close_reason: crate::agent_lifecycle::REASON_USER,
@@ -694,6 +698,7 @@ impl App {
             startup_launches: HashMap::new(),
             startup_returns: HashMap::new(),
             startup_deadline: None,
+            new_folders: HashMap::new(),
             pending_host_appearance_deadline: None,
             pane_host_appearance: None,
             startup_per_agent_delay: Duration::from_millis(
@@ -984,8 +989,6 @@ impl App {
                 self.state.agent_panel_sort =
                     agent_panel_sort_from_config(config.ui.agent_panel_sort);
                 self.state.sidebar_agents = config.ui.sidebar.agents.clone();
-                self.state.close_idle_after_secs = config.agents.close_idle_after_secs();
-                crate::agent_lifecycle::set_keep_closed(config.agents.keep_closed_secs());
                 self.state.sidebar_spaces = config.ui.sidebar.spaces.clone();
                 self.state.sound = config.ui.sound.clone();
                 self.state.toast_config = config.ui.toast.clone();
@@ -1033,6 +1036,12 @@ impl App {
             } else {
                 self.state.headless_size = config.headless_size();
             }
+        }
+
+        if !invalid_section("agents") {
+            self.state.close_idle_after_secs = config.agents.close_idle_after_secs();
+            crate::agent_lifecycle::set_keep_closed(config.agents.keep_closed_secs());
+            self.state.auto_trust = config.agents.auto_trust();
         }
 
         if !invalid_section("advanced") {
@@ -1635,6 +1644,39 @@ mod tests {
             ratatui::style::Color::Rgb(7, 8, 9)
         );
         assert_eq!(app.state.palette.text, ratatui::style::Color::Rgb(4, 5, 6));
+    }
+
+    #[test]
+    fn config_reload_keeps_every_agents_setting() {
+        let _guard = config_env_lock().lock().unwrap();
+        let path = temp_config_path("reload-agents");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
+        let mut app = test_app();
+        std::fs::write(
+            &path,
+            "[agents]\nclose_idle_after = \"3h\"\nkeep_closed = \"2d\"\nauto_trust = \"all\"\n",
+        )
+        .unwrap();
+
+        let report = app.apply_config_from_disk(false);
+
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        assert_eq!(app.state.close_idle_after_secs, Some(3 * 3600));
+        assert_eq!(crate::agent_lifecycle::keep_closed_secs(), 2 * 86400);
+        assert_eq!(app.state.auto_trust, crate::config::AutoTrust::All);
+
+        std::fs::write(&path, "[agents]\nauto_trust = \"yes\"\n").unwrap();
+        let report = app.apply_config_from_disk(false);
+        assert!(
+            report.diagnostics.iter().any(|d| d.contains("auto_trust")),
+            "{:?}",
+            report.diagnostics
+        );
+        assert_eq!(app.state.auto_trust, crate::config::AutoTrust::Known);
+
+        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
@@ -3043,6 +3085,7 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req_agent_start_target".into(),
             method: crate::api::schema::Method::AgentStart(crate::api::schema::AgentStartParams {
+                trust: false,
                 name: "worker".into(),
                 kind: "pi".into(),
                 pane_id,
@@ -3088,6 +3131,7 @@ mod tests {
         let request = || crate::api::schema::Request {
             id: "req_agent_start_input".into(),
             method: crate::api::schema::Method::AgentStart(crate::api::schema::AgentStartParams {
+                trust: false,
                 name: "worker".into(),
                 kind: "codex".into(),
                 pane_id: pane_id.clone(),

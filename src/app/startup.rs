@@ -11,6 +11,7 @@ use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
 use super::agents::AGENT_START_SETTLE_DELAY;
 use super::api::{PromptSubmission, ValidatedAgentPrompt};
 use super::api_helpers::{encode_api_keys, encode_api_submission, encode_api_text};
+use super::startup_trust::TrustLaunch;
 use super::App;
 use crate::api::schema::{AgentPromptParams, AgentStartupTask, ResponseResult};
 use crate::detect::AgentState;
@@ -112,6 +113,14 @@ pub(crate) struct StartupLaunch {
     not_before: Option<Instant>,
     /// Carried over a handoff with the agent already in the foreground.
     agent_ran: bool,
+    /// The folder trust prompt klark may answer. Not carried over a handoff.
+    pub(crate) trust: Option<TrustLaunch>,
+}
+
+impl StartupLaunch {
+    pub(super) fn awaits_command(&self) -> bool {
+        self.command.is_some()
+    }
 }
 
 /// The input of a failed launch, one line at the front of the pane's queue,
@@ -389,7 +398,8 @@ impl App {
         {
             return false;
         }
-        let blocked = terminal.state == AgentState::Blocked;
+        // A trust prompt klark is about to answer does not block the caller.
+        let blocked = terminal.state == AgentState::Blocked && !self.trust_pending(&terminal_id);
         if blocked && !params.hold_until_ready {
             let _ = respond_to.send(super::api::agent_blocked_up_front(
                 id.to_owned(),
@@ -526,6 +536,7 @@ impl App {
         }
         let fast = self.startup_launches.iter().any(|(terminal_id, launch)| {
             launch.in_flight.is_some()
+                || launch.trust.as_ref().is_some_and(TrustLaunch::busy)
                 || self
                     .state
                     .terminals
@@ -621,7 +632,9 @@ impl App {
             } else {
                 HoldMode::Hold
             };
-            self.answer_waiting_tasks(terminal_id, dialog, now);
+            changed |= self.advance_trust(terminal_id, now);
+            let refuse = dialog && !self.trust_pending(terminal_id);
+            self.answer_waiting_tasks(terminal_id, refuse, now);
         } else if dialog_on_screen {
             runtime.startup_hold().mode = HoldMode::PassNew;
             self.answer_waiting_tasks(terminal_id, dialog, now);
@@ -714,6 +727,9 @@ impl App {
             tracing::warn!(err = %err, "failed to type the agent command");
             terminal.clear_agent_name();
             return true;
+        }
+        if let Some(trust) = &mut launch.trust {
+            trust.command_typed(runtime);
         }
         if let Some(draft) = draft {
             runtime.input_draft().text.clear();
@@ -1310,7 +1326,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::api::schema::{
         AgentSendKeysParams, AgentStartParams, ErrorResponse, Method, PaneSendKeysParams,
@@ -1320,17 +1336,17 @@ mod tests {
     use tokio::sync::mpsc::Receiver as PtyReceiver;
 
     /// One pane with a channel in place of its PTY.
-    struct Fixture {
-        app: App,
-        rx: PtyReceiver<Bytes>,
-        pane_id: String,
-        terminal_id: TerminalId,
-        written: Vec<u8>,
-        started: Instant,
+    pub(crate) struct Fixture {
+        pub(crate) app: App,
+        pub(crate) rx: PtyReceiver<Bytes>,
+        pub(crate) pane_id: String,
+        pub(crate) terminal_id: TerminalId,
+        pub(crate) written: Vec<u8>,
+        pub(crate) started: Instant,
     }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
             let mut app = App::new(
                 &crate::config::Config::default(),
@@ -1361,21 +1377,22 @@ mod tests {
             }
         }
 
-        fn request(&mut self, method: Method) -> String {
+        pub(crate) fn request(&mut self, method: Method) -> String {
             self.app.handle_api_request(Request {
                 id: "t".into(),
                 method,
             })
         }
 
-        fn ok(&mut self, method: Method) {
+        pub(crate) fn ok(&mut self, method: Method) {
             let response = self.request(method);
             serde_json::from_str::<SuccessResponse>(&response).expect(&response);
         }
 
-        fn start(&mut self, kind: &str, wait_for_shell: bool, prompt: Option<&str>) {
+        pub(crate) fn start(&mut self, kind: &str, wait_for_shell: bool, prompt: Option<&str>) {
             let pane_id = self.pane_id.clone();
             self.ok(Method::AgentStart(AgentStartParams {
+                trust: false,
                 name: "reviewer".into(),
                 kind: kind.into(),
                 pane_id,
@@ -1389,7 +1406,7 @@ mod tests {
             self.started = Instant::now();
         }
 
-        fn send_text(&mut self, text: &str) {
+        pub(crate) fn send_text(&mut self, text: &str) {
             let pane_id = self.pane_id.clone();
             self.ok(Method::PaneSendText(PaneSendTextParams {
                 pane_id,
@@ -1397,7 +1414,7 @@ mod tests {
             }));
         }
 
-        fn send_keys(&mut self, keys: &[&str]) {
+        pub(crate) fn send_keys(&mut self, keys: &[&str]) {
             let pane_id = self.pane_id.clone();
             self.ok(Method::PaneSendKeys(PaneSendKeysParams {
                 pane_id,
@@ -1405,7 +1422,7 @@ mod tests {
             }));
         }
 
-        fn typed(&mut self, text: &str) {
+        pub(crate) fn typed(&mut self, text: &str) {
             let runtime = self.runtime();
             let held = runtime
                 .hold_input(|| HeldInput::Text(text.into()))
@@ -1417,7 +1434,7 @@ mod tests {
             }
         }
 
-        fn prompt(
+        pub(crate) fn prompt(
             &mut self,
             text: &str,
             hold_until_ready: bool,
@@ -1438,14 +1455,14 @@ mod tests {
             response
         }
 
-        fn runtime(&self) -> &TerminalRuntime {
+        pub(crate) fn runtime(&self) -> &TerminalRuntime {
             self.app
                 .terminal_runtimes
                 .get(&self.terminal_id)
                 .expect("runtime")
         }
 
-        fn detect(&mut self, agent: Agent, state: AgentState) {
+        pub(crate) fn detect(&mut self, agent: Agent, state: AgentState) {
             self.app
                 .state
                 .terminals
@@ -1454,11 +1471,11 @@ mod tests {
                 .set_detected_state(Some(agent), state);
         }
 
-        fn terminal(&self) -> &crate::terminal::TerminalState {
+        pub(crate) fn terminal(&self) -> &crate::terminal::TerminalState {
             &self.app.state.terminals[&self.terminal_id]
         }
 
-        fn writes(&mut self) -> Vec<Bytes> {
+        pub(crate) fn writes(&mut self) -> Vec<Bytes> {
             let writes: Vec<Bytes> = std::iter::from_fn(|| self.rx.try_recv().ok()).collect();
             for write in &writes {
                 self.written.extend_from_slice(write);
@@ -1466,13 +1483,13 @@ mod tests {
             writes
         }
 
-        fn output(&mut self) -> String {
+        pub(crate) fn output(&mut self) -> String {
             self.writes();
             String::from_utf8_lossy(&std::mem::take(&mut self.written)).into_owned()
         }
 
         /// Runs the app's tick at `after` the start until everything held is out.
-        fn deliver(&mut self, after: Duration) {
+        pub(crate) fn deliver(&mut self, after: Duration) {
             let give_up = Instant::now() + Duration::from_secs(10);
             while !self.app.startup_launches.is_empty() {
                 assert!(Instant::now() < give_up, "held input was never delivered");
@@ -1484,22 +1501,22 @@ mod tests {
         }
 
         /// An agent without `[startup]` is ready once idle past the settle delay.
-        fn become_ready(&mut self) {
+        pub(crate) fn become_ready(&mut self) {
             self.detect(Agent::OpenCode, AgentState::Idle);
             self.deliver(Duration::from_secs(4));
         }
 
-        fn tick(&mut self, after: Duration) {
+        pub(crate) fn tick(&mut self, after: Duration) {
             self.app.advance_startups(self.started + after);
         }
 
-        fn seconds(&mut self, range: std::ops::Range<u64>) {
+        pub(crate) fn seconds(&mut self, range: std::ops::Range<u64>) {
             for second in range {
                 self.tick(Duration::from_secs(second));
             }
         }
 
-        fn shell_sample(&mut self, sample: (bool, bool)) {
+        pub(crate) fn shell_sample(&mut self, sample: (bool, bool)) {
             self.app
                 .startup_returns
                 .get_mut(&self.terminal_id)

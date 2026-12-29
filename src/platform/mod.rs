@@ -763,6 +763,39 @@ pub fn process_agent_hint(_pid: u32) -> Option<crate::detect::Agent> {
     None
 }
 
+/// Not read here: callers treat the environment as unknown.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn process_env_values(
+    _pid: u32,
+    _names: &[&str],
+) -> Option<Vec<Option<std::ffi::OsString>>> {
+    None
+}
+
+/// An empty environment means the kernel withheld it, not that nothing is set.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn env_values(environ: &[u8], names: &[&str]) -> Option<Vec<Option<std::ffi::OsString>>> {
+    use std::os::unix::ffi::OsStringExt;
+    let records: Vec<&[u8]> = environ
+        .split(|&byte| byte == 0)
+        .filter(|record| !record.is_empty())
+        .collect();
+    if records.is_empty() {
+        return None;
+    }
+    Some(
+        names
+            .iter()
+            .map(|name| {
+                records.iter().find_map(|record| {
+                    let value = record.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+                    Some(std::ffi::OsString::from_vec(value.to_vec()))
+                })
+            })
+            .collect(),
+    )
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn parse_agent_env_hint(environ: &[u8]) -> Option<crate::detect::Agent> {
     for record in environ.split(|&byte| byte == 0) {
