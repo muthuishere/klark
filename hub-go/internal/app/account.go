@@ -20,8 +20,12 @@ type accountView struct {
 	ManagedBy string `json:"managedBy,omitempty"`
 	// PasswordVar names the environment variable that sets this password on every start.
 	PasswordVar string `json:"passwordVar,omitempty"`
-	MinPassword int    `json:"minPassword"`
+	// UsernameFixed says why the person cannot rename this account themselves.
+	UsernameFixed string `json:"usernameFixed,omitempty"`
+	MinPassword   int    `json:"minPassword"`
 }
+
+const renameRefused = "ask an administrator to rename this account"
 
 func (a *App) account(u auth.User) accountView {
 	v := accountView{Username: u.Name, DisplayName: u.Display, Source: u.Source, MinPassword: config.MinPassword}
@@ -38,6 +42,10 @@ func (a *App) account(u auth.User) accountView {
 	case v.Editable:
 		if v.Source == "builtin" {
 			v.PasswordVar = a.Auth.PasswordVar()
+		}
+		// a local name chosen freely could be a directory person's name
+		if !u.Admin && a.Auth.ExternalSignIn() {
+			v.UsernameFixed = renameRefused
 		}
 	case v.Source == "env":
 		v.ManagedBy = "the hub's HUB_USERS environment variable"
@@ -86,6 +94,10 @@ func (a *App) putAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	renamed := next.Name != cur.Name
+	if renamed && v.UsernameFixed != "" {
+		jsonErr(w, http.StatusConflict, v.UsernameFixed)
+		return
+	}
 	if renamed && !strings.EqualFold(next.Name, cur.Name) {
 		if !auth.ValidUsername(next.Name) {
 			jsonErr(w, http.StatusBadRequest, "username: 1-64 letters, digits, '.', '_', '-' or '@', starting with a letter or digit")
@@ -97,8 +109,8 @@ func (a *App) putAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if b.NewPassword != "" {
-		if v.PasswordVar != "" {
-			jsonErr(w, http.StatusConflict, v.PasswordVar+" sets this password on every start: change it there")
+		if lock := a.Auth.PasswordLock(cur); lock != "" {
+			jsonErr(w, http.StatusConflict, lock)
 			return
 		}
 		if len(b.NewPassword) < config.MinPassword {

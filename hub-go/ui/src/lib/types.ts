@@ -1,6 +1,6 @@
 export interface Me { username: string; displayName?: string; admin?: boolean }
 /** GET /api/account: the signed-in person's own account. */
-export interface Account { username: string; displayName: string; source: string; editable: boolean; managedBy?: string; passwordVar?: string; minPassword: number }
+export interface Account { username: string; displayName: string; source: string; editable: boolean; managedBy?: string; passwordVar?: string; usernameFixed?: string; minPassword: number }
 export interface Providers {
   static?: boolean;
   directory?: { mode?: string; name?: string };
@@ -25,7 +25,7 @@ export interface FileMeta {
   path: string; name: string; view: string; size_label?: string; lines?: number; lang?: string; raw?: string; download?: string;
 }
 export interface HubMessage { ts: string; from: string; to: string; text: string; ok: boolean; error?: string; sender?: string }
-export interface AdminUser { username: string; displayName?: string; admin?: boolean; source?: string; groups?: string[] }
+export interface AdminUser { username: string; displayName?: string; admin?: boolean; source?: string; groups?: string[]; passwordVar?: string }
 export interface AdminMachine { name: string; status?: string; approvedBy?: string; created?: string }
 
 export interface AgentStat { paneId: string; name: string; state: string; rssBytes: number; cpuPercent: number }

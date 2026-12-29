@@ -49,6 +49,21 @@ func (s *Service) Reserved(name string) bool {
 	return err == nil && strings.EqualFold(u.Name, name)
 }
 
+// ExternalSignIn says whether people can also sign in from somewhere else: a directory, ADFS
+// (the mock counts) or an OIDC provider. Read on each request: the directory can change without a restart.
+func (s *Service) ExternalSignIn() bool {
+	return s.DirectoryMode() != "local" || s.adfsEnabled() || len(s.Cfg.OIDCProviders) > 0
+}
+
+// PasswordLock is why this account's password cannot be changed here because an environment
+// variable sets it on every start, or "".
+func (s *Service) PasswordLock(u store.User) string {
+	if v := s.PasswordVar(); v != "" && u.Source == "builtin" && !s.envUser(u.Name) {
+		return v + " sets this password on every start: change it there"
+	}
+	return ""
+}
+
 // envUser says whether HUB_USERS defines this account.
 func (s *Service) envUser(name string) bool {
 	for _, u := range s.Cfg.Users {

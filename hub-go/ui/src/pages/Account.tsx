@@ -59,7 +59,8 @@ export function AccountSettings() {
         )}
         {acc?.editable && (
           <form className="stack account" onSubmit={save} noValidate>
-            <label>Username<input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={username} onChange={(e) => setUsername(e.target.value)} /></label>
+            <label>Username<input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required readOnly={!!acc.usernameFixed} value={username} onChange={(e) => setUsername(e.target.value)} /></label>
+            {acc.usernameFixed && <p className="muted">The username is fixed: {acc.usernameFixed}.</p>}
             <label>Display name<input name="name" autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} /></label>
             {acc.passwordVar ? (
               <p className="muted">The password is set by <code>{acc.passwordVar}</code> on every start of the hub. Change it there.</p>

@@ -19,10 +19,20 @@ func (a *App) adminUsers(w http.ResponseWriter, _ *http.Request) {
 		jsonErr(w, 500, err.Error())
 		return
 	}
-	if rows == nil {
-		rows = []store.User{}
+	type row struct {
+		store.User
+		// PasswordVar names the variable that sets this row's password on every start.
+		PasswordVar string `json:"passwordVar,omitempty"`
 	}
-	jsonOut(w, 200, rows)
+	out := []row{}
+	for _, u := range rows {
+		r := row{User: u}
+		if a.Auth.PasswordLock(u) != "" {
+			r.PasswordVar = a.Auth.PasswordVar()
+		}
+		out = append(out, r)
+	}
+	jsonOut(w, 200, out)
 }
 
 // adminSaveUser creates a user or updates it (password, display name, role). Users from HUB_USERS are reset to
@@ -65,6 +75,12 @@ func (a *App) adminSaveUser(w http.ResponseWriter, r *http.Request) {
 	if !exists && a.Auth.Reserved(name) {
 		jsonErr(w, 409, "that username is reserved for the built-in account")
 		return
+	}
+	if exists && b.Password != "" {
+		if lock := a.Auth.PasswordLock(cur); lock != "" {
+			jsonErr(w, http.StatusConflict, lock)
+			return
+		}
 	}
 	u := store.User{Name: name, DisplayName: b.DisplayName, Admin: b.Admin, Source: "local", Groups: b.Groups}
 	if b.Source != "" {

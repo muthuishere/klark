@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../auth';
 import { AccountSettings } from '../pages/Account';
+import { AdminUsers } from '../pages/Admin';
 import { mockFetch, setBase } from './helpers';
 
 const account = { username: 'pat', displayName: 'Pat', source: 'builtin', editable: true, minPassword: 8 };
@@ -76,6 +77,30 @@ describe('account settings', () => {
     expect(await screen.findByText('KLARKHUB_ADMIN_PWD')).toBeInTheDocument();
     expect(screen.queryByLabelText('New password')).toBeNull();
     expect(screen.getByLabelText('Username')).toBeInTheDocument();
+  });
+
+  it('shows a fixed username read-only, with the reason, and still takes a password', async () => {
+    hub({ ...account, source: 'local', usernameFixed: 'ask an administrator to rename this account' });
+    page();
+    expect(await screen.findByLabelText('Username')).toHaveAttribute('readonly');
+    expect(screen.getByText(/ask an administrator to rename this account/)).toBeInTheDocument();
+    expect(screen.getByLabelText('New password')).toBeInTheDocument();
+  });
+
+  it('on the users page, says why the built-in password cannot be set', async () => {
+    const calls = mockFetch((u, init) => {
+      if (u.endsWith('api/auth/me')) return { body: { username: 'pat', admin: true } };
+      if (init.method === 'POST') return { body: {} };
+      return { body: [{ username: 'pat', admin: true, source: 'builtin', passwordVar: 'KLARKHUB_ADMIN_PWD' }] };
+    });
+    render(<MemoryRouter><AuthProvider><AdminUsers /></AuthProvider></MemoryRouter>);
+    await screen.findByText('pat');
+    await userEvent.type(screen.getByLabelText('Name'), 'Pat');
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(screen.getByText(/sets this password on every start/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save user' }));
+    await waitFor(() => expect(calls.some((c) => c.init.method === 'POST')).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.init.method === 'POST')!.init.body)).password).toBe('');
   });
 
   it('is read-only for an account managed elsewhere', async () => {
