@@ -632,13 +632,15 @@ impl App {
             } else {
                 HoldMode::Hold
             };
-            changed |= self.advance_trust(terminal_id, now);
+            changed |= self.advance_trust(terminal_id, pending, now);
             let refuse = dialog && !self.trust_pending(terminal_id);
             self.answer_waiting_tasks(terminal_id, refuse, now);
         } else if dialog_on_screen {
             runtime.startup_hold().mode = HoldMode::PassNew;
+            changed |= self.advance_trust(terminal_id, pending, now);
             self.answer_waiting_tasks(terminal_id, dialog, now);
         } else {
+            changed |= self.advance_trust(terminal_id, pending, now);
             changed |= self.drain_startup(terminal_id);
             // A task still waiting out the message gap must not leave its
             // caller waiting past what its client will read.

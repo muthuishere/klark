@@ -91,6 +91,13 @@ impl Trust {
         String::new()
     }
 
+    /// The agent takes the answer and shows its composer.
+    fn closes(&mut self) {
+        self.screen("❯ ");
+        self.pane.detect(Agent::Claude, AgentState::Idle);
+        assert_eq!(self.step(), "");
+    }
+
     fn info(&self) -> (bool, Option<AgentTrustAnswer>) {
         let agent = &self.pane.app.collect_agent_infos()[0];
         (agent.trust_pending, agent.trust_answered)
@@ -112,7 +119,7 @@ async fn the_dialog_is_accepted_and_the_task_follows_once() {
     assert_eq!(test.step(), "");
     test.dialog(1);
     assert_eq!(test.step(), ENTER);
-    assert_eq!(test.info(), (true, Some(AgentTrustAnswer::KnownWorktree)));
+    assert_eq!(test.info(), (true, None), "not before the dialog closes");
     assert_eq!(test.step(), "", "the task never goes into the dialog");
 
     test.screen("❯ ");
@@ -141,6 +148,51 @@ async fn the_dialog_is_accepted_and_the_task_follows_once() {
         test.pane.terminal().startup_task,
         Some(AgentStartupTask::Sent)
     );
+}
+
+/// Claude draws its dialog, then builds it again with the marker back on "No".
+#[tokio::test]
+async fn the_marker_going_back_is_followed() {
+    let mut test = Trust::new();
+    test.start(false);
+    test.dialog(0);
+    assert_eq!(test.step(), DOWN);
+    test.dialog(1);
+    test.millis += 20;
+    test.pane.tick(Duration::from_millis(test.millis));
+    assert_eq!(test.pane.output(), "", "not before the dialog has settled");
+    test.dialog(0);
+    assert_eq!(test.step(), DOWN);
+    test.dialog(1);
+    assert_eq!(test.step(), ENTER);
+    // The Enter was dropped as well.
+    test.dialog(0);
+    assert_eq!(test.step(), DOWN);
+    assert_eq!(test.info(), (true, None));
+    test.dialog(1);
+    assert_eq!(test.step(), ENTER);
+    test.closes();
+    assert_eq!(test.info(), (false, Some(AgentTrustAnswer::KnownWorktree)));
+}
+
+#[tokio::test]
+async fn a_dialog_that_keeps_going_back_is_left_to_the_person() {
+    let mut test = Trust::new();
+    test.start(false);
+    let mut keys = 0;
+    loop {
+        test.dialog(0);
+        if test.step().is_empty() {
+            break;
+        }
+        keys += 1;
+        assert!(keys < 20, "never gives up");
+        test.dialog(1);
+        test.millis += 20;
+        test.pane.tick(Duration::from_millis(test.millis));
+    }
+    assert_eq!(keys, 6);
+    assert_eq!(test.info(), (false, None));
 }
 
 #[tokio::test]
@@ -223,6 +275,7 @@ async fn the_trust_flag_answers_with_the_setting_off() {
     assert_eq!(test.step(), DOWN);
     test.dialog(1);
     assert_eq!(test.step(), ENTER);
+    test.closes();
     assert_eq!(test.info().1, Some(AgentTrustAnswer::Flag));
 }
 
@@ -253,7 +306,8 @@ async fn asking_again_with_the_trust_flag_answers_the_waiting_dialog() {
     assert_eq!(test.step(), DOWN);
     test.dialog(1);
     assert_eq!(test.step(), ENTER);
-    assert_eq!(test.info(), (true, Some(AgentTrustAnswer::Flag)));
+    test.closes();
+    assert_eq!(test.info(), (false, Some(AgentTrustAnswer::Flag)));
 }
 
 #[tokio::test]
@@ -277,6 +331,7 @@ async fn only_the_first_launch_takes_the_new_folder() {
     let path = folder.to_string_lossy().into_owned();
     test.screen(&claude_screen(&path, 1));
     assert_eq!(test.step(), ENTER);
+    test.closes();
     assert_eq!(test.info().1, Some(AgentTrustAnswer::NewFolder));
 }
 

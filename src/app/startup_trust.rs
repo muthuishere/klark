@@ -1,7 +1,12 @@
 //! Answers the folder trust prompt of an agent klark is starting, when
-//! `agent_trust` allows it. Only for a pending launch, at most once, never
+//! `agent_trust` allows it. Only for a pending launch, for one dialog, never
 //! after anything else was written to the pane, and only by reading: one key,
 //! then the screen again.
+//!
+//! Claude builds its dialog twice: about 150 ms after it is first drawn the
+//! marker is back on "No, exit", and an Enter in between is lost or taken for
+//! that row. So a key is sent only to a dialog that has stopped changing, and
+//! the marker going back is not the end.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -18,8 +23,12 @@ use crate::detect::manifest::{TrustDialogSpec, TrustPath};
 use crate::detect::{Agent, AgentState};
 use crate::terminal::{TerminalId, TerminalRuntime};
 
+/// How long the dialog must look the same before it gets a key.
+const SETTLE: Duration = Duration::from_millis(250);
 /// How long a key may take to show on screen.
 const KEY_TIMEOUT: Duration = Duration::from_secs(2);
+/// Keys for one dialog, those the agent dropped included.
+const MAX_KEYS: u8 = 6;
 /// How long an accepted dialog may stay on screen and still count as ours.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -45,18 +54,40 @@ enum Phase {
         answer: Receiver<Option<AgentTrustAnswer>>,
         dialog: TrustDialog,
     },
-    /// Moving the marker to the accepting row. `dialog` is what the screen
-    /// should show; `sent` what it showed before a key still on its way.
-    Selecting {
-        answer: AgentTrustAnswer,
-        dialog: TrustDialog,
-        sent: Option<(usize, Instant)>,
-    },
-    /// Enter was sent.
+    /// Moving the marker to the accepting row, then Enter.
+    Selecting(Selection),
+    /// Enter was sent. The dialog comes back when the agent dropped it.
     Answered {
-        since: Instant,
+        selection: Selection,
+        at: Instant,
     },
     Over,
+}
+
+struct Selection {
+    answer: AgentTrustAnswer,
+    /// The dialog as last seen, and since when it looks like that.
+    dialog: TrustDialog,
+    since: Instant,
+    /// When a key was sent that does not show yet.
+    sent: Option<Instant>,
+    keys: u8,
+}
+
+impl Selection {
+    /// Takes in what the screen shows; `false` when it is not this dialog.
+    fn observe(&mut self, seen: Option<TrustDialog>, now: Instant) -> bool {
+        let Some(seen) = seen else { return false };
+        if seen.variant != self.dialog.variant || seen.paths != self.dialog.paths {
+            return false;
+        }
+        if seen.highlighted != self.dialog.highlighted {
+            self.dialog = seen;
+            self.since = now;
+            self.sent = None;
+        }
+        true
+    }
 }
 
 impl TrustLaunch {
@@ -99,7 +130,7 @@ impl TrustLaunch {
     pub(crate) fn pending(&self, runtime: &TerminalRuntime) -> bool {
         match self.phase {
             Phase::Watching => self.undisturbed(runtime) && self.read(runtime).is_some(),
-            Phase::Deciding { .. } | Phase::Selecting { .. } | Phase::Answered { .. } => true,
+            Phase::Deciding { .. } | Phase::Selecting(_) | Phase::Answered { .. } => true,
             Phase::Over => false,
         }
     }
@@ -107,8 +138,13 @@ impl TrustLaunch {
     pub(crate) fn busy(&self) -> bool {
         matches!(
             self.phase,
-            Phase::Deciding { .. } | Phase::Selecting { .. } | Phase::Answered { .. }
+            Phase::Deciding { .. } | Phase::Selecting(_) | Phase::Answered { .. }
         )
+    }
+
+    /// Whether Enter was sent and the dialog has yet to close.
+    fn closing(&self) -> bool {
+        matches!(self.phase, Phase::Answered { .. })
     }
 
     /// Sends one named key, if the agent still owns the pane.
@@ -167,7 +203,7 @@ impl TrustLaunch {
         }
     }
 
-    /// One step. Returns the answer when Enter has just been sent.
+    /// One step. Returns the answer when the dialog has closed on it.
     fn advance(
         &mut self,
         mode: AutoTrust,
@@ -195,67 +231,71 @@ impl TrustLaunch {
             Phase::Deciding { answer, dialog } => match answer.try_recv() {
                 Err(TryRecvError::Empty) => Phase::Deciding { answer, dialog },
                 Ok(Some(answer)) if self.read(runtime).as_ref() == Some(&dialog) => {
-                    Phase::Selecting {
+                    Phase::Selecting(Selection {
                         answer,
                         dialog,
+                        since: now,
                         sent: None,
-                    }
+                        keys: 0,
+                    })
                 }
                 _ => Phase::Over,
             },
-            Phase::Selecting {
-                answer,
-                mut dialog,
-                mut sent,
-            } => {
-                let seen = self.read(runtime);
-                let accept = self.spec.variants.get(dialog.variant)?.accept;
-                let waiting = sent.is_some_and(|(before, at)| {
-                    seen.as_ref().is_some_and(|seen| {
-                        seen.variant == dialog.variant
-                            && seen.paths == dialog.paths
-                            && seen.highlighted == before
-                    }) && now.saturating_duration_since(at) < KEY_TIMEOUT
-                });
-                if waiting {
-                    Phase::Selecting {
-                        answer,
-                        dialog,
-                        sent,
-                    }
-                } else if seen.as_ref() != Some(&dialog) {
+            Phase::Selecting(mut selection) => {
+                let accept = self.spec.variants.get(selection.dialog.variant)?.accept;
+                let waited = |since| now.saturating_duration_since(since);
+                if !selection.observe(self.read(runtime), now) {
                     Phase::Over
-                } else if dialog.highlighted == accept {
-                    // Read once more: Enter on any other row could quit.
-                    if self.read(runtime).as_ref() == Some(&dialog) && self.send(runtime, "enter") {
-                        answered = Some(answer);
-                        Phase::Answered { since: now }
+                } else if let Some(at) = selection.sent {
+                    // The key has not shown yet.
+                    if waited(at) < KEY_TIMEOUT {
+                        Phase::Selecting(selection)
                     } else {
                         Phase::Over
                     }
+                } else if waited(selection.since) < SETTLE {
+                    Phase::Selecting(selection)
+                } else if selection.keys >= MAX_KEYS {
+                    Phase::Over
                 } else {
-                    let before = dialog.highlighted;
-                    let down = before < accept;
-                    if self.send(runtime, if down { "down" } else { "up" }) {
-                        dialog.highlighted = if down { before + 1 } else { before - 1 };
-                        sent = Some((before, now));
-                        Phase::Selecting {
-                            answer,
-                            dialog,
-                            sent,
-                        }
-                    } else {
+                    let row = selection.dialog.highlighted;
+                    let key = match row.cmp(&accept) {
+                        std::cmp::Ordering::Less => "down",
+                        std::cmp::Ordering::Greater => "up",
+                        std::cmp::Ordering::Equal => "enter",
+                    };
+                    selection.keys += 1;
+                    // Read once more: Enter on any other row could quit.
+                    if self.read(runtime).as_ref() != Some(&selection.dialog)
+                        || !self.send(runtime, key)
+                    {
                         Phase::Over
+                    } else if row == accept {
+                        Phase::Answered { selection, at: now }
+                    } else {
+                        selection.sent = Some(now);
+                        Phase::Selecting(selection)
                     }
                 }
             }
-            Phase::Answered { since } => {
-                let open = blocked
-                    || self.read(runtime).is_some()
-                    || runtime.screen_shows_agent_blocked(self.kind);
-                if open && now.saturating_duration_since(since) < CLOSE_TIMEOUT {
-                    Phase::Answered { since }
+            Phase::Answered { mut selection, at } => {
+                let accept = self.spec.variants.get(selection.dialog.variant)?.accept;
+                let seen = self.read(runtime);
+                if selection.observe(seen.clone(), now) && selection.dialog.highlighted != accept {
+                    // Built again before it took the Enter.
+                    Phase::Selecting(selection)
+                } else if seen.is_some() || blocked || runtime.screen_shows_agent_blocked(self.kind)
+                {
+                    if now.saturating_duration_since(at) < CLOSE_TIMEOUT {
+                        Phase::Answered { selection, at }
+                    } else {
+                        Phase::Over
+                    }
                 } else {
+                    // Gone. With the agent gone too, it was not accepted.
+                    if super::agents::runtime_hosts_agent(runtime, self.kind) {
+                        answered = Some(selection.answer);
+                    }
                     Phase::Over
                 }
             }
@@ -354,8 +394,14 @@ impl App {
         }
     }
 
-    /// Moves the trust prompt of a pending launch on.
-    pub(super) fn advance_trust(&mut self, terminal_id: &TerminalId, now: Instant) -> bool {
+    /// Moves the trust prompt of a launch on. Once the launch is no longer
+    /// `pending`, only to see an accepted dialog close.
+    pub(super) fn advance_trust(
+        &mut self,
+        terminal_id: &TerminalId,
+        pending: bool,
+        now: Instant,
+    ) -> bool {
         let mode = self.state.auto_trust;
         let (Some(trust), Some(terminal), Some(runtime)) = (
             self.startup_launches
@@ -366,6 +412,9 @@ impl App {
         ) else {
             return false;
         };
+        if !pending && !trust.closing() {
+            return false;
+        }
         let blocked = terminal.state == AgentState::Blocked;
         let Some(answer) = trust.advance(mode, runtime, blocked, now) else {
             return false;
