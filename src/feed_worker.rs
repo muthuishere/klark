@@ -24,6 +24,7 @@ use crate::feed::message::{self, Frame};
 use crate::feed::model::{format_duration, FeedDef, Mode, Status, SubStatus};
 use crate::feed::queue::{Batch, Queue};
 use crate::feed::schedule::{Rate, SendCheck};
+use crate::feed::shell;
 use crate::feed::store::Store;
 use crate::feed::{PENDING_CAP_BYTES, QUIET_MS};
 
@@ -80,7 +81,9 @@ fn poll_timeout(interval_secs: u64) -> Duration {
 }
 
 fn filter_timeout() -> Duration {
-    Duration::from_secs(if test_mode() { 3 } else { 30 })
+    // PowerShell on a busy Windows machine can need seconds just to start.
+    let test = if cfg!(windows) { 15 } else { 3 };
+    Duration::from_secs(if test_mode() { test } else { 30 })
 }
 
 /// How often a worker with nobody reachable looks again.
@@ -94,10 +97,15 @@ fn away_check_ms() -> u64 {
 
 // ---------------------------------------------------------------- processes
 
-/// The command through the user's shell, in its own process group so the
+/// The command through the feed's shell, in its own process group so the
 /// whole pipeline can be stopped together.
-pub(crate) fn spawn_shell(command: &str, cwd: &str, stdin: bool) -> std::io::Result<Child> {
-    let mut c = shell_command(command);
+pub(crate) fn spawn_shell(
+    shell: Option<&str>,
+    command: &str,
+    cwd: &str,
+    stdin: bool,
+) -> std::io::Result<Child> {
+    let mut c = shell_command_in(shell, command);
     if !cwd.is_empty() {
         c.current_dir(cwd);
     }
@@ -145,6 +153,38 @@ fn check_every_ms(reachable: bool, all_down: bool) -> u64 {
     }
 }
 
+/// `command` through the shell the feed named with `--shell`, or the platform
+/// default ([`shell_command`], also what hooks use).
+pub(crate) fn shell_command_in(shell: Option<&str>, command: &str) -> Command {
+    let Some(shell) = shell else {
+        return shell_command(command);
+    };
+    match shell::kind(Some(shell), cfg!(windows)) {
+        shell::Kind::PowerShell => {
+            let mut c = Command::new(shell);
+            c.args(shell::powershell_args(command));
+            c
+        }
+        #[cfg(windows)]
+        shell::Kind::Cmd => cmd_command(shell, command),
+        _ => {
+            // A resumed feed still gets a new pane's environment and login
+            // mode, with the feed's own shell.
+            #[cfg(unix)]
+            if let Some((_, mode)) = PANE_SHELL.get() {
+                let config = crate::pane::PaneShellConfig::new(shell, *mode);
+                match crate::pane::pane_shell_run_command(config, command) {
+                    Ok(c) => return c,
+                    Err(e) => eprintln!("klark feed: {shell}: {e}; running it without"),
+                }
+            }
+            let mut c = Command::new(shell);
+            c.arg("-c").arg(command);
+            c
+        }
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn shell_command(command: &str) -> Command {
     if let Some((shell, mode)) = PANE_SHELL.get() {
@@ -166,6 +206,11 @@ pub(crate) fn shell_command(command: &str) -> Command {
 #[cfg(windows)]
 pub(crate) fn shell_command(command: &str) -> Command {
     let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
+    cmd_command(&shell, command)
+}
+
+#[cfg(windows)]
+fn cmd_command(shell: &str, command: &str) -> Command {
     use std::os::windows::process::CommandExt;
     let mut c = Command::new(shell);
     // Raw, not `.arg()`: Rust escapes quotes as \" for the C runtime, which
@@ -277,6 +322,7 @@ impl Capture {
 /// Runs `command` to completion (or `timeout`, or a stop), feeding `stdin`.
 /// `started` gets the child's pid as soon as it runs.
 pub(crate) fn run_capture(
+    shell: Option<&str>,
     command: &str,
     cwd: &str,
     stdin: Option<&[u8]>,
@@ -285,7 +331,7 @@ pub(crate) fn run_capture(
     stop: &AtomicBool,
     started: &dyn Fn(u32),
 ) -> Capture {
-    let mut c = shell_command(command);
+    let mut c = shell_command_in(shell, command);
     if !cwd.is_empty() {
         c.current_dir(cwd);
     }
@@ -372,8 +418,14 @@ pub(crate) fn run_capture(
     cap
 }
 
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
+/// Rotates a log its writer holds open for appending: the content goes to
+/// `old`, the file is emptied and the writer carries on at its start.
+fn copy_and_truncate(path: &std::path::Path, old: &std::path::Path) -> std::io::Result<()> {
+    std::fs::copy(path, old)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .set_len(0)
 }
 
 /// The worker log, created 0600 like every other feed file (it holds
@@ -815,9 +867,14 @@ impl Worker {
             Mode::Stream => {
                 self.start_stream()?;
                 // A command that dies at once (a typo, exit 127) is the
-                // caller's mistake: say so, send nothing.
+                // caller's mistake: say so, send nothing. PowerShell alone
+                // can take over a second to start.
+                let window = match shell::kind(self.def.shell.as_deref(), cfg!(windows)) {
+                    shell::Kind::PowerShell => Duration::from_secs(3),
+                    _ => Duration::from_secs(1),
+                };
                 let first = Instant::now();
-                while first.elapsed() < Duration::from_secs(1) {
+                while first.elapsed() < window {
                     let st = self.stream.as_mut().expect("stream");
                     if let Ok(Some(status)) = st.child.try_wait() {
                         if status.success() {
@@ -864,6 +921,7 @@ impl Worker {
                 // to whoever started the feed.
                 let id = self.id.clone();
                 let cap = run_capture(
+                    self.def.shell.as_deref(),
                     &self.def.command,
                     &self.def.cwd,
                     None,
@@ -911,8 +969,13 @@ impl Worker {
     }
 
     fn start_stream(&mut self) -> Result<(), String> {
-        let mut child = spawn_shell(&self.def.command, &self.def.cwd, false)
-            .map_err(|e| format!("starting {}: {e}", self.def.command))?;
+        let mut child = spawn_shell(
+            self.def.shell.as_deref(),
+            &self.def.command,
+            &self.def.cwd,
+            false,
+        )
+        .map_err(|e| format!("starting {}: {e}", self.def.command))?;
         self.record_child(child.id());
         // Bounded: while the worker is held up (a slow filter, a prompt), a
         // flooding command waits on its pipe instead of filling memory.
@@ -1108,6 +1171,7 @@ impl Worker {
     fn start_poll(&mut self) {
         let (tx, rx) = mpsc::channel();
         let command = self.def.command.clone();
+        let shell = self.def.shell.clone();
         let cwd = self.def.cwd.clone();
         let timeout = poll_timeout(self.def.timing_secs);
         // Every way the worker ends goes through kill_command, which sets
@@ -1116,9 +1180,18 @@ impl Worker {
         let k = kill.clone();
         std::thread::spawn(move || {
             let txs = tx.clone();
-            let cap = run_capture(&command, &cwd, None, &[], timeout, &k, &|pid| {
-                let _ = txs.send(PollMsg::Started(pid));
-            });
+            let cap = run_capture(
+                shell.as_deref(),
+                &command,
+                &cwd,
+                None,
+                &[],
+                timeout,
+                &k,
+                &|pid| {
+                    let _ = txs.send(PollMsg::Started(pid));
+                },
+            );
             let _ = tx.send(PollMsg::Done(cap));
         });
         self.poll_rx = Some(rx);
@@ -1174,12 +1247,14 @@ impl Worker {
                     return Err((None, e.to_string()));
                 }
                 let (pp, cp) = (self.store.path(&pf), self.store.path(&cf));
+                let kind = shell::kind(self.def.shell.as_deref(), cfg!(windows));
                 let line = format!(
                     "{cmd} {} {}",
-                    shell_quote(&pp.display().to_string()),
-                    shell_quote(&cp.display().to_string())
+                    shell::quote(kind, &pp.display().to_string()),
+                    shell::quote(kind, &cp.display().to_string())
                 );
                 let cap = run_capture(
+                    self.def.shell.as_deref(),
                     &line,
                     &self.def.cwd,
                     None,
@@ -1352,6 +1427,7 @@ impl Worker {
         }
         let body = lines.join("\n") + "\n";
         let cap = run_capture(
+            self.def.shell.as_deref(),
             &f,
             &self.def.cwd,
             Some(body.as_bytes()),
@@ -1573,7 +1649,16 @@ impl Worker {
         if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) <= LOG_CAP {
             return;
         }
-        let _ = std::fs::rename(&path, self.store.path(&format!("{}.log.1", self.id)));
+        let old = self.store.path(&format!("{}.log.1", self.id));
+        // Windows cannot point this process's own stdout at a new file, so
+        // the log keeps its name: copied aside, then emptied.
+        if cfg!(windows) {
+            if let Err(e) = copy_and_truncate(&path, &old) {
+                eprintln!("klark feed {}: rotating the log: {e}", self.id);
+            }
+            return;
+        }
+        let _ = std::fs::rename(&path, &old);
         #[cfg(unix)]
         if let Ok(f) = open_log(&path) {
             use std::os::unix::io::AsRawFd;
@@ -1821,6 +1906,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let t = Instant::now();
         let cap = run_capture(
+            None,
             "sleep 30; echo never",
             "",
             None,
@@ -1839,6 +1925,7 @@ mod tests {
     fn capture_feeds_stdin_and_env() {
         let stop = AtomicBool::new(false);
         let cap = run_capture(
+            None,
             "cat; echo \"$X\"",
             "",
             Some(b"in\n"),
@@ -1857,6 +1944,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let t = Instant::now();
         let cap = run_capture(
+            None,
             "ping -n 30 127.0.0.1 >nul & echo never",
             "",
             None,
@@ -1875,6 +1963,7 @@ mod tests {
     fn capture_feeds_stdin_and_env_on_windows() {
         let stop = AtomicBool::new(false);
         let cap = run_capture(
+            None,
             "more & echo %X%",
             "",
             Some(b"in\r\n"),
@@ -1909,8 +1998,22 @@ mod tests {
     }
 
     #[test]
-    fn quoting() {
-        assert_eq!(shell_quote("a b"), "'a b'");
-        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    fn a_log_held_open_is_rotated_in_place() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("klark-feed-rot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, old) = (dir.join("f.log"), dir.join("f.log.1"));
+        let _ = std::fs::remove_file(&path);
+        let mut writer = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(writer, "one").unwrap();
+        copy_and_truncate(&path, &old).unwrap();
+        writeln!(writer, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
+        std::fs::remove_dir_all(dir).ok();
     }
 }

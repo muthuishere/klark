@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::agent_index::{call, local_agents, parse_address, resolve, session_socket, Route};
 use crate::config::FeedsConfig;
 use crate::feed::model::{format_duration, join_key, parse_duration, FeedDef, Mode, Status, Sub};
+use crate::feed::shell;
 use crate::feed::store::Store;
 use crate::feed::{
     DEFAULT_GAP_SECS, DEFAULT_IDLE_STOP_SECS, DEFAULT_MAX_BYTES, DEFAULT_MAX_PER_HOUR, MIN_GAP_SECS,
@@ -52,6 +53,8 @@ options (defaults from klark feed set):
   --interval <secs>      time between two runs (poll; default 30, min 5)
   --diff lines|unified|\"<command>\"   what is new in a poll (default lines)
   --filter \"<command>\"   judge each batch first: prints true/false or exits 0/1
+  --shell <name|path>    shell for the source, --diff and --filter: cmd, powershell,
+                         pwsh or a path (default: $SHELL, on Windows %COMSPEC%)
   --max-bytes <n>        largest message an agent receives (default 4096)
   --max-per-hour <n>     stop a subscription above this many messages an hour (default 30; 0 = no limit)
   --idle-stop <duration> stop a feed that delivered nothing for this long (default 7d; 0 = never)
@@ -63,8 +66,32 @@ options (defaults from klark feed set):
   --no-small-subagent    leave out the \"let a small subagent judge first\" line
   --foreground           run in this terminal until the command ends or Ctrl-C
 
-Filtering is the command's job: --stream \"tail -n0 -F app.log | grep --line-buffered ERROR\".
 Output is sent as untrusted data; do not feed text an outsider can write to an agent that acts without approval.";
+
+const EXAMPLES_UNIX: &str = "examples:
+  --stream \"tail -n0 -F app.log | grep --line-buffered ERROR\"   (filtering is the command's job)
+  --follow app.log --filter \"grep -q ERROR\"
+  --poll \"cat app.ini\" --diff unified";
+
+/// Typed in cmd. In PowerShell, quote with ' and avoid \" inside (Windows
+/// PowerShell 5.1 loses it on the way to a program).
+const EXAMPLES_WINDOWS: &str = "examples, typed in cmd:
+  --follow C:\\logs\\app.log --filter \"findstr ERROR >nul\"
+  --poll \"type C:\\app\\app.ini\" --diff unified
+  --stream \"docker logs -f web 2>&1 | findstr ERROR\"   (filtering is the command's job)
+  --poll \"gh pr list --json title --jq \"\".[].title\"\"\"      (\"\" is one quote)
+examples, typed in PowerShell:
+  --shell powershell --follow C:\\logs\\app.log --filter '[Console]::In.ReadToEnd() -match ''ERROR'''
+  --shell powershell --stream 'Get-Content app.log -Wait -Tail 0 | Select-String ERROR | ForEach-Object Line'";
+
+fn usage() -> String {
+    let examples = if cfg!(windows) {
+        EXAMPLES_WINDOWS
+    } else {
+        EXAMPLES_UNIX
+    };
+    format!("{USAGE}\n\n{examples}")
+}
 
 pub fn run(args: &[String]) -> ! {
     let (cmd, rest) = match args.split_first() {
@@ -90,7 +117,7 @@ pub fn run(args: &[String]) -> ! {
     match result {
         Ok(()) => std::process::exit(0),
         Err(Fail::Usage(e)) => {
-            eprintln!("klark feed: {e}\n\n{USAGE}");
+            eprintln!("klark feed: {e}\n\n{}", usage());
             std::process::exit(2)
         }
         Err(Fail::Error(e)) => {
@@ -101,7 +128,7 @@ pub fn run(args: &[String]) -> ! {
 }
 
 fn usage_exit(code: i32) -> ! {
-    println!("{USAGE}");
+    println!("{}", usage());
     std::process::exit(code)
 }
 
@@ -162,6 +189,7 @@ pub struct AddArgs {
     pub stale_secs: Option<u64>,
     pub diff: String,
     pub filter: Option<String>,
+    pub shell: Option<String>,
     pub label: Option<String>,
     pub name: Option<String>,
     pub cwd: Option<String>,
@@ -185,6 +213,7 @@ const WITH_VALUE: &[&str] = &[
     "--stale",
     "--diff",
     "--filter",
+    "--shell",
     "--label",
     "--name",
     "--cwd",
@@ -414,6 +443,16 @@ fn parse_add(args: &[String], floor: u64, defaults: &Defaults) -> R<AddArgs> {
             "--diff needs lines, unified or a command".into(),
         ));
     }
+    let shell = value("--shell")
+        .map(|v| shell::normalize(&v, cfg!(windows)).map_err(Fail::Usage))
+        .transpose()?
+        .flatten();
+    let filter = value("--filter").filter(|f| !f.trim().is_empty());
+    if has("--shell") && matches!(source, Source::Follow(_)) && filter.is_none() {
+        return Err(Fail::Usage(
+            "--shell has nothing to run: a followed file has no command (give --filter)".into(),
+        ));
+    }
     let name = value("--name").or_else(|| {
         hook.as_ref().map(|h| {
             format!("hook-{}", h.replace('.', "-"))
@@ -447,7 +486,8 @@ fn parse_add(args: &[String], floor: u64, defaults: &Defaults) -> R<AddArgs> {
         idle_stop_secs,
         stale_secs,
         diff,
-        filter: value("--filter").filter(|f| !f.trim().is_empty()),
+        filter,
+        shell,
         label: value("--label")
             .filter(|l| !l.trim().is_empty())
             .or_else(|| hook.clone()),
@@ -476,13 +516,35 @@ fn floor() -> u64 {
 /// The label shown in messages: `--label`, else the command's first word
 /// (a followed file's name). Leading `NAME=value` words are skipped: the
 /// label goes into every message, and such a word is often a token.
-fn default_label(command: &str) -> String {
-    command
-        .split_whitespace()
-        .find(|w| !is_assignment(w))
-        .map(|w| w.rsplit('/').next().unwrap_or(w).to_string())
-        .filter(|w| !w.is_empty())
-        .unwrap_or_else(|| "feed".into())
+fn default_label(mode: Mode, command: &str, shell: Option<&str>, windows: bool) -> String {
+    let separators: &[char] = if windows { &['/', '\\'] } else { &['/'] };
+    let file_name = |w: &str| w.rsplit(separators).next().unwrap_or(w).to_string();
+    let powershell = shell::kind(shell, windows) == shell::Kind::PowerShell;
+    let word = if mode == Mode::Follow {
+        // A path, not a command line: it may hold spaces.
+        Some(command)
+    } else if windows && command.starts_with('"') {
+        command[1..].split('"').next()
+    } else {
+        command
+            .split_whitespace()
+            // PowerShell's call operators, not the program.
+            .find(|w| !(is_assignment(w) || powershell && matches!(*w, "&" | ".")))
+    };
+    word.map(|w| {
+        if powershell && w.starts_with(['$', '(', '[']) {
+            // `$env:TOKEN='…'`: an assignment or expression, often a secret.
+            return String::new();
+        }
+        let w = if powershell {
+            w.trim_matches(['\'', '"'])
+        } else {
+            w
+        };
+        file_name(w)
+    })
+    .filter(|w| !w.is_empty())
+    .unwrap_or_else(|| "feed".into())
 }
 
 /// `NAME=value`, a shell variable assignment in front of a command.
@@ -799,10 +861,13 @@ fn cmd_add(args: &[String]) -> R<()> {
     let (session, pane, name) = resolve_agent(&a.agent)?;
     let agent = name.clone().unwrap_or_else(|| pane.clone());
     let cwd = match &a.cwd {
-        Some(c) => std::fs::canonicalize(c)
-            .map_err(|e| format!("--cwd {c}: {e}"))?
-            .display()
-            .to_string(),
+        // Without Windows' `\\?\` prefix: cmd refuses such a directory and
+        // runs in C:\Windows instead, and it would not join a feed added there.
+        Some(c) => crate::platform::plugin_runtime_path(
+            &std::fs::canonicalize(c).map_err(|e| format!("--cwd {c}: {e}"))?,
+        )
+        .display()
+        .to_string(),
         None => std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
@@ -829,7 +894,7 @@ fn cmd_add(args: &[String]) -> R<()> {
     } else {
         "lines".into()
     };
-    let key = join_key(mode, &command, &cwd, timing, &diff);
+    let key = join_key(mode, &command, &cwd, timing, &diff, a.shell.as_deref());
     let store = open_store()?;
     let created_by = match me {
         Some(c) if c.is_agent => format!("agent {}", c.label()),
@@ -837,7 +902,7 @@ fn cmd_add(args: &[String]) -> R<()> {
     };
 
     let guard = store.lock_store().map_err(|e| e.to_string())?;
-    // Joining: the same source, cwd, mode, interval and --diff.
+    // Joining: the same source, cwd, mode, interval, --diff and --shell.
     let existing = store
         .feed_ids()
         .into_iter()
@@ -906,7 +971,10 @@ fn cmd_add(args: &[String]) -> R<()> {
             "a different feed is already named {id}; choose another --name"
         )));
     }
-    let label = a.label.clone().unwrap_or_else(|| default_label(&command));
+    let label = a
+        .label
+        .clone()
+        .unwrap_or_else(|| default_label(mode, &command, a.shell.as_deref(), cfg!(windows)));
     let def = FeedDef {
         id: id.clone(),
         mode,
@@ -920,6 +988,7 @@ fn cmd_add(args: &[String]) -> R<()> {
         idle_stop_secs: a.idle_stop_secs,
         stale_secs: a.stale_secs,
         label: label.clone(),
+        shell: a.shell.clone(),
         use_small_subagent: a.use_small_subagent,
         restore: a.restore,
         created_by,
@@ -1447,6 +1516,14 @@ fn cmd_show(args: &[String]) -> R<()> {
         d.command
     );
     println!("cwd          {}", d.cwd);
+    println!(
+        "shell        {}",
+        d.shell.as_deref().unwrap_or(if cfg!(windows) {
+            "cmd (%COMSPEC%)"
+        } else {
+            "$SHELL"
+        })
+    );
     println!("state        {}", feed_state(&d, &s, running));
     println!(
         "created by   {} ({} )",
@@ -1885,6 +1962,7 @@ mod tests {
             idle_stop_secs: 0,
             stale_secs: None,
             label: "true".into(),
+            shell: None,
             use_small_subagent: true,
             restore: true,
             created_by: "user".into(),
@@ -2113,16 +2191,37 @@ mod tests {
 
     #[test]
     fn label_and_id() {
-        assert_eq!(default_label("/usr/bin/tail -F x | grep y"), "tail");
+        let label = |c: &str| default_label(Mode::Stream, c, None, false);
+        assert_eq!(label("/usr/bin/tail -F x | grep y"), "tail");
         // I26: the label is in every message; a leading token is not.
         assert_eq!(
-            default_label("API_TOKEN=sekret-1 X2=y curl -fsS https://e.x"),
+            label("API_TOKEN=sekret-1 X2=y curl -fsS https://e.x"),
             "curl"
         );
-        assert_eq!(default_label("A=1"), "feed");
-        assert_eq!(default_label("grep a=b log"), "grep");
-        let a = join_key(Mode::Stream, "tail", "/a", 0, "lines");
-        let b = join_key(Mode::Stream, "tail", "/b", 0, "lines");
+        assert_eq!(label("A=1"), "feed");
+        assert_eq!(label("grep a=b log"), "grep");
+        // Windows paths, quoted programs and PowerShell lines.
+        let win = |m, c: &str, s| default_label(m, c, s, true);
+        assert_eq!(
+            win(Mode::Follow, r"C:\logs dir\app log.txt", None),
+            "app log.txt"
+        );
+        assert_eq!(
+            win(Mode::Poll, r#""C:\Program Files\x\tool.exe" -v"#, None),
+            "tool.exe"
+        );
+        assert_eq!(
+            win(Mode::Stream, r"C:\tools\gh.exe pr list", None),
+            "gh.exe"
+        );
+        let ps = Some("powershell");
+        assert_eq!(win(Mode::Poll, r"& 'C:\x\a.ps1'", ps), "a.ps1");
+        assert_eq!(
+            win(Mode::Poll, "$env:TOKEN='sekret'; gh pr list", ps),
+            "feed"
+        );
+        let a = join_key(Mode::Stream, "tail", "/a", 0, "lines", None);
+        let b = join_key(Mode::Stream, "tail", "/b", 0, "lines", None);
         assert_eq!(feed_id(&a), feed_id(&a));
         assert_ne!(feed_id(&a), feed_id(&b));
     }

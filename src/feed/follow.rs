@@ -53,13 +53,13 @@ fn unlinked(_f: &File) -> bool {
 /// "file tunneling" gives a file re-created under the same name within 15 s
 /// the old one's creation time, which is exactly what log rotation does.
 #[cfg(unix)]
-fn identity(_path: &std::path::Path, m: &std::fs::Metadata) -> (u64, u64) {
+fn identity(_path: &std::path::Path, m: &std::fs::Metadata) -> std::io::Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    (m.dev(), m.ino())
+    Ok((m.dev(), m.ino()))
 }
 
 #[cfg(windows)]
-fn identity(path: &std::path::Path, _m: &std::fs::Metadata) -> (u64, u64) {
+fn identity(path: &std::path::Path, _m: &std::fs::Metadata) -> std::io::Result<(u64, u64)> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -67,23 +67,20 @@ fn identity(path: &std::path::Path, _m: &std::fs::Metadata) -> (u64, u64) {
         FILE_SHARE_WRITE,
     };
     // Share everything, so following never stops a writer or a rename.
-    let Ok(f) = std::fs::OpenOptions::new()
+    let f = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .open(path)
-    else {
-        return (0, 0);
-    };
+        .open(path)?;
     // SAFETY: the handle is valid while `f` lives; the struct is plain data
     // that the call fills in.
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     if unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut info) } == 0 {
-        return (0, 0);
+        return Err(std::io::Error::last_os_error());
     }
-    (
+    Ok((
         u64::from(info.dwVolumeSerialNumber),
         (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-    )
+    ))
 }
 
 impl Follower {
@@ -111,7 +108,17 @@ impl Follower {
                 return step;
             }
         };
-        let (dev, ino) = identity(&self.path, &meta);
+        let (dev, ino) = match identity(&self.path, &meta) {
+            Ok(id) => id,
+            // A stored position waits for the next step; without one there
+            // is nothing to start from.
+            Err(e) => {
+                if self.pos.is_none() {
+                    step.error = Some(e.to_string());
+                }
+                return step;
+            }
+        };
         let len = meta.len();
         match &mut self.pos {
             None => {
@@ -172,7 +179,18 @@ impl Follower {
             self.gone = true;
             return step;
         };
-        let (dev, ino) = identity(&self.path, &meta);
+        let (dev, ino) = match identity(&self.path, &meta) {
+            Ok(id) => id,
+            // Unknown for now (on Windows a writer may hold the file
+            // exclusively): keep the position. Taking it for another file
+            // would send everything again.
+            Err(e) => {
+                if self.file.is_none() {
+                    step.error = Some(e.to_string());
+                }
+                return step;
+            }
+        };
         let same = !std::mem::take(&mut self.gone)
             && !self.file.as_ref().is_some_and(unlinked)
             && self
@@ -487,5 +505,26 @@ mod tests {
         let got = h.step(5000).bytes;
         assert!(got.len() as u64 <= CATCH_UP_CAP);
         assert!(got.starts_with(b"yyy"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_writer_holding_the_file_exclusively_does_not_resend_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = std::env::temp_dir().join(format!("klark-follow-lock-{}", std::process::id()));
+        std::fs::write(&path, "old\n").unwrap();
+        let mut f = Follower::new(path.clone(), None);
+        f.start();
+        assert!(f.step(0).bytes.is_empty());
+        {
+            let _exclusive = std::fs::OpenOptions::new()
+                .append(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            assert!(f.step(0).bytes.is_empty());
+        }
+        assert!(f.step(0).bytes.is_empty(), "not sent again");
+        std::fs::remove_file(path).ok();
     }
 }

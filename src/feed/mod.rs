@@ -1,6 +1,6 @@
 //! `klark feed`: a background command's new output goes to agents (ADR 0015).
 //!
-//! M1 holds only the pure core: no process, no socket. Everything that decides
+//! This module holds only the pure core: no process, no socket. Everything that decides
 //! (batching, gaps, limits, diffs, filter answers, message text) takes the time
 //! as an argument so it can be tested with a fake clock.
 
@@ -12,6 +12,7 @@ pub mod message;
 pub mod model;
 pub mod queue;
 pub mod schedule;
+pub mod shell;
 pub mod store;
 
 /// Largest single line kept; longer lines are cut with a marker.

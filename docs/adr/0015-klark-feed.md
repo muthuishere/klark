@@ -102,7 +102,8 @@ not to a klark session.
    feed runs**, so two servers or two `feed add` at once cannot run a command
    twice, and a reused pid cannot mislead.
 3. The command runs through the user's shell: `$SHELL -c` (fallback `sh -c`) on
-   Unix, `%COMSPEC% /C` on Windows; same user, cwd and environment. stdin is
+   Unix, `%COMSPEC% /S /C` on Windows, or the shell named with `--shell` (see
+   Platforms); same user, cwd and environment. stdin is
    null, stdout and stderr are pipes, one reader thread each.
 4. The child is in its own process group (Unix) or kill-on-close Job Object
    (Windows), so a stop or a worker death takes the whole pipeline down.
@@ -480,10 +481,8 @@ another machine than the server: socket API methods `feed.list`, `feed.stop`,
 ### Implementation notes (M6, 2026-11-12)
 - Windows: `src/platform/windows/feed_job.rs` starts each feed command
   suspended, puts it in its own kill-on-close Job Object, then resumes it;
-  a stop closes the job. Its unit test compiles under the Windows target
-  (`just windows-lint`) but has not run on Windows. Every `klark feed` verb
-  but `--help` prints "not supported on Windows yet (needs the named pipe
-  client, S-16)".
+  a stop closes the job. At M6 `klark feed` printed "not supported on Windows
+  yet"; delivery has since landed with the named pipe client (see Platforms).
 - I16 runs the `klark feed` lines of the skill's Feeds section through
   `sh -c` with stubs for `himalaya`, `curl` and `jevx`; the only text it
   changes is `<id>` (see `skill_examples_run_as_written`).
@@ -508,15 +507,40 @@ another machine than the server: socket API methods `feed.list`, `feed.stop`,
   command output.
 
 ## Platforms
-macOS and Linux first. Worker, shell spawn, lock, file follower and Job Object
-are written for Windows from the start, but local delivery needs the session
-socket client, which is Unix-only today (`Upstream::call`). Windows delivery
-lands with the named pipe client of S-16; until then `klark feed` on Windows
-exits with a clear "not supported yet" message.
+macOS, Linux and Windows. Delivery uses the session socket, a named pipe on
+Windows. `tests/feed_windows.rs` runs end to end in the `windows` job of
+`.github/workflows/klark.yml`; that job is not yet a release gate.
 
-Notes for the skill: the command is run by the user's `$SHELL`, so quoting is
-that shell's; programs buffer when writing to a pipe (`grep --line-buffered`,
-`python -u`; `stdbuf` is `gstdbuf` on macOS).
+**The shell (2026-12-29).** Without `--shell` a feed runs through `$SHELL` on
+Unix and `%COMSPEC%` (cmd) on Windows. `--shell cmd|powershell|pwsh|<path>`
+names another for the source, `--diff` and `--filter` commands. It is saved in
+the definition, shown by `feed show`, and part of what makes two feeds the same.
+
+- It is not taken from `[terminal] default_shell`, which panes use: that can
+  change between `feed add` and a resume, and saved commands are written for one
+  shell. Feeds saved before the option run unchanged.
+- PowerShell gets the command as `-EncodedCommand` (no quoting layer in
+  between) with `-NoProfile -NonInteractive -OutputFormat Text`; console input,
+  output and the pipe to native programs are set to UTF-8 first.
+- Its exit code is the command's: 0 when the last statement succeeded, else
+  `$LASTEXITCODE`, else 1. PowerShell alone would turn every failure into 1.
+- It starts more slowly than cmd, so a stream has 3 s instead of 1 s to fail
+  "at once". Each poll run and each filter call pays that start again.
+- The Job Object covers it like any command. Profiles are not read.
+- A `--diff` command gets the two file paths quoted for the feed's shell.
+
+Other limits on Windows:
+- cmd's own commands (`echo`) write the console's code page, so non-ASCII text
+  they produce arrives garbled; programs that write UTF-8 and `type` of a UTF-8
+  file are fine.
+- A followed file must be UTF-8 or ASCII. Windows PowerShell 5.1 writes UTF-16
+  with `>`, `>>` and `Out-File` by default.
+- A resumed command gets the server's environment; the pane-shell environment
+  rule under Restart applies to Unix only.
+
+Notes for the skill: without `--shell` the command is run by the user's
+`$SHELL` or by cmd, so quoting is that shell's; programs buffer when writing to
+a pipe (`grep --line-buffered`, `python -u`; `stdbuf` is `gstdbuf` on macOS).
 
 ## Build plan
 Six milestones. Each ends with `just lint` and `just test` green and its own
@@ -710,7 +734,7 @@ All of these pass before `klark feed` is mentioned in the default skill.
 
 ### Platform and manual
 - **P1** `just check`: Windows lint passes; the Job Object helper's unit test
-  passes on Windows; `klark feed` there prints "not supported yet".
+  and `tests/feed_windows.rs` pass on Windows.
 - **M-1 (manual, once per release):** a real Claude Code agent and a real
   Codex agent each receive a `--stream`, a `--poll` and a `--follow` feed, act
   on the instruction, and unsubscribe with the printed `feed leave` line.

@@ -124,9 +124,9 @@ default-config:
 docs:
     cd site && npm ci && npm run dev
 
-# Build the docs site to site/dist (static; fails on broken internal links)
+# Build the docs site to site/dist as CI publishes it, under /klark/ (static; fails on broken internal links)
 docs-build:
-    cd site && npm ci && npm run build
+    cd site && npm ci && BASE=/klark/ npm run build
 
 # Regenerate the CLI reference page from the klark binary's own help
 docs-cli:
