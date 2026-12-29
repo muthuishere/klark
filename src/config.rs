@@ -26,7 +26,7 @@ pub use self::{
         validated_sidebar_bounds, AgentPanelSortConfig, Config, ConfigReloadReport,
         AgentsConfig, ConfigReloadStatus, LimitHandlerConfig, MsgConfig, MsgTypingMode,
         PasteConfig, FeedsConfig, HostCursorModeConfig, NewTerminalCwdConfig,
-        PaneBordersConfig, ShellModeConfig, SidebarCollapsedModeConfig, StatusIndicatorStyle,
+        PaneBordersConfig, PathClicksConfig, ShellModeConfig, SidebarCollapsedModeConfig, StatusIndicatorStyle,
         TabBarPositionConfig, ToastClipboardPosition, ToastConfig, ToastDelivery,
         ToastKlarkPosition, UpdateChannelConfig, MAX_TOAST_DELAY_SECONDS,
     },

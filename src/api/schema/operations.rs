@@ -200,6 +200,7 @@ mod tests {
             "pane.release_agent",
             "pane.close",
             "popup.close",
+            "pane.path.open",
             "plugin.unlink",
             "plugin.disable",
             "plugin.action.invoke",

@@ -3052,6 +3052,11 @@ impl HeadlessServer {
             crate::app::App::handle_deferred_feed_api_request(msg.request, msg.respond_to);
             return changed;
         }
+        if matches!(&msg.request.method, api::schema::Method::PanePathResolve(_)) {
+            self.app
+                .handle_deferred_path_resolve(msg.request, msg.respond_to);
+            return changed;
+        }
         if matches!(&msg.request.method, api::schema::Method::AgentPrompt(_)) {
             let deferred_changed = self
                 .app

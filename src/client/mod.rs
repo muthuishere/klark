@@ -2386,6 +2386,9 @@ async fn run_client_loop(
                     let (effects, outcome, frame) = {
                         let shell = state.shell.as_mut().expect("checked shell mode");
                         let mut outcome = shell.tick_selection_autoscroll(now);
+                        let hover = shell.tick_path_hover(now);
+                        outcome.actions.extend(hover.actions);
+                        outcome.repaint |= hover.repaint;
                         outcome.actions.extend(shell.tick_auto_integrations());
                         outcome.repaint |=
                             shell.tick_permission_notice(crate::permissions::take_notice);

@@ -592,6 +592,19 @@ pub enum ShellModeConfig {
     NonLogin,
 }
 
+/// What a click on a file or folder path printed in a pane does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathClicksConfig {
+    /// Open it inside klark: a read-only preview, or a new tab for a folder.
+    #[default]
+    Preview,
+    /// Hand it to the system's default app, when the client is on the pane's machine.
+    System,
+    /// Paths are not clickable.
+    Off,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct TerminalConfig {
@@ -603,6 +616,8 @@ pub struct TerminalConfig {
     pub new_cwd: NewTerminalCwdConfig,
     /// Render Kitty graphics in compatible outer terminals. Default: true.
     pub kitty_graphics: Option<bool>,
+    /// What clicking a file or folder path does: "preview" (default), "system" or "off".
+    pub path_clicks: PathClicksConfig,
 }
 
 #[derive(Debug, Deserialize)]

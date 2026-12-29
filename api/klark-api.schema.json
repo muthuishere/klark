@@ -2859,6 +2859,39 @@
           ],
           "type": "object"
         },
+        "PanePathOpenParams": {
+          "properties": {
+            "column": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "line": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "local": {
+              "default": false,
+              "description": "The person asking is on this machine, so the preview may offer to use its apps.",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "Absolute path, as returned by `pane.path.resolve`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
         "PaneProcessInfoParams": {
           "properties": {
             "pane_id": {
@@ -5946,6 +5979,38 @@
         {
           "properties": {
             "method": {
+              "const": "pane.path.resolve",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PaneLinkActivateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pane.path.open",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PanePathOpenParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "pane.rename",
               "type": "string"
             },
@@ -8465,6 +8530,70 @@
           ],
           "type": "object"
         },
+        "PanePathKind": {
+          "description": "What a path printed in a pane points at.",
+          "oneOf": [
+            {
+              "enum": [
+                "dir"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "file",
+              "description": "A text file.",
+              "type": "string"
+            },
+            {
+              "const": "image",
+              "description": "A PNG, JPEG, GIF or WebP image.",
+              "type": "string"
+            },
+            {
+              "const": "other",
+              "description": "Anything else that exists.",
+              "type": "string"
+            }
+          ]
+        },
+        "PanePathTarget": {
+          "description": "An existing file or folder that a pane printed.",
+          "properties": {
+            "column": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "$ref": "#/schemas/success_response/$defs/PanePathKind"
+            },
+            "line": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "openable": {
+              "default": false,
+              "description": "The system's default app can only show it: it is not a program or a script.",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "Absolute path on the pane's machine.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "kind"
+          ],
+          "type": "object"
+        },
         "PaneProcessInfo": {
           "properties": {
             "foreground_process_group_id": {
@@ -10593,6 +10722,36 @@
               "required": [
                 "type",
                 "handled"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "regions": {
+                  "description": "The cells of the path, on the pane's viewport. Empty without a target.",
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/PaneLinkRegion"
+                  },
+                  "type": "array"
+                },
+                "target": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/PanePathTarget"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": {
+                  "const": "pane_path_resolved",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "regions"
               ],
               "type": "object"
             },

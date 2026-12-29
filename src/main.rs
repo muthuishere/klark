@@ -54,6 +54,8 @@ mod logging;
 mod metadata_tokens;
 mod noninteractive_process;
 mod pane;
+mod path_open;
+mod preview_cmd;
 use ghostty_vt::pane_graphics_files;
 mod persist;
 mod platform;
@@ -140,6 +142,11 @@ const DEFAULT_CONFIG: &str = r##"# klark configuration
 
 # Render pane images in Kitty graphics-compatible outer terminals.
 # kitty_graphics = true
+
+# What clicking a file or folder path printed in a pane does: "preview" (a read-only
+# popup, or a new tab for a folder), "system" (the default app, only when you are at this
+# machine) or "off".
+# path_clicks = "preview"
 
 [update]
 # Update channel used by background version checks and `klark update`.
@@ -819,6 +826,10 @@ fn main() -> io::Result<()> {
         hooks::run(&args[2..]);
     }
 
+    if args.get(1).map(|s| s.as_str()) == Some("preview") {
+        preview_cmd::run(&args[2..]);
+    }
+
     if args.get(1).map(|s| s.as_str()) == Some("offer") {
         offer_cmd::run(&args[2..]);
     }
@@ -887,6 +898,7 @@ fn main() -> io::Result<()> {
         );
         println!("       klark msg <whoami|ls|send|reply|log|name|login|status> ...");
         println!("       klark feed <add|list|show|set|stop|start|leave|agent|batch|logs> ...");
+        println!("       klark preview <path>[:line[:column]]   (read-only look at a file)");
         println!("       klark channel set <stable|preview>");
         println!("       klark machine <subcommand> ...");
         println!("       klark server stop");
@@ -1065,6 +1077,7 @@ fn main() -> io::Result<()> {
                 "expose",
                 "hub",
                 "offer",
+                "preview",
                 "link",
                 "status",
                 "stats",

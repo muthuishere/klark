@@ -2671,3 +2671,85 @@ fn metadata_status_subscription_filter_and_ttl_expiry_are_observable() {
 
     cleanup_spawned_klark(child, base);
 }
+
+/// ADR 0017: a path printed in a pane is found and opened through a running server.
+#[test]
+fn pane_path_resolve_and_open_over_socket() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("klark.sock");
+    let project = base.join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("notes.md"), "one\ntwo\n").unwrap();
+    let spawned = spawn_klark(&config_home, &runtime_dir, &socket_path);
+    wait_for_socket(&socket_path, Duration::from_secs(10));
+
+    let request = |method: &str, params: serde_json::Value| {
+        send_request(
+            &socket_path,
+            &serde_json::json!({"id": method, "method": method, "params": params}).to_string(),
+        )
+    };
+    let created = request(
+        "workspace.create",
+        serde_json::json!({"cwd": project, "focus": true}),
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no pane in {created}"))
+        .to_string();
+    // The typed command holds "%s", so only the output holds the two names.
+    request(
+        "pane.send_input",
+        serde_json::json!({
+            "pane_id": pane_id,
+            "text": "clear; printf '%s.md:2\\nabsent%s\\n' notes .md",
+            "keys": ["Enter"],
+        }),
+    );
+    let waited = request(
+        "pane.wait_for_output",
+        serde_json::json!({
+            "pane_id": pane_id,
+            "source": "visible",
+            "match": {"type": "substring", "value": "absent.md"},
+            "timeout_ms": 5000,
+        }),
+    );
+    assert_eq!(waited["result"]["type"], "output_matched", "{waited}");
+    let read = request(
+        "pane.read",
+        serde_json::json!({"pane_id": pane_id, "source": "visible"}),
+    );
+    let text = read["result"]["read"]["text"].as_str().unwrap().to_string();
+    let row_of = |needle: &str| {
+        text.lines()
+            .position(|line| line.starts_with(needle))
+            .unwrap_or_else(|| panic!("{needle} not in {text:?}"))
+    };
+    let resolve = |row: usize| {
+        request(
+            "pane.path.resolve",
+            serde_json::json!({"pane_id": pane_id, "viewport_row": row, "col": 2}),
+        )
+    };
+
+    let found = resolve(row_of("notes.md:2"));
+    let target = &found["result"]["target"];
+    assert_eq!(target["kind"], "file", "{found}");
+    assert_eq!(target["line"], 2, "{found}");
+    let path = target["path"].as_str().unwrap().to_string();
+    assert!(path.ends_with("/project/notes.md"), "{found}");
+    let missing = resolve(row_of("absent.md"));
+    assert!(missing["result"]["target"].is_null(), "{missing}");
+
+    let opened = request(
+        "pane.path.open",
+        serde_json::json!({"path": path, "line": 2}),
+    );
+    assert!(opened["error"].is_null(), "{opened}");
+
+    cleanup_spawned_klark(spawned, base);
+}

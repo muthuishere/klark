@@ -120,6 +120,8 @@ operations::define_operations! {
     PaneInputSet(PaneInputSetParams) => "pane.input.set", true, true;
     PaneLinkActivate(PaneLinkActivateParams) => "pane.link.activate", false, true;
     PaneLinkResolve(PaneLinkActivateParams) => "pane.link.resolve", false, true;
+    PanePathResolve(PaneLinkActivateParams) => "pane.path.resolve", false, true;
+    PanePathOpen(PanePathOpenParams) => "pane.path.open", true, true;
     PaneRename(PaneRenameParams) => "pane.rename", true, true;
     PaneSendText(PaneSendTextParams) => "pane.send_text", false, false;
     PaneSendKeys(PaneSendKeysParams) => "pane.send_keys", false, false;

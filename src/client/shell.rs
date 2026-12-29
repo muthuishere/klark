@@ -30,6 +30,7 @@ mod mouse;
 mod notification_policy;
 mod notifications;
 mod overlay_input;
+mod path_click;
 mod permission_notice;
 mod preferences;
 mod render;
