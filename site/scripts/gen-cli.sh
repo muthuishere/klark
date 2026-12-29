@@ -30,6 +30,12 @@ cmds=(
   "klark machine|machine"
   "klark api|api"
   "klark config|config"
+  "klark task|task --help"
+  "klark hooks|hooks --help"
+  "klark plugin|plugin --help"
+  "klark doctor|doctor --help"
+  "klark setup|setup --help"
+  "klark stats|stats --help"
 )
 
 {

@@ -25,7 +25,7 @@ Windows (Command Prompt):
 curl -fsSL https://muthuishere.github.io/klark/install.cmd -o "%TEMP%\klark-install.cmd" && "%TEMP%\klark-install.cmd"
 ```
 
-The scripts download the right build from the latest GitHub release, checks its
+The script downloads the right build from the latest GitHub release, checks its
 checksum, installs it for your user (no admin, no root) and puts it on your PATH. More
 options, and a manual download, are on the [Install](/start/install/) page.
 
@@ -63,7 +63,7 @@ Open more panes and start the others:
 
 In each pane run `codex`, `devin`, `agy`, `gemini`, `opencode` or any other coding
 agent. The sidebar lists every agent with its name and state (`working`, `blocked`,
-`idle`, `done`), blocked ones first. `ctrl+b ?` shows every key.
+`idle`, `done`), blocked ones first. `ctrl+b ?` shows the keys; [Keys](/start/keys/) has all of them.
 
 For more exact states, install the agent's hooks once:
 
@@ -71,31 +71,28 @@ For more exact states, install the agent's hooks once:
 klark integration install claude    # also: codex, devin, opencode, ...
 ```
 
-## 4. Let them talk to each other
+## 4. Ask an agent to use klark
 
-```sh
-klark msg ls                                     # every agent, in every session
-klark msg send reviewer "please review PR 12"    # message one agent
-klark msg send --all "rebased on master, pull before pushing"
-```
+klark installs a skill that teaches agents its commands, so ask in your own words:
 
-Run these from a shell or from inside an agent. The message arrives as the other agent's
-prompt, says who sent it, and the receiver can answer with `klark msg reply`. See
-[Messaging](/agents/messaging/) for the rest.
+:::tip[Say to your agent]
+Use klark to start a Claude agent called fixer in a new worktree. Have it fix the login bug and message you when it is done.
+
+Ask the api agent if the login change is ready.
+
+Use a klark feed to watch api.log and tell me when there is an error.
+:::
+
+[Ask your agent](/agents/skill/) lists what else you can say.
 
 ## 5. Optional: watch from a browser or your phone
 
-Run the hub once, then connect this machine to it:
-
 ```sh
-docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data ghcr.io/muthuishere/klarkhub:latest
-klark hub connect --url http://localhost:7470
+klark hub serve
 ```
 
-Approve the code it shows in the hub (open `http://localhost:7470`, sign in as `admin`,
-password `adminadmin`, or `HUB_ADMIN_PASSWORD`). Your agents then appear in the
-browser, with a phone layout. `klark hub stop` disconnects. The full guide is
-[Run the hub](/hub/run/).
+It runs a hub on this machine, links the machine and opens your browser signed in. For your phone or a team, see
+[Hub quick start](/hub/start/).
 
 ---
 
