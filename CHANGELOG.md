@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `klark feed add … --shell cmd|powershell|pwsh|<path>` runs a feed's command, `--diff` and `--filter` through that shell. PowerShell runs with UTF-8 output and keeps the command's exit code. It is shown in `klark feed show` and is part of what makes two feeds the same. Without it feeds run as before.
+
+### Fixed
+- Windows: `klark feed add --cwd` ran the command in `C:\Windows` instead of that directory.
+- Windows: a `--diff` command received the two file paths in quotes cmd does not understand.
+- Windows: the feed log stopped rotating after 1 MB and grew without limit.
+- Windows: the name shown for a followed file or a program given by a `\` path was the whole path.
+- Windows: `klark feed --help` shows cmd and PowerShell examples instead of `tail` and `grep`.
+
 ## 0.14.0
 
 ### Added
