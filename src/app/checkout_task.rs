@@ -613,13 +613,18 @@ impl App {
         )
     }
 
-    /// A second `agent.start` for the launch already pending in this pane, with
-    /// the same name and kind, is answered with that agent. `None`: not one.
+    /// A second `agent.start` with a task or `trust` for the launch already
+    /// pending in this pane, with the same name and kind, is answered with that
+    /// agent. `None`: not one. Without either it stays `agent_name_taken`, as
+    /// callers have always been told.
     pub(super) fn repeated_pending_start(
         &mut self,
         id: &str,
         params: &AgentStartParams,
     ) -> Option<String> {
+        if params.prompt.is_none() && !params.trust {
+            return None;
+        }
         let (ws_idx, pane_id) = self.parse_current_public_pane_id(&params.pane_id)?;
         let terminal_id = self
             .state

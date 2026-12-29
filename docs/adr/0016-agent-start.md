@@ -56,5 +56,7 @@ worktree or failed. A new folder stopped the agent at its trust prompt and lost 
 - A worktree folder deleted without `git worktree prune`, then made again by someone else with its old `.git` file,
   still passes as that worktree.
 - Codex started in a subfolder of a main checkout is left alone, also with `--trust`.
+- Input sent in the moment an agent exits during its start, before klark has noticed (about 0.1 to 0.3 s), counts as
+  meant for the agent: it is put back on the shell's line, not run.
 - A live handoff to a new server forgets an unanswered trust prompt; a task being submitted at that moment is reported
   as failed.

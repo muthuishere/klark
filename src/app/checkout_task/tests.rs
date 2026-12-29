@@ -316,6 +316,13 @@ async fn a_second_plain_start_of_a_pending_launch_answers_with_that_agent() {
     assert_eq!(pane.answer(params.clone()), (false, None));
     assert_eq!(pane.answer(params.clone()), (true, None));
 
+    let plain = AgentStartParams {
+        prompt: None,
+        ..params.clone()
+    };
+    let response = pane.request(plain);
+    let error: ErrorResponse = serde_json::from_str(&response).expect(&response);
+    assert_eq!(error.error.code, "agent_name_taken");
     let other_task = AgentStartParams {
         prompt: Some("other".into()),
         ..params.clone()

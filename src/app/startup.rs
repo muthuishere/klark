@@ -568,14 +568,16 @@ impl App {
         let mut departed = false;
         if let Some(launch) = self.startup_launches.get_mut(terminal_id) {
             if launch.not_before.is_some_and(|at| now < at) {
-                // Screens are not trusted yet; processes are.
-                departed = launch.agent_ran
-                    && self
-                        .terminal_runtimes
-                        .get(terminal_id)
-                        .is_some_and(|runtime| {
-                            runtime.child_pid().is_some() && sample_shell(runtime).0
-                        });
+                // Screens are not trusted yet; processes are. The last server
+                // may have gone before it saw the agent, so look here too:
+                // input typed after the agent is gone belongs to the shell.
+                let shell_alone = self
+                    .terminal_runtimes
+                    .get(terminal_id)
+                    .filter(|runtime| launch.command.is_none() && runtime.child_pid().is_some())
+                    .map(|runtime| sample_shell(runtime).0);
+                departed = launch.agent_ran && shell_alone == Some(true);
+                launch.agent_ran |= shell_alone == Some(false);
                 if !departed {
                     return false;
                 }

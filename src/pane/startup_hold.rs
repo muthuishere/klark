@@ -273,7 +273,6 @@ impl StartupHold {
         self.items.insert(index.min(self.items.len()), (at, input));
     }
 
-    #[cfg(unix)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &HeldInput> {
         self.items.iter().map(|(_, input)| input)
     }
