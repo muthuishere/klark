@@ -216,12 +216,14 @@ impl Row {
 }
 
 /// The cells of the link that `(col, row)` may be on: an OSC 8 web link, a token with a web
-/// scheme, or a token that may continue one hard-broken on the rows above.
+/// scheme, or a token that may continue one hard-broken on the rows above. `scrolled_past`
+/// says rows above the pane's first one exist, out of the client's sight.
 fn local_link(
     surface: &PaneSurfaceFrame,
     rect: SurfaceRect,
     col: u16,
     row: u16,
+    scrolled_past: bool,
 ) -> Option<LinkGuard> {
     let current = Row::read(surface, rect, row);
     let col = usize::from(col);
@@ -259,7 +261,15 @@ fn local_link(
             }
             start = last;
         }
-        if !found {
+        // The head may be scrolled off the top; only the server can tell.
+        if !found
+            && !(scrolled_past
+                && line.starts_segment(&start)
+                && guard.iter().any(|(_, row, _)| *row == 0)
+                && current
+                    .text(token.clone())
+                    .contains(['/', '?', '=', '&', '#', '%']))
+        {
             return None;
         }
     }
@@ -324,7 +334,10 @@ impl ClientShellState {
                     .collect(),
             ));
         }
-        local_link(surface, pane.inner_rect, col, row)
+        let scrolled_past = pane
+            .scroll
+            .is_some_and(|scroll| scroll.offset_from_bottom < scroll.max_offset_from_bottom);
+        local_link(surface, pane.inner_rect, col, row, scrolled_past)
     }
 
     /// Whether the server takes link activations. Unknown method lists are assumed to.

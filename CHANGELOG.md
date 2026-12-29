@@ -7,6 +7,7 @@
 - A click opens a link without the pointer having hovered over it first.
 - Dragging from a link selects text instead of opening it.
 - When the system opener fails, klark shows a notice with the reason.
+- More links that an app broke over several lines open whole: a URL on two rows with side padding, inside a table cell, with its other rows scrolled out of view, or in a diff, where the `+`/`-` marker is no longer glued into the URL. A list bullet below a URL is no longer added to it. These take effect after the server restarts.
 
 ## 0.14.0
 
