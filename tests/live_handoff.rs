@@ -1610,6 +1610,83 @@ fn live_handoff_keeps_unmanaged_agent_name_bound_to_saved_session() {
 }
 
 #[test]
+fn live_handoff_delivers_a_held_task_once() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let api_socket = runtime_dir.join("klark.sock");
+    let bin = base.join("bin");
+    let home = base.join("home");
+    let log = base.join("agent.log");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    // A copy of perl, so the process is named like the agent.
+    fs::copy("/usr/bin/perl", bin.join("opencode")).unwrap();
+    // A slow rc file, so the handoff happens before the command is typed.
+    let rc = format!("sleep 4\nexport PATH='{}':$PATH\n", bin.display());
+    fs::write(home.join(".bash_profile"), &rc).unwrap();
+    fs::write(home.join(".bashrc"), &rc).unwrap();
+
+    let spawned = spawn_server_with_env(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &[("HOME", home.to_str().unwrap()), ("SHELL", "/bin/bash")],
+    );
+    wait_for_socket(&api_socket, Duration::from_secs(10));
+    register_runtime_dir(&runtime_dir);
+    let call = |method: &str, params: serde_json::Value| {
+        let response = request(
+            &api_socket,
+            serde_json::json!({"id": method, "method": method, "params": params}),
+        );
+        assert_ok(response.clone());
+        response
+    };
+    let workspace = call(
+        "workspace.create",
+        serde_json::json!({"cwd": base.display().to_string(), "focus": false}),
+    );
+    let pane_id = workspace["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Echoes each line it reads into the log.
+    let script = format!(
+        "BEGIN {{ open L, q(>>), q({}); select((select(L), $| = 1)[0]) }} print L $_",
+        log.display()
+    );
+    call(
+        "agent.start",
+        serde_json::json!({
+            "name": "reviewer",
+            "kind": "opencode",
+            "pane_id": pane_id,
+            "args": ["-ne", script],
+            "timeout_ms": 30_000,
+            "wait_for_shell": true,
+            "prompt": "the task"
+        }),
+    );
+    call("server.live_handoff", serde_json::json!({}));
+    drop(spawned);
+    wait_for_api(&api_socket, Duration::from_secs(10));
+
+    wait_for_file_contains(&log, "the task", Duration::from_secs(30));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(fs::read_to_string(&log).unwrap(), "the task\n");
+    let agent = call("agent.get", serde_json::json!({"target": "reviewer"}));
+    assert_eq!(agent["result"]["agent"]["startup_task"], "sent");
+
+    let _ = request(
+        &api_socket,
+        serde_json::json!({"id":"test:stop","method":"server.stop","params":{}}),
+    );
+    cleanup_test_base(&base);
+}
+
+#[test]
 fn live_handoff_keeps_agent_started_pane_after_agent_exits() {
     use std::os::unix::fs::PermissionsExt;
 

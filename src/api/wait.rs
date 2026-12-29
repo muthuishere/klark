@@ -235,6 +235,12 @@ pub(super) fn prompt_agent(
     let Ok(prompted) = agent_from_response(&request_id, &prompt_response) else {
         return Ok(Some(prompt_response));
     };
+    // Held behind a startup dialog: there is no turn to wait for yet.
+    if serde_json::from_str::<serde_json::Value>(&prompt_response)
+        .is_ok_and(|response| response["result"]["held"] == true)
+    {
+        return Ok(Some(prompt_response));
+    }
     if !agent_wait_identity_matches(
         &prompted,
         &before_prompt.terminal_id,
@@ -337,7 +343,11 @@ fn agent_prompt_success(
 ) -> std::io::Result<String> {
     serde_json::to_string(&SuccessResponse {
         id: request_id,
-        result: ResponseResult::AgentPrompted { agent, draft: None },
+        result: ResponseResult::AgentPrompted {
+            agent,
+            draft: None,
+            held: false,
+        },
     })
     .map_err(std::io::Error::other)
 }

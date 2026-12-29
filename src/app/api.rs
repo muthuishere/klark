@@ -15,6 +15,11 @@ mod tabs;
 mod workspaces;
 mod worktrees;
 
+pub(super) use agents::{
+    agent_blocked_up_front, submit_delay, PromptSubmission, ValidatedAgentPrompt,
+};
+pub(super) use responses::{encode_error, encode_success};
+
 use super::{api_helpers::pane_agent_status, App, Mode, OverlayPaneState, ToastKind};
 use crate::events::AppEvent;
 
@@ -501,6 +506,9 @@ impl App {
                     );
                     runtime.set_self_reported_agent_active(terminal.self_reported_agent_active());
                     runtime.set_managed_launch_deadline(terminal.managed_startup_deadline());
+                    runtime.set_managed_startup_observing(
+                        terminal.managed_startup_blocked_observing(),
+                    );
                 }
             }
         }

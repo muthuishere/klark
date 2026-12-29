@@ -367,6 +367,7 @@ fn hard_restart(
             target: new_target.clone(),
             text,
             wait: None,
+            hold_until_ready: false,
         }))?;
         notice_sent = prompted.get("error").is_none();
     }
@@ -428,6 +429,8 @@ pub(super) fn start(
             pane_id: pane_id.to_owned(),
             args: args.to_vec(),
             timeout_ms: Some(DEFAULT_START_TIMEOUT.as_millis() as u64),
+            wait_for_shell: false,
+            prompt: None,
         }))?;
         let busy = matches!(
             response["error"]["code"].as_str(),

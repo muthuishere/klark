@@ -628,6 +628,30 @@ mod tests {
     }
 
     #[test]
+    fn pane_startup_state_is_optional_both_ways() {
+        let pane = serde_json::json!({
+            "pane_id": 1, "child_pid": 2, "rows": 24, "cols": 80,
+            "cell_width_px": 0, "cell_height_px": 0,
+        });
+        let older: crate::handoff_runtime::HandoffRuntimeState =
+            serde_json::from_value(pane.clone()).expect("an older pane should still load");
+        assert!(older.startup.is_none());
+        let encoded = serde_json::to_value(&older).expect("pane should serialize");
+        assert!(
+            encoded.get("startup").is_none(),
+            "nothing to carry is omitted"
+        );
+
+        let mut newer = pane;
+        newer["startup"] = serde_json::json!({ "items": [{ "task": "review" }] });
+        let newer: crate::handoff_runtime::HandoffRuntimeState =
+            serde_json::from_value(newer).expect("a partial startup state should load");
+        let startup = newer.startup.expect("startup state");
+        assert_eq!(startup.items.len(), 1);
+        assert!(!format!("{startup:?}").contains("review"), "not for logs");
+    }
+
+    #[test]
     fn a_manifest_written_before_the_title_field_still_loads() {
         let manifest = manifest_for(
             empty_snapshot(),

@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
@@ -24,6 +24,9 @@ pub(super) struct ManagedLaunchSignal {
     epoch: Instant,
     /// Milliseconds after `epoch`; zero means no launch.
     deadline_ms: AtomicU64,
+    /// A launch stopped at a startup dialog: watch for the evidence at the
+    /// normal tick.
+    observing: AtomicBool,
     pub(super) wake: Notify,
 }
 
@@ -32,6 +35,7 @@ impl Default for ManagedLaunchSignal {
         Self {
             epoch: Instant::now(),
             deadline_ms: AtomicU64::new(0),
+            observing: AtomicBool::new(false),
             wake: Notify::new(),
         }
     }
@@ -47,6 +51,14 @@ impl ManagedLaunchSignal {
         if self.deadline_ms.swap(value, Ordering::AcqRel) == 0 && value != 0 {
             self.wake.notify_one();
         }
+    }
+
+    pub(super) fn set_observing(&self, observing: bool) {
+        self.observing.store(observing, Ordering::Release);
+    }
+
+    pub(super) fn observing(&self) -> bool {
+        self.observing.load(Ordering::Acquire)
     }
 
     pub(super) fn pending(&self, now: Instant) -> bool {

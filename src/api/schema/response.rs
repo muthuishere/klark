@@ -122,6 +122,10 @@ pub enum ResponseResult {
         /// was erased before the prompt was typed; the caller types it back.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         draft: Option<String>,
+        /// The agent is still starting: the prompt is held and will be
+        /// submitted when it is ready.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        held: bool,
     },
     AgentList {
         agents: Vec<AgentInfo>,

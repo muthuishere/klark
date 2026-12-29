@@ -25,6 +25,7 @@ mod ids;
 mod popup;
 mod runtime;
 mod session;
+mod startup;
 pub mod state;
 pub(crate) mod tab_bar_status;
 mod terminal_targets;
@@ -145,6 +146,10 @@ pub struct App {
     pub(crate) loaded_host_cursor: crate::config::HostCursorModeConfig,
     pub(crate) agent_metadata_deadline: Option<Instant>,
     pub(crate) pending_agent_resume_deadline: Option<Instant>,
+    /// Agents being started here, and the next time to look at them.
+    pub(crate) startup_launches: HashMap<crate::terminal::TerminalId, startup::StartupLaunch>,
+    pub(crate) startup_returns: HashMap<crate::terminal::TerminalId, startup::StartupReturn>,
+    pub(crate) startup_deadline: Option<Instant>,
     pub(crate) pending_host_appearance_deadline: Option<Instant>,
     pane_host_appearance: Option<crate::terminal_theme::HostAppearance>,
     startup_per_agent_delay: Duration,
@@ -669,6 +674,9 @@ impl App {
             loaded_host_cursor: config.ui.host_cursor,
             agent_metadata_deadline: None,
             pending_agent_resume_deadline: None,
+            startup_launches: HashMap::new(),
+            startup_returns: HashMap::new(),
+            startup_deadline: None,
             pending_host_appearance_deadline: None,
             pane_host_appearance: None,
             startup_per_agent_delay: Duration::from_millis(
@@ -738,6 +746,14 @@ impl App {
         ) {
             app.plugin_installation_cleanup_allowed = false;
         }
+        // Panes are matched by their process once restored.
+        let startups: Vec<(u32, crate::handoff_runtime::HandoffStartup)> = imports
+            .values_mut()
+            .filter_map(|import| {
+                let startup = import.state.startup.take()?;
+                Some((import.state.child_pid, startup))
+            })
+            .collect();
         let (workspaces, terminals, runtimes) = crate::persist::restore_handoff(
             snapshot,
             config.advanced.scrollback_limit_bytes,
@@ -772,6 +788,16 @@ impl App {
                 .and_then(|ws| ws.focused_pane_id().map(|pane_id| (idx, pane_id)))
         });
         app.refresh_restored_workspace_git_metadata();
+        for (child_pid, startup) in startups {
+            let terminal_id = app
+                .terminal_runtimes
+                .iter()
+                .find(|(_, runtime)| runtime.child_pid() == Some(child_pid))
+                .map(|(terminal_id, _)| terminal_id.clone());
+            if let Some(terminal_id) = terminal_id {
+                app.adopt_handoff_startup(&terminal_id, startup, Instant::now());
+            }
+        }
         app.assign_automatic_agent_names();
         Ok(app)
     }
@@ -3005,6 +3031,8 @@ mod tests {
                 pane_id,
                 args: Vec::new(),
                 timeout_ms: Some(1_000),
+                wait_for_shell: false,
+                prompt: None,
             }),
         });
         let response: serde_json::Value = serde_json::from_str(&response).unwrap();
@@ -3047,6 +3075,8 @@ mod tests {
                 pane_id: pane_id.clone(),
                 args: vec!["resume".into(), "codex-session".into()],
                 timeout_ms: Some(4_000),
+                wait_for_shell: false,
+                prompt: None,
             }),
         };
         let response = app.handle_api_request(request());

@@ -202,6 +202,13 @@ cli_params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
             .help("Wait for interactive readiness (default: 30000; max: 300000)")),
+        /// Accept a pane whose shell is still starting; the server types the
+        /// command once the shell is at its prompt.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub wait_for_shell: bool => Field::new(false),
+        /// A task for the agent, held by the server and submitted when it is ready.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub prompt: Option<String> => Field::new(None::<String>),
     }
 }
 
@@ -212,7 +219,19 @@ cli_params! {
         pub text: String => Field::new(String::new()).input(bindings::text_position("text", "TEXT", 1).verbatim()),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub wait: Option<AgentPromptWaitOptions> => Field::new(None).input(bindings::wait_presence()),
+        /// For an agent stopped at a startup dialog: hold the prompt until the
+        /// agent is ready and answer at once, instead of `agent_blocked`.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub hold_until_ready: bool => Field::new(false),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStartupTask {
+    Held,
+    Sent,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -248,6 +267,9 @@ pub struct AgentInfo {
     pub launch_pending: bool,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub interactive_ready: bool,
+    /// The task held while the agent was starting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_task: Option<AgentStartupTask>,
     #[serde(default)]
     pub state_change_seq: u64,
     /// Unix seconds when `agent_status` last changed.

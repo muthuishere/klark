@@ -122,6 +122,24 @@ fn spawn_klark_with_options(
     path_override: Option<&Path>,
     shell: &str,
 ) -> SpawnedKlark {
+    spawn_klark_with_env(
+        config_home,
+        runtime_dir,
+        socket_path,
+        path_override,
+        shell,
+        &[],
+    )
+}
+
+fn spawn_klark_with_env(
+    config_home: &Path,
+    runtime_dir: &Path,
+    socket_path: &Path,
+    path_override: Option<&Path>,
+    shell: &str,
+    envs: &[(&str, &Path)],
+) -> SpawnedKlark {
     fs::create_dir_all(config_home.join("klark")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -152,6 +170,10 @@ fn spawn_klark_with_options(
     cmd.env_remove("KLARK_ENV");
     if let Some(path) = path_override {
         cmd.env("PATH", path);
+    }
+
+    for (key, value) in envs {
+        cmd.env(key, value);
     }
 
     let child = pair.slave.spawn_command(cmd).unwrap();
@@ -2668,6 +2690,101 @@ fn metadata_status_subscription_filter_and_ttl_expiry_are_observable() {
     assert_eq!(expiry_event["data"]["agent_status"], "working");
     assert_eq!(expiry_event["data"]["agent"], "pi");
     assert!(expiry_event["data"]["title"].is_null());
+
+    cleanup_spawned_klark(child, base);
+}
+
+#[test]
+fn input_sent_while_the_shell_is_still_starting_reaches_the_agent_in_order() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("klark.sock");
+    let bin = base.join("bin");
+    let home = base.join("home");
+    let log = base.join("agent.log");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    // A copy of perl, so the process is named like the agent.
+    fs::copy("/usr/bin/perl", bin.join("opencode")).unwrap();
+    // A slow rc file; PATH is set after the system profile has had its say.
+    let rc = format!("sleep 2\nexport PATH='{}':$PATH\n", bin.display());
+    fs::write(home.join(".bash_profile"), &rc).unwrap();
+    fs::write(home.join(".bashrc"), &rc).unwrap();
+
+    let child = spawn_klark_with_env(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        None,
+        "/bin/bash",
+        &[("HOME", &home)],
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let call = |method: &str, params: serde_json::Value| {
+        let response = send_request(
+            &socket_path,
+            &serde_json::json!({"id": method, "method": method, "params": params}).to_string(),
+        );
+        assert!(response.get("error").is_none(), "{method}: {response}");
+        response
+    };
+    let workspace = call(
+        "workspace.create",
+        serde_json::json!({"cwd": base.display().to_string(), "focus": false}),
+    );
+    let pane_id = workspace["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let send_text = |text: &str| {
+        call(
+            "pane.send_text",
+            serde_json::json!({"pane_id": pane_id, "text": text}),
+        )
+    };
+
+    send_text("early");
+    // Echoes each line it reads into the log.
+    let script = format!(
+        "BEGIN {{ open L, q(>>), q({}); select((select(L), $| = 1)[0]) }} print L $_",
+        log.display()
+    );
+    let started = call(
+        "agent.start",
+        serde_json::json!({
+            "name": "reviewer",
+            "kind": "opencode",
+            "pane_id": pane_id,
+            "args": ["-ne", script],
+            "timeout_ms": 30_000,
+            "wait_for_shell": true,
+            "prompt": "the task"
+        }),
+    );
+    assert_eq!(started["result"]["agent"]["launch_pending"], true);
+    assert_eq!(started["result"]["agent"]["startup_task"], "held");
+    send_text(" and late");
+    call(
+        "pane.send_keys",
+        serde_json::json!({"pane_id": pane_id, "keys": ["Enter"]}),
+    );
+
+    let expected = "the task\nearly and late\n";
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut read = String::new();
+    while Instant::now() < deadline && read != expected {
+        thread::sleep(Duration::from_millis(100));
+        read = fs::read_to_string(&log).unwrap_or_default();
+    }
+    let screen = call(
+        "pane.read",
+        serde_json::json!({"pane_id": pane_id, "source": "recent"}),
+    );
+    assert_eq!(read, expected, "screen: {screen}");
+    let agent = call("agent.get", serde_json::json!({"target": "reviewer"}));
+    assert_eq!(agent["result"]["agent"]["startup_task"], "sent");
 
     cleanup_spawned_klark(child, base);
 }
