@@ -162,7 +162,6 @@ func (f *Feed) applyTranscript(items []chat.Item, next string) {
 	for _, it := range list {
 		seen[it.ID] = true
 	}
-	old := len(list)
 	fresh := []chat.Item{}
 	for _, it := range items {
 		if !seen[it.ID] {
@@ -176,7 +175,7 @@ func (f *Feed) applyTranscript(items []chat.Item, next string) {
 		list = list[len(list)-MaxItems:]
 	}
 	f.st.Source, f.st.Reader, f.cur = "jsonl", "jsonl", next
-	if replace || len(list) != old {
+	if replace || len(fresh) > 0 { // not the length: a full chat keeps the same one
 		f.st.Rows = list
 		f.st.LastActivity = time.Now().UTC().Format(time.RFC3339)
 		f.st.Rev++
@@ -283,6 +282,8 @@ type Event struct {
 type Sent struct {
 	rev    int64
 	n      int
+	first  string // ids of the first and last row sent: a full chat drops its oldest rows
+	last   string
 	source string
 	any    bool
 }
@@ -296,10 +297,27 @@ func (c *Sent) Resume(st ChatState, after string) bool {
 	for i := len(st.Rows) - 1; i >= 0; i-- {
 		if st.Rows[i].ID == after {
 			c.any, c.source, c.n, c.rev = true, st.Source, i+1, st.Rev-1
+			c.first, c.last = st.Rows[0].ID, after
 			return true
 		}
 	}
 	return false
+}
+
+// held is how many of rows, from the start, the stream already has, or -1 when it must be sent whole.
+func (c *Sent) held(rows []chat.Item) int {
+	if c.n == 0 || (len(rows) > 0 && rows[0].ID == c.first) {
+		if len(rows) < c.n {
+			return -1
+		}
+		return c.n
+	}
+	for i := len(rows) - 1; i >= 0; i-- { // the oldest rows were dropped: find the last one sent
+		if rows[i].ID == c.last {
+			return i + 1
+		}
+	}
+	return -1
 }
 
 // Next is the event to send for st, or ok=false when the stream already has this revision.
@@ -308,9 +326,15 @@ func (c *Sent) Next(st ChatState) (ev Event, ok bool) {
 		return Event{}, false
 	}
 	ev = Event{Rows: st.Rows, Replace: true, Rev: st.Rev, Agent: st.Agent, Status: st.Status, Source: st.Source, Error: st.Error, Blocked: st.Blocked}
-	if c.any && st.Source == "jsonl" && c.source == "jsonl" && len(st.Rows) >= c.n {
-		ev.Rows, ev.Replace = st.Rows[c.n:], false
+	if c.any && st.Source == "jsonl" && c.source == "jsonl" {
+		if n := c.held(st.Rows); n >= 0 {
+			ev.Rows, ev.Replace = st.Rows[n:], false
+		}
 	}
 	c.any, c.rev, c.source, c.n = true, st.Rev, st.Source, len(st.Rows)
+	c.first, c.last = "", ""
+	if len(st.Rows) > 0 {
+		c.first, c.last = st.Rows[0].ID, st.Rows[len(st.Rows)-1].ID
+	}
 	return ev, true
 }

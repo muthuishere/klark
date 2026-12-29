@@ -398,7 +398,7 @@ func (f *Feed) apply(raw json.RawMessage) {
 		seen[it.ID] = true
 	}
 	n := len(list)
-	oldCount := len(list)
+	grew := false
 	for _, o := range res.Items {
 		it := chat.ToItemFor(res.Agent, o, n)
 		n++
@@ -409,12 +409,13 @@ func (f *Feed) apply(raw json.RawMessage) {
 		one := []chat.Item{*it}
 		linkItems(one, f.machine, f.id)
 		list = append(list, one[0])
+		grew = true
 	}
 	if len(list) > hubchat.MaxItems {
 		list = list[len(list)-hubchat.MaxItems:]
 	}
 	f.source, f.reader, f.cursor = "jsonl", source, cursor
-	if replace || len(list) != oldCount {
+	if replace || grew { // not the length: a full chat keeps the same one
 		f.lastActivity = time.Now()
 		if len(list) > 0 {
 			if t, err := time.Parse(time.RFC3339, list[len(list)-1].Time); err == nil {

@@ -12,6 +12,7 @@
 - `@muthuishere/klark-hub-ui`: `Transport` gains optional `resumes` and `events(..., { after })`; new `clearChatCache`, and `Sidebar searchKey={false}` for a host that owns Cmd/Ctrl+K. The sidebar's key hint says Ctrl K outside macOS.
 
 ### Fixed
+- Hub: a chat that reached 2,000 rows stopped showing anything new, even after a reload. It now keeps the latest 2,000 and goes on.
 - Hub: when a message does not reach the machine, Enter is no longer pressed in the pane anyway.
 
 ## 0.14.0
