@@ -670,6 +670,28 @@ impl ClientShellState {
                 inner_rect,
                 fallback_events,
             } => {
+                let link_click = self
+                    .link_click
+                    .take_if(|click| click.request_id.as_deref() == Some(request_id));
+                let mut fallback_events = fallback_events;
+                if let Some(click) = link_click.filter(|_| {
+                    result
+                        .as_ref()
+                        .is_err_and(|error| error.code.as_deref() == Some("stale_content"))
+                }) {
+                    let mut outcome = ClientShellInput::default();
+                    match self.retry_stale_link_click(click, fallback_events, &mut outcome) {
+                        Ok(()) => return (outcome.repaint, outcome.actions),
+                        Err(events) => fallback_events = events,
+                    }
+                }
+                // A press that turned into a drag is a selection, not a click on the link.
+                let dragged = fallback_events.first().is_some_and(|down| {
+                    fallback_events.iter().any(|event| {
+                        matches!(event.kind, crossterm::event::MouseEventKind::Drag(_))
+                            && (event.column, event.row) != (down.column, down.row)
+                    })
+                });
                 let completed_before_release = !fallback_events.iter().any(|event| {
                     event.kind
                         == crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left)
@@ -703,8 +725,15 @@ impl ClientShellState {
                     Ok(crate::api::schema::ResponseResult::PaneLinkActivated {
                         url: Some(url),
                         handled: false,
-                    }) if crate::app::actions::safe_web_url(&url).is_some() && replay.is_some() => {
-                        self.url_click_consumes_until_up = completed_before_release;
+                    }) if crate::app::actions::safe_web_url(&url).is_some()
+                        && replay.is_some()
+                        && !dragged =>
+                    {
+                        if completed_before_release {
+                            // Still pressed: it may yet turn into a selection.
+                            self.link_open_on_release = replay.map(|events| (url, events));
+                            return (false, Vec::new());
+                        }
                         (false, vec![ClientShellAction::OpenSafeWebUrl(url)])
                     }
                     Ok(crate::api::schema::ResponseResult::PaneLinkActivated { .. }) => {

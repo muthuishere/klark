@@ -56,6 +56,7 @@ The hub is the Go + React one in `hub-go/`; the Blazor hub (`hub/`) is removed. 
 | D-32 | #104 macOS: releases signed as `com.muthuishere.klark` (Developer ID, hardened runtime, notarized) in `klark.yml`, checked again in `npm.yml`; `klark doctor` for Screen Recording, Accessibility and Full Disk Access with a local fix page, pointed to once per new build | unit tests; `scripts/macos_ci_sign.sh` run on a Mac; doctor page used on a Mac; the workflow steps are **not run until the next tag** |
 | D-21 | S-20 AGENTS.md and CONTRIBUTING.md rewritten for klark; herdr-only release skill and translation template removed; repo links point to muthuishere/klark | review |
 | S-32 | Hub web app: faster (chat resume and cache, message shown when sent, no polling in a hidden tab) and usable from the keyboard | vitest and Go unit tests; E-13 (isolated hub, made-up machines); not tried against a real remote hub, Windows, Linux or a phone |
+| D-33 | Pane links open on click in panes that keep printing, without a prior hover; URLs broken over several lines open whole (side padding, table cell, diff, scrollback); drag selects; opener failures show a notice | `cargo test --bin klark -- client:: app::actions`; isolated macOS client in a pty with a stub `open` and synthetic SGR mouse events, against 0.14.0; **Linux and Windows not run, `bench-render-scale` not run** |
 
 ## Not done: must do before relying on it
 | id | item | notes |

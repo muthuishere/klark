@@ -1,11 +1,41 @@
 use super::*;
 
+/// A link click that lost a race with pane output is sent again once newer output is in.
+pub(super) fn retry_parked_link_click(
+    state: &mut ClientState,
+    endpoint_commands: &mut endpoint_commands::EndpointCommands,
+    endpoints: &mut endpoint::EndpointRegistry,
+    scheduled_activation: &mut Option<ClientLoopEvent>,
+) -> Result<(), ClientError> {
+    let Some(shell) = state.shell.as_mut() else {
+        return Ok(());
+    };
+    let outcome = shell.retry_link_click();
+    if outcome.actions.is_empty() && !outcome.repaint {
+        return Ok(());
+    }
+    let (_, repaint) = dispatch_client_shell_actions(
+        outcome.actions,
+        endpoint_commands,
+        endpoints,
+        Some(shell),
+        &mut state.detached_process_children,
+        scheduled_activation,
+    )?;
+    if outcome.repaint || repaint {
+        if let Some(frame) = shell.compose(state.reported_size.0, state.reported_size.1) {
+            state.present_frame(frame);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn dispatch_client_shell_actions(
     actions: Vec<shell::ClientShellAction>,
     endpoint_commands: &mut endpoint_commands::EndpointCommands,
     endpoints: &mut endpoint::EndpointRegistry,
     mut shell: Option<&mut shell::ClientShellState>,
-    detached_process_children: &mut Vec<std::process::Child>,
+    detached_process_children: &mut Vec<(std::process::Child, std::time::Instant)>,
     scheduled_activation: &mut Option<ClientLoopEvent>,
 ) -> Result<(Vec<crossterm::event::MouseEvent>, bool), ClientError> {
     let mut replay_mouse = Vec::new();
@@ -53,9 +83,16 @@ pub(super) fn dispatch_client_shell_actions(
             shell::ClientShellAction::OpenSafeWebUrl(url) => {
                 if crate::app::actions::safe_web_url(&url).is_some() {
                     match crate::platform::open_url(&url) {
-                        Ok(Some(child)) => detached_process_children.push(child),
+                        Ok(Some(child)) => {
+                            detached_process_children.push((child, std::time::Instant::now()));
+                        }
                         Ok(None) => {}
-                        Err(err) => warn!(err = %err, url = %url, "failed to open pane URL"),
+                        Err(err) => {
+                            warn!(err = %err, url = %url, "failed to open pane URL");
+                            if let Some(shell) = shell.as_deref_mut() {
+                                repaint |= shell.link_open_failed(&err.to_string());
+                            }
+                        }
                     }
                 }
             }
