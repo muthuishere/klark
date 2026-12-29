@@ -1,4 +1,6 @@
 export interface Me { username: string; displayName?: string; admin?: boolean }
+/** GET /api/account: the signed-in person's own account. */
+export interface Account { username: string; displayName: string; source: string; editable: boolean; managedBy?: string; passwordVar?: string; minPassword: number }
 export interface Providers {
   static?: boolean;
   directory?: { mode?: string; name?: string };
