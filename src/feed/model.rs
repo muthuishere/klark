@@ -67,6 +67,9 @@ pub struct FeedDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_secs: Option<u64>,
     pub label: String,
+    /// `--shell`; `None` is the platform default (`feed::shell`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
     pub use_small_subagent: bool,
     pub restore: bool,
     /// `user` or `agent <session>/<agent>`.
@@ -90,6 +93,7 @@ impl FeedDef {
             &self.cwd,
             self.timing_secs,
             &self.diff,
+            self.shell.as_deref(),
         )
     }
 
@@ -98,11 +102,25 @@ impl FeedDef {
     }
 }
 
-pub fn join_key(mode: Mode, command: &str, cwd: &str, timing: u64, diff: &str) -> String {
+pub fn join_key(
+    mode: Mode,
+    command: &str,
+    cwd: &str,
+    timing: u64,
+    diff: &str,
+    shell: Option<&str>,
+) -> String {
     // The timing joins only for poll: two streams of one command with
     // different gaps are still one command.
     let timing = if mode == Mode::Poll { timing } else { 0 };
-    format!("{}\0{command}\0{cwd}\0{timing}\0{diff}", mode.as_str())
+    let mut key = format!("{}\0{command}\0{cwd}\0{timing}\0{diff}", mode.as_str());
+    // Only an explicit shell joins the key, so a feed saved without one
+    // keeps its derived id.
+    if let Some(shell) = shell {
+        key.push_str("\0shell=");
+        key.push_str(shell);
+    }
+    key
 }
 
 /// Where a `--follow` feed is in its file.
@@ -213,12 +231,21 @@ mod tests {
     #[test]
     fn stream_timing_does_not_split_a_feed() {
         assert_eq!(
-            join_key(Mode::Stream, "tail", "/", 10, "lines"),
-            join_key(Mode::Stream, "tail", "/", 30, "lines")
+            join_key(Mode::Stream, "tail", "/", 10, "lines", None),
+            join_key(Mode::Stream, "tail", "/", 30, "lines", None)
         );
         assert_ne!(
-            join_key(Mode::Poll, "ls", "/", 10, "lines"),
-            join_key(Mode::Poll, "ls", "/", 30, "lines")
+            join_key(Mode::Poll, "ls", "/", 10, "lines", None),
+            join_key(Mode::Poll, "ls", "/", 30, "lines", None)
+        );
+        // The shell makes a different feed; none keeps the old key.
+        assert_eq!(
+            join_key(Mode::Poll, "ls", "/", 10, "lines", None),
+            "poll\0ls\0/\x0010\0lines"
+        );
+        assert_ne!(
+            join_key(Mode::Poll, "ls", "/", 10, "lines", None),
+            join_key(Mode::Poll, "ls", "/", 10, "lines", Some("pwsh"))
         );
     }
 }

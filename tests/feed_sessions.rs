@@ -3017,3 +3017,34 @@ fn restart_mid_flood_loses_and_doubles_nothing() {
     let sends = env.sends("xrf");
     assert_eq!(sent_lines(&sends), N, "delivered once each: {sends:?}");
 }
+
+/// `--shell`: the source, `--diff` and `--filter` run through it, it is shown,
+/// and it is part of what makes two feeds the same.
+#[test]
+fn a_named_shell_runs_the_commands_and_makes_its_own_feed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = Env::new();
+    env.start_server("work");
+    let pane = env.fake_agent("work");
+    // A shell only `--shell` reaches: it marks what runs through it.
+    let shell = env.base.join("marking-sh");
+    fs::write(&shell, "#!/bin/sh\nFEEDSH=mine exec /bin/sh \"$@\"\n").unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    let shell = shell.display().to_string();
+    let poll = "echo source-${FEEDSH:-default}";
+    let diff = "f() { echo diff-${FEEDSH:-default}; cat \"$2\"; }; f";
+    // Drops the batch unless the filter itself runs in the named shell.
+    let filter = "test \"$FEEDSH\" = mine";
+    env.feed_ok(&[
+        "add", "work/rev", "x", "--poll", poll, "--interval", "1", "--shell", &shell, "--filter",
+        filter, "--diff", diff, "--name", "sh1",
+    ]);
+    env.wait_text("work", &pane, "source-mine", 15);
+    assert!(env.pane_text("work", &pane).contains("diff-mine"));
+    let shown = env.feed_ok(&["show", "sh1"]);
+    assert!(shown.contains(&format!("shell        {shell}")), "{shown}");
+    env.feed_ok(&[
+        "add", "work/rev", "x", "--poll", poll, "--interval", "1", "--diff", diff,
+    ]);
+    assert_eq!(env.list().len(), 2, "another shell, another feed");
+}

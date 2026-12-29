@@ -15,6 +15,26 @@ pub struct Store {
 /// is never read, only kept open, hence the `dead_code` allowance.
 pub struct Held(#[allow(dead_code)] File);
 
+/// Renames `tmp` onto `target`. On Windows that is refused for a moment while
+/// someone (another klark, a virus scanner) has `target` open, so it is tried
+/// for up to half a second.
+fn rename_over(tmp: &Path, target: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(tmp, target) {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && tries < 50 =>
+            {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
+}
+
 fn open_private(path: &Path) -> std::io::Result<File> {
     let mut o = OpenOptions::new();
     o.create(true).truncate(false).read(true).write(true);
@@ -62,7 +82,7 @@ impl Store {
             f.write_all(bytes)?;
             f.sync_all()?;
         }
-        fs::rename(&tmp, &target)
+        rename_over(&tmp, &target)
     }
 
     pub fn read(&self, name: &str) -> std::io::Result<Option<Vec<u8>>> {
