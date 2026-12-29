@@ -53,7 +53,10 @@ klark hub serve
 
   It is kept in `~/.klark/hubs/local/credentials.json` (0600 on macOS and Linux; on Windows it is in your
   user profile). That is the first-run password: after you change it on the hub's **Account settings** page,
-  the file does not know the new one. This machine's token goes straight into `hubs.json`, so the machine
+  the file does not know the new one.
+  Forgotten it? On the hub's own machine, `klark hub creds [name] --reset` asks, sets a new random password,
+  ends your other sessions, saves it to the file and copies it (`--yes` skips the question, and is needed
+  without a terminal). The hub can keep running. It works only for a hub that `serve` installed. This machine's token goes straight into `hubs.json`, so the machine
   is linked with no approval step. A hub made by an earlier klark keeps its `admin` account.
 - **Your own username or password.** On the first run of a new hub each of `KLARKHUB_ADMIN_USER` and
   `KLARKHUB_ADMIN_PWD` is taken, in this order, from the environment, then from

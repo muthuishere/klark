@@ -16,6 +16,10 @@ changed password left every other session valid for up to 12 h.
   refuses to change it.
 - `klark hub serve` creates the account with `klarkhub seed`, a separate step, so the running hub never holds
   the first password.
+- A forgotten password is reset on the hub's own machine: `klarkhub reset-password` writes the new hash and session
+  version. It is another process, so open streams also recheck their sign-in every 5 s.
+- A local account that is not an admin cannot rename itself while others sign in from a directory or provider,
+  so it cannot take their name.
 - A rename moves the columns that decide ownership; message and upload history keep the old name.
 
 ## Consequences

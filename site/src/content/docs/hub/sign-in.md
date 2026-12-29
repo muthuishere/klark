@@ -22,6 +22,9 @@ and password.
 
 - A new username or password needs your current password. A password is at least 8 characters.
 - A password change signs out every other session of your account. This one stays signed in.
+- With a directory, ADFS or an OIDC provider configured, only an administrator account can change its own
+  username.
+- Forgot the password of a `klark hub serve` hub? Run `klark hub creds --reset` on its machine.
 - Past messages keep the name they were sent under.
 - When `KLARKHUB_ADMIN_PWD` is set for the hub it wins on every start, so the page does not change that
   password: change the variable and restart.

@@ -47,6 +47,8 @@ pub const PASSWORD_VAR: &str = "KLARKHUB_ADMIN_PWD";
 pub const USAGE: &str = "usage: klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
        klark hub open [<name>]           open the hub in the browser, signed in
        klark hub creds [<name>] [--show] copy the password to the clipboard (--show prints it, on a terminal only)
+       klark hub creds [<name>] --reset [--yes]
+                                         forgotten password: set a new one on this machine's hub and copy it
        klark hub stop-server [<name>]    stops the hub process, keeps its data (serve starts it again)
        serve installs the hub the first time (downloads klarkhub for this klark version), runs it as
        a klark start hook, links this machine and opens the browser (set BROWSER to choose which). Later runs reuse it, and after a
@@ -516,13 +518,29 @@ fn find_in(paths: Option<OsString>, program: &str) -> Option<PathBuf> {
 }
 
 /// Run to the end with no terminal input, or kill it after `within` (a prompt must not hang us).
-fn run_bounded(mut cmd: Command, within: Duration) -> Result<std::process::Output, String> {
+fn run_bounded(cmd: Command, within: Duration) -> Result<std::process::Output, String> {
+    run_piped(cmd, None, within)
+}
+
+/// The same, with `input` written to its stdin and nothing else to read.
+fn run_piped(
+    mut cmd: Command,
+    input: Option<&str>,
+    within: Duration,
+) -> Result<std::process::Output, String> {
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(match input {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        // a child that exits before reading is reported by its status
+        let _ = std::io::Write::write_all(&mut pipe, text.as_bytes());
+    }
     let end = Instant::now() + within;
     // Both commands run here print a few lines at most, so the pipes cannot fill up.
     while child.try_wait().map_err(|e| e.to_string())?.is_none() {
@@ -534,6 +552,20 @@ fn run_bounded(mut cmd: Command, within: Duration) -> Result<std::process::Outpu
         std::thread::sleep(Duration::from_millis(50));
     }
     child.wait_with_output().map_err(|e| e.to_string())
+}
+
+/// Whether this klarkhub has a subcommand. An older one takes an unknown command as "start
+/// serving", so ask first: it ignores `--commands` and only prints its version.
+fn hub_has(bin: &Path, command: &str) -> bool {
+    let mut cmd = Command::new(bin);
+    cmd.args(["version", "--commands"])
+        .current_dir(std::env::temp_dir());
+    run_bounded(cmd, SEC_TIMEOUT).is_ok_and(|o| {
+        o.status.success()
+            && String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.trim() == command)
+    })
 }
 
 fn first_line(bytes: &[u8]) -> String {
@@ -625,6 +657,12 @@ fn plan_account(
 
 /// `klarkhub seed` creates the account in the data folder and exits.
 fn seed_account(bin: &Path, cx: &Ctx, plan: &Plan) -> Result<(), String> {
+    if !hub_has(bin, "seed") {
+        return Err(format!(
+            "{} is too old to create the account: update the hub (klark update, or point KLARK_HUB_BINARY at a newer klarkhub)",
+            bin.display()
+        ));
+    }
     let mut cmd = match &plan.sec {
         Some((sec, names)) => {
             let mut c = Command::new(sec);
@@ -637,9 +675,7 @@ fn seed_account(bin: &Path, cx: &Ctx, plan: &Plan) -> Result<(), String> {
         .current_dir(&cx.dir)
         .env_remove("HUB_ADMIN_PASSWORD")
         .env_remove("HUB_USERS")
-        .env("HUB_DATA_DIR", cx.dir.join("data"))
-        // a klarkhub too old to know "seed" starts serving instead: keep it off the real port
-        .env("HUB_ADDR", "127.0.0.1:0");
+        .env("HUB_DATA_DIR", cx.dir.join("data"));
     if let Some(u) = &plan.user {
         cmd.env(USER_VAR, u);
     }
@@ -735,7 +771,7 @@ pub fn creds_reply(
         return r;
     }
     let caveat =
-        "(the first-run password; if you changed it on the settings page, use the new one)";
+        "(the password klark saved; if you changed it on the settings page, use the new one)";
     if show {
         if !may_show_password(is_tty) {
             r.err.push(format!(
@@ -764,6 +800,114 @@ pub fn creds_reply(
     }
     r.out.push(format!("file: {}", path.display()));
     r.err.push(caveat.into());
+    r
+}
+
+/// `klark hub creds <name> --reset`: a new password for the hub's account, on the machine the hub
+/// runs on. `klarkhub reset-password` takes it on stdin and ends the account's sessions.
+pub fn reset_password(
+    hub: &str,
+    dir: &Path,
+    yes: bool,
+    is_tty: bool,
+    confirm: impl FnOnce(&str) -> bool,
+    copy: impl FnOnce(&str) -> Copied,
+) -> CredsReply {
+    let fail = |why: String| CredsReply {
+        out: Vec::new(),
+        err: vec![format!("klark hub: {why}")],
+        code: 1,
+    };
+    let path = dir.join("credentials.json");
+    let run: Option<RunConf> = std::fs::read_to_string(dir.join("run.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok());
+    let (Some(old), Some(run), true) = (read_creds(&path), run, dir.join("data/hub.db").exists())
+    else {
+        return fail(format!(
+            "--reset works only for a hub that klark hub serve installed on this machine, and {hub:?} is not one"
+        ));
+    };
+    let bin = PathBuf::from(run.bin);
+    if !hub_has(&bin, "reset-password") {
+        return fail(format!(
+            "this hub's klarkhub is too old to reset a password: update the hub (klark update, then klark hub serve {hub})"
+        ));
+    }
+    let user = account_name(dir, Some(&old));
+    if !yes {
+        if !is_tty {
+            return fail(format!(
+                "not a terminal, so nothing was changed: run klark hub creds {hub} --reset in a terminal, or add --yes"
+            ));
+        }
+        if !confirm(&user) {
+            return fail("nothing was changed".into());
+        }
+    }
+    let password = match random_bytes(25) {
+        Ok(b) => password_from(&b),
+        Err(e) => return fail(e),
+    };
+    let mut cmd = Command::new(&bin);
+    cmd.arg("reset-password").current_dir(dir);
+    for var in [USER_VAR, PASSWORD_VAR, "HUB_ADMIN_PASSWORD", "HUB_USERS"] {
+        cmd.env_remove(var);
+    }
+    cmd.env("HUB_DATA_DIR", dir.join("data"));
+    let done = match run_piped(cmd, Some(&format!("{password}\n")), SEED_TIMEOUT) {
+        Ok(o) if o.status.success() => o,
+        Ok(o) => {
+            return fail(format!(
+                "the password was not reset: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ))
+        }
+        Err(e) => return fail(format!("the password was not reset: {e}")),
+    };
+    let name = Some(first_line(&done.stdout).trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or(user);
+    let creds = Creds {
+        user: name.clone(),
+        password,
+        source: None,
+    };
+    if let Err(e) = write_creds(&path, &creds) {
+        return fail(format!(
+            "the password was reset but could not be saved ({e}): run --reset again"
+        ));
+    }
+    let mut r = CredsReply {
+        out: vec![
+            format!("username: {name}"),
+            "password reset; other sign-ins of this account have ended".into(),
+        ],
+        err: Vec::new(),
+        code: 0,
+    };
+    match copy(&creds.password) {
+        Copied::Clipboard => r.out.push("password copied".into()),
+        Copied::Terminal => r
+            .out
+            .push("password copied (sent to your terminal's clipboard)".into()),
+        Copied::Nowhere => r.err.push(format!(
+            "klark hub: there is no clipboard here: read the file below, or run klark hub creds {hub} --show in a terminal"
+        )),
+    }
+    r.out.push(format!("file: {}", path.display()));
+    match old.source {
+        Some(Source::Sec) => r.err.push(format!(
+            "note: the value in sec as {PASSWORD_VAR} is no longer this hub's password"
+        )),
+        Some(Source::Env) => r.err.push(format!(
+            "note: the {PASSWORD_VAR} used when the hub was made is no longer its password"
+        )),
+        None => {}
+    }
+    r.err.push(format!(
+        "if sign-in says there were too many attempts, use klark hub open {hub}"
+    ));
     r
 }
 
@@ -2071,13 +2215,40 @@ pub fn open(args: &[String]) -> ! {
 }
 
 pub fn creds(args: &[String]) -> ! {
-    let show = args.iter().any(|a| a == "--show");
-    let rest: Vec<String> = args.iter().filter(|a| *a != "--show").cloned().collect();
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    let (show, reset, yes) = (has("--show"), has("--reset"), has("--yes"));
+    let rest: Vec<String> = args
+        .iter()
+        .filter(|a| !["--show", "--reset", "--yes"].contains(&a.as_str()))
+        .cloned()
+        .collect();
     let name = name_or_exit(&rest);
+    if (reset && show) || (yes && !reset) {
+        eprintln!(
+            "klark hub: --show and --reset do not go together, and --yes is for --reset\n{USAGE}"
+        );
+        std::process::exit(2);
+    }
     let Ok(root) = hubs_root() else {
         die("no home folder");
     };
     let dir = root.join(&name);
+    if reset {
+        let out_tty = std::io::stdout().is_terminal();
+        finish(reset_password(
+            &name,
+            &dir,
+            yes,
+            std::io::stdin().is_terminal(),
+            |user| {
+                eprint!("Reset the password of {user} on hub {name:?}? [y/N] ");
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).is_ok()
+                    && matches!(line.trim(), "y" | "Y" | "yes")
+            },
+            |pw| copy_to_clipboard(pw, out_tty),
+        ));
+    }
     let path = dir.join("credentials.json");
     let Some(c) = read_creds(&path) else {
         die(&format!("no credentials for {name:?}: run klark hub serve {name} first (only a hub that serve installed has them)"))
@@ -2092,6 +2263,10 @@ pub fn creds(args: &[String]) -> ! {
         tty,
         |pw| copy_to_clipboard(pw, tty),
     );
+    finish(reply)
+}
+
+fn finish(reply: CredsReply) -> ! {
     for l in &reply.out {
         println!("{l}");
     }
@@ -2667,7 +2842,7 @@ mod tests {
         let hub = d.join("klarkhub");
         script(
             &hub,
-            "printf '%s %s %s\\n' \"$1\" \"$KLARKHUB_ADMIN_USER\" \"$KLARKHUB_ADMIN_PWD\" > seen",
+            "[ \"$1\" = version ] && { echo seed; exit 0; }\nprintf '%s %s %s\\n' \"$1\" \"$KLARKHUB_ADMIN_USER\" \"$KLARKHUB_ADMIN_PWD\" > seen",
         );
         let given = Given {
             user: Some("pat".into()),
@@ -2682,10 +2857,141 @@ mod tests {
         // what the hub refuses is reported in its words
         script(
             &hub,
-            "echo 'KLARKHUB_ADMIN_PWD: a password is 8 to 72 characters' >&2; exit 1",
+            "[ \"$1\" = version ] && { echo seed; exit 0; }\necho 'KLARKHUB_ADMIN_PWD: a password is 8 to 72 characters' >&2; exit 1",
         );
         let e = seed_account(&hub, &cx, &plan).unwrap_err();
         assert!(e.contains("8 to 72"), "{e}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_klarkhub_too_old_for_a_command_is_never_run_with_it() {
+        let d = tmp("oldhub");
+        let cx = ctx(&d);
+        let hub = d.join("klarkhub");
+        // like 0.14.0: `version` ignores what follows, anything unknown starts serving
+        script(
+            &hub,
+            &format!(
+                "[ \"$1\" = version ] && {{ echo 0.14.0; exit 0; }}\ntouch {}",
+                d.join("served").display()
+            ),
+        );
+        let plan = plan_account(
+            &cx,
+            &Given {
+                user: None,
+                password: None,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(seed_account(&hub, &cx, &plan)
+            .unwrap_err()
+            .contains("too old"));
+        installed(&d, &hub, None);
+        let r = reset_password("t", &d, true, false, |_| true, |_| Copied::Clipboard);
+        assert!(r.code == 1 && r.err[0].contains("update the hub"), "{r:?}");
+        assert!(!d.join("served").exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A hub folder as serve leaves it, with `hub` as its pinned klarkhub.
+    #[cfg(unix)]
+    fn installed(d: &Path, hub: &Path, source: Option<Source>) {
+        std::fs::create_dir_all(d.join("data")).unwrap();
+        std::fs::write(d.join("data/hub.db"), "").unwrap();
+        write_run_conf(d, hub).unwrap();
+        let password = if source.is_none() {
+            "old-fake-password"
+        } else {
+            ""
+        };
+        write_creds(
+            &d.join("credentials.json"),
+            &Creds {
+                user: "pat".into(),
+                password: password.into(),
+                source,
+            },
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reset_sends_the_new_password_on_stdin_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("reset");
+        let hub = d.join("klarkhub");
+        script(
+            &hub,
+            "[ \"$1\" = version ] && { echo reset-password; exit 0; }\necho \"$@\" > args\ncat > stdin\nenv > env\necho pat",
+        );
+        installed(&d, &hub, Some(Source::Sec));
+        let mut copied = String::new();
+        let r = reset_password(
+            "t",
+            &d,
+            true,
+            false,
+            |_| panic!("asked"),
+            |pw| {
+                copied = pw.to_string();
+                Copied::Clipboard
+            },
+        );
+        assert_eq!(r.code, 0, "{r:?}");
+        let c = read_creds(&d.join("credentials.json")).unwrap();
+        assert_eq!((c.user.as_str(), c.source), ("pat", None));
+        assert_eq!(c.password.len(), 29);
+        assert_eq!(c.password, copied);
+        let read = |f: &str| std::fs::read_to_string(d.join(f)).unwrap();
+        assert_eq!(read("stdin"), format!("{}\n", c.password));
+        assert_eq!(read("args"), "reset-password\n");
+        assert!(!read("env").contains(&c.password));
+        let said = format!("{:?}", r);
+        assert!(!said.contains(&c.password), "{said}");
+        assert!(said.contains("no longer this hub's password"), "{said}");
+        let mode = std::fs::metadata(d.join("credentials.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reset_asks_first_and_changes_nothing_otherwise() {
+        let d = tmp("reset-ask");
+        let hub = d.join("klarkhub");
+        script(
+            &hub,
+            "[ \"$1\" = version ] && { echo reset-password; exit 0; }\necho 'reset-password: no built-in account' >&2; exit 1",
+        );
+        let never = |_: &str| Copied::Clipboard;
+        // not installed by klark
+        let r = reset_password("t", &d, true, true, |_| true, never);
+        assert!(
+            r.code == 1 && r.err[0].contains("installed on this machine"),
+            "{r:?}"
+        );
+        installed(&d, &hub, None);
+        let r = reset_password("t", &d, false, false, |_| panic!("asked"), never);
+        assert!(r.code == 1 && r.err[0].contains("--yes"), "{r:?}");
+        let r = reset_password("t", &d, false, true, |u| u != "pat", never);
+        assert!(
+            r.code == 1 && r.err[0].contains("nothing was changed"),
+            "{r:?}"
+        );
+        // the hub refuses: the saved password stays
+        let r = reset_password("t", &d, true, false, |_| true, never);
+        assert!(r.err[0].contains("no built-in account"), "{r:?}");
+        let c = read_creds(&d.join("credentials.json")).unwrap();
+        assert_eq!(c.password, "old-fake-password");
         let _ = std::fs::remove_dir_all(d);
     }
 

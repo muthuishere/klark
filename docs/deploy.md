@@ -16,7 +16,7 @@ The first run downloads the `klarkhub` for klark's version into `~/.klark/hubs/b
 
 ```sh
 klark hub open                  # browser, signed in
-klark hub creds                 # copy the first-run password (--show prints it on a terminal)
+klark hub creds                 # copy the first-run password (--show prints it, --reset makes a new one)
 klark hub stop-server           # stop the hub, keep its data
 klark hub rm local              # remove its hook and saved entry; the folder ~/.klark/hubs/local/ stays
 klark hub serve --lan           # bind every interface (plain HTTP)

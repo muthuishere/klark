@@ -102,6 +102,7 @@ No Docker. It works on macOS, Linux and Windows. The first run downloads the mat
 ```bash
 klark hub open          # the browser again, signed in
 klark hub creds         # your username; copies the first-run password (--show prints it)
+klark hub creds --reset # forgotten password: a new one, saved and copied
 klark hub stop-server   # stop the hub; its data is kept
 klark hub rm local      # forget the hub: removes its hook, keeps ~/.klark/hubs/local/ and says so
 klark hub serve --lan   # reachable from other machines (plain HTTP: put TLS in front)

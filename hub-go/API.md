@@ -43,6 +43,13 @@ This file is what the server does today; the tests in `internal/app` pin it.
 `klarkhub seed` creates the built-in account in `HUB_DATA_DIR` from the variables above (a password is required), prints its
 name and exits. `klark hub serve` uses it, so the running hub never holds the first password.
 
+`klarkhub reset-password` reads a new password (8 to 72 characters) from stdin, sets it on the built-in account in
+`HUB_DATA_DIR`, ends its sessions and prints its name; it works while the hub runs and never creates a database or an
+account. It refuses when `KLARKHUB_ADMIN_PWD`, `HUB_ADMIN_PASSWORD` or `HUB_USERS` sets that password. A running hub
+refuses the old sessions at once and closes their event streams within 5 s. Sign-in rate limits are in the running
+hub's memory and are not cleared (`klark hub open` is not limited). `klarkhub version --commands` lists `seed` and
+`reset-password`; an older klarkhub ignores the flag, and takes any command it does not know as "start serving".
+
 `<data>/builtin-user` holds the built-in account's username (no secret). The hub writes it at start and on a rename;
 `klark` reads it.
 
@@ -91,8 +98,11 @@ no created user and no directory, LDAP or OIDC sign-in can take them.
 
 | request | reply |
 |---|---|
-| `GET /api/account` | `200 {username,displayName,source,editable,managedBy?,passwordVar?,minPassword}`. `source` is `builtin`, `local`, `env`, `ldap`, `mockldap` or `oidc`; `editable` only for `builtin` and `local`, else `managedBy` says where the account lives. `passwordVar` names the variable that sets the password, when one does |
-| `PUT /api/account` `{username?,displayName?,currentPassword?,newPassword?}` | `200` with the GET body and, after a rename or password change, a new cookie. Changing the username or password needs `currentPassword`; a new password is 8 to 72 characters. `400` invalid, `403` wrong current password (rate limited like sign-in, then `429`), `409` username taken or reserved, read-only account, or password set by a variable |
+| `GET /api/account` | `200 {username,displayName,source,editable,managedBy?,passwordVar?,minPassword}`. `source` is `builtin`, `local`, `env`, `ldap`, `mockldap` or `oidc`; `editable` only for `builtin` and `local`, else `managedBy` says where the account lives. `passwordVar` names the variable that sets the password, when one does. `usernameFixed` says why the person cannot rename the account: it is not an admin, and the directory mode is not `local` or ADFS or an OIDC provider is on (read on each request) |
+| `PUT /api/account` `{username?,displayName?,currentPassword?,newPassword?}` | `200` with the GET body and, after a rename or password change, a new cookie. Changing the username or password needs `currentPassword`; a new password is 8 to 72 characters. `400` invalid, `403` wrong current password (rate limited like sign-in, then `429`), `409` username taken or reserved, read-only account, password set by a variable, or any change of a fixed username (`ask an administrator to rename this account`) |
+
+`GET /api/admin/users` gives the built-in row `passwordVar` while a variable sets its password, and `POST /api/admin/users`
+with a password for it is then `409` with the same message as above. Its other fields still save.
 
 **Sessions.** The cookie carries the account's session version (`users.session_ver`). A password change ends every other
 session of that account and its open event streams; a rename and deleting a user do too. LDAP and OIDC sessions have no

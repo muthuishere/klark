@@ -33,6 +33,14 @@ sec run KLARKHUB_ADMIN_PWD -- sh -c 'printf %s "$KLARKHUB_ADMIN_PWD" |
 every start. The account is `admin` unless you add `KLARKHUB_ADMIN_USER` to the manifest before the first start.
 The image must be built from a klark newer than 0.14.0; an older one ignores the variable.
 
+:::caution
+An existing secret whose `admin-password` is shorter than 8 characters stops the hub from starting with the new
+variable: make it longer before you apply the manifest.
+
+Going back to an older hub after renaming the account makes a second `admin` with the default password
+`adminadmin`: change it at once.
+:::
+
 ## 3. Apply
 
 ```sh

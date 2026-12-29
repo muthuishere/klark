@@ -25,6 +25,7 @@ again after `klark update` to upgrade the hub.
 |---|---|
 | open it again, signed in | `klark hub open` |
 | copy your password | `klark hub creds` |
+| set a new one when you forgot it | `klark hub creds --reset` |
 | change your username or password | Account settings, in the hub's account menu |
 | stop it, keeping its data | `klark hub stop-server` |
 | reach it from your phone or another computer on your network | `klark hub serve --lan` |
