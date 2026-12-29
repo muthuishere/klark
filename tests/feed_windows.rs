@@ -287,7 +287,7 @@ impl Env {
         let deadline = Instant::now() + Duration::from_secs(secs);
         loop {
             let t = self.pane_text(pane);
-            if t.contains(marker) {
+            if saw(&t, marker) {
                 return;
             }
             if Instant::now() >= deadline {
@@ -356,6 +356,12 @@ fn echo_agent() -> PathBuf {
         .clone()
 }
 
+/// Whether the pane shows `what`, also when the terminal wrapped it over two rows.
+fn saw(pane: &str, what: &str) -> bool {
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    squeeze(pane).contains(&squeeze(what))
+}
+
 fn text(o: &Output) -> String {
     format!(
         "status={:?}\nstdout={}\nstderr={}",
@@ -421,9 +427,9 @@ fn follow_delivers_appends_truncation_and_rotation() {
     append(&log, &format!("{m1} héllo ✓"));
     env.wait_seen(&pane, &m1, 30);
     let t = env.pane_text(&pane);
-    assert!(t.contains("Look at new log lines."), "{t}");
-    assert!(t.contains("héllo"), "unicode: {t}");
-    assert!(!t.contains("old line, not sent"), "{t}");
+    assert!(saw(&t, "Look at new log lines."), "{t}");
+    assert!(saw(&t, "héllo"), "unicode: {t}");
+    assert!(!saw(&t, "old line, not sent"), "{t}");
 
     // Truncation: the file starts over.
     fs::write(&log, "").unwrap();
@@ -517,7 +523,7 @@ fn poll_sends_changes_and_filter_drops() {
     fs::write(&state, format!("steady\n{m1}\n{dropped}\n{m2}\n")).unwrap();
     env.wait_seen(&pane, &m2, 30);
     let t = env.pane_text(&pane);
-    assert!(!t.contains(&dropped), "the filter should drop it: {t}");
+    assert!(!saw(&t, &dropped), "the filter should drop it: {t}");
 
     env.feed_ok(&["stop", "pll"]);
 }
@@ -572,8 +578,8 @@ fn feed_resumes_after_server_restart() {
     append(&log, &m2);
     env.wait_seen(&pane2, &m2, 60);
     let t = env.pane_text(&pane2);
-    assert!(t.contains(&while_down), "written while down: {t}");
-    assert!(!t.contains(&m1), "nothing sent twice: {t}");
+    assert!(saw(&t, &while_down), "written while down: {t}");
+    assert!(!saw(&t, &m1), "nothing sent twice: {t}");
     let _ = pane;
     env.feed_ok(&["stop", "rsm"]);
 }
@@ -675,10 +681,10 @@ fn poll_diffs_in_a_directory_with_spaces() {
 
     fs::write(&conf, "l1\nport 8080 caf\u{e9}\nl3\n").unwrap();
     env.wait_seen(&pane, "+port 8080 caf\u{e9}", 30);
-    assert!(env.pane_text(&pane).contains("-port 80"));
+    assert!(saw(&env.pane_text(&pane), "-port 80"));
     fs::write(&data, "v2-new\n").unwrap();
     env.wait_seen(&pane, "v2-new", 30);
-    assert!(!env.pane_text(&pane).contains("--diff failed"));
+    assert!(!saw(&env.pane_text(&pane), "--diff failed"));
 }
 
 /// A failing poll is reported once, then `recovered` without old items.
@@ -822,8 +828,8 @@ fn two_agents_share_one_feed() {
     append(&log, "shared-line");
     env.wait_seen(&first, "shared-line", 30);
     env.wait_seen(&second, "shared-line", 30);
-    assert!(env.pane_text(&first).contains("instr-one"));
-    assert!(env.pane_text(&second).contains("instr-two"));
+    assert!(saw(&env.pane_text(&first), "instr-one"));
+    assert!(saw(&env.pane_text(&second), "instr-two"));
 }
 
 /// `feed stop` ends the whole tree of a poll that is running.
@@ -954,7 +960,7 @@ fn powershell_feed(shell: &str) {
         "3",
     ]);
     assert_eq!(env.list().len(), 4, "the shell makes its own feed");
-    assert!(!env.pane_text(&pane).contains("--diff failed"));
+    assert!(!saw(&env.pane_text(&pane), "--diff failed"));
 
     // A stream: lines arrive while the command still runs.
     let log = env.base.join("ps.log");
@@ -976,7 +982,7 @@ fn powershell_feed(shell: &str) {
     append(&log, "fine-line");
     append(&log, "ERROR-in-stream");
     env.wait_seen(&pane, "ERROR-in-stream", 60);
-    assert!(!env.pane_text(&pane).contains("fine-line"));
+    assert!(!saw(&env.pane_text(&pane), "fine-line"));
     let (running, _) = env.feed_state("pss").expect("listed");
     assert!(running, "{:?}", env.list());
 }
