@@ -5,12 +5,12 @@ import { Shortcuts } from './components/Shortcuts';
 import { useMachineTrees, type MachineTree } from './hooks';
 import { readStore, toggleSide } from './lib/theme';
 
-const MachinesCtx = createContext<{ items: MachineTree[]; loaded: boolean }>({ items: [], loaded: false });
+const MachinesCtx = createContext<{ items: MachineTree[]; loaded: boolean; error: string | null }>({ items: [], loaded: false, error: null });
 export const useMachines = () => useContext(MachinesCtx);
 
 /** The signed-in frame: sidebar (a drawer on phones) plus the page. */
 export function Shell() {
-  const { items, loaded } = useMachineTrees();
+  const { items, loaded, error } = useMachineTrees();
   const loc = useLocation();
   const home = loc.pathname === '/';
   useEffect(() => {
@@ -18,7 +18,7 @@ export function Shell() {
   }, []);
   useEffect(() => { document.documentElement.classList.remove('drawer-open'); }, [loc.pathname]);
   return (
-    <MachinesCtx.Provider value={{ items, loaded }}>
+    <MachinesCtx.Provider value={{ items, loaded, error }}>
       <div className={'app khu' + (home ? ' home' : '')}>
         <AppSidebar />
         <Outlet />

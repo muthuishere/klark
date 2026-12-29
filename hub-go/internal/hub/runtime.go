@@ -65,6 +65,7 @@ type machine struct {
 	treeSnap    json.RawMessage
 	treeChecked time.Time
 	treeWait    []chan treeResult
+	treeAsked   time.Time // when the get_tree still without an answer went out; zero when none is
 	treeWatch   map[*TreeWatcher]struct{}
 	treeLoop    bool
 
@@ -85,6 +86,8 @@ type Runtime struct {
 	TreePoll time.Duration
 	// TreeFresh is how long an answer to get_tree is reused (default 1.5 s).
 	TreeFresh time.Duration
+	// TreeWait is how long to wait for a machine's tree, and after which a lost request is sent again (default 5 s).
+	TreeWait time.Duration
 
 	// FeedPoll is how often a watched chat is re-read (default 1 s).
 	FeedPoll time.Duration
@@ -96,7 +99,7 @@ type Runtime struct {
 
 // New wires a Runtime onto reg (it takes over reg.OnOpen and reg.OnMessage).
 func New(reg *link.Registry) *Runtime {
-	rt := &Runtime{Reg: reg, TreePoll: 2 * time.Second, TreeFresh: 1500 * time.Millisecond, FeedPoll: time.Second, machines: map[string]*machine{}}
+	rt := &Runtime{Reg: reg, TreePoll: 2 * time.Second, TreeFresh: 1500 * time.Millisecond, TreeWait: 5 * time.Second, FeedPoll: time.Second, machines: map[string]*machine{}}
 	reg.OnOpen = rt.opened
 	reg.OnMessage = rt.message
 	return rt
@@ -131,7 +134,7 @@ func (rt *Runtime) opened(c *link.Conn) {
 	for _, w := range m.treeWait {
 		w <- treeResult{err: errors.New("machine reconnected")}
 	}
-	m.treeWait = nil
+	m.treeWait, m.treeAsked = nil, time.Time{}
 	var resub []string
 	for pane, ps := range m.panes {
 		ps.mu.Lock()

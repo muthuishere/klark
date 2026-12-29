@@ -237,3 +237,18 @@ export function buildHierarchy(items: MachineTree[], filter: string, showAll: bo
   for (const m of machines) for (const s of m.sessions) s.workspaces.forEach(walk);
   return { machines, flat };
 }
+
+/** Why an online machine shows no agents, or that its list may be old; undefined when there is nothing to say. */
+export function machineNote({ machine, tree, loading, error }: MachineTree, showAll = false): string | undefined {
+  const name = machine.name || machine.id;
+  const panes = tree?.panes ?? [];
+  const shown = panes.filter((p) => showAll || isAgent(p)).length;
+  if (shown > 0) return error ? `${name} is not answering. This list may be out of date.` : undefined;
+  if (loading) return `Loading the agents on ${name}…`;
+  if (error) return `${name} is linked but has not sent its agents yet. Trying again…`;
+  if ((tree as { error?: unknown } | undefined)?.error) return `No klark session is answering on ${name}. Start klark there.`;
+  const others = panes.length;
+  return others > 0
+    ? `No agents are running on ${name}. Turn on "Show all panes" to see its ${others} other pane${others === 1 ? '' : 's'}.`
+    : `No agents are running on ${name}.`;
+}

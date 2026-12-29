@@ -77,6 +77,12 @@ impl Upstream {
         self
     }
 
+    /// The same upstream, giving up on a call after `timeout`.
+    pub fn within(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
     pub fn socket(&self) -> &Path {
         &self.socket
     }
