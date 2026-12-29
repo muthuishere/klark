@@ -128,7 +128,7 @@ func (a *App) putAccount(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusBadRequest, "enter your current password")
 			return
 		}
-		ukey, ipkey := "u:"+strings.ToLower(cur.Name), "ip:"+auth.ClientIP(r)
+		ukey, ipkey := auth.LimitKey(cur.Name, cur.SessionVer), a.Auth.IPLimitKey(auth.ClientIP(r))
 		for _, k := range []string{ukey, ipkey} {
 			if blocked, wait := a.Auth.Limiter.Blocked(k); blocked {
 				w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))

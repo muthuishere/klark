@@ -134,3 +134,26 @@ func TestPasswordResetByAnotherProcessClosesStreams(t *testing.T) {
 	}
 	c.login("admin", "reset-password-1")
 }
+
+// Forgetting a password means wrong tries first; they must not lock out the new one.
+func TestPasswordResetIsNotLockedOutByEarlierWrongTries(t *testing.T) {
+	a, ts := newApp(t, nil)
+	try := func(pw string) int {
+		r, _ := newClient(t, ts.URL).do("POST", "/api/auth/login", map[string]any{"username": "admin", "password": pw})
+		return r.StatusCode
+	}
+	for range 5 {
+		try("wrong-password")
+	}
+	if code := try("adminadmin"); code != 429 {
+		t.Fatalf("not limited: %d", code)
+	}
+	u, _ := a.Store.BuiltinUser()
+	u.Hash, _ = auth.HashPassword("reset-password-1")
+	if err := a.Store.UpdateAccount(u.Name, u, true); err != nil {
+		t.Fatal(err)
+	}
+	if code := try("reset-password-1"); code != 200 {
+		t.Fatalf("after a reset: %d", code)
+	}
+}

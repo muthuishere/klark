@@ -46,8 +46,8 @@ name and exits. `klark hub serve` uses it, so the running hub never holds the fi
 `klarkhub reset-password` reads a new password (8 to 72 characters) from stdin, sets it on the built-in account in
 `HUB_DATA_DIR`, ends its sessions and prints its name; it works while the hub runs and never creates a database or an
 account. It refuses when `KLARKHUB_ADMIN_PWD`, `HUB_ADMIN_PASSWORD` or `HUB_USERS` sets that password. A running hub
-refuses the old sessions at once and closes their event streams within 5 s. Sign-in rate limits are in the running
-hub's memory and are not cleared (`klark hub open` is not limited). `klarkhub version --commands` lists `seed` and
+refuses the old sessions at once and closes their event streams within 5 s. Wrong sign-ins made before a
+reset do not count against the new password. `klarkhub version --commands` lists `seed` and
 `reset-password`; an older klarkhub ignores the flag, and takes any command it does not know as "start serving".
 
 `<data>/builtin-user` holds the built-in account's username (no secret). The hub writes it at start and on a rename;
@@ -74,8 +74,8 @@ Browser routes (served as `index.html`): `/`, `/login`, `/m/:machine`, `/m/:mach
 
 Session = HttpOnly, SameSite=Lax cookie `klark_session` (HMAC-signed, 12 h; Secure behind https). JSON everywhere under
 `/api`; errors are `{"error":"message"}`. State-changing requests (POST/PUT/DELETE) are refused with 403 when their `Origin`
-is not the hub's own host (or `Sec-Fetch-Site: cross-site`). Login failures are rate limited (5 per user / 15 min and 20
-per IP; then `429` + `Retry-After`).
+is not the hub's own host (or `Sec-Fetch-Site: cross-site`). Login failures are rate limited (5 per user and 5 per IP in 15 min;
+then `429` + `Retry-After`). The counts start again when the built-in account's password changes.
 
 | request | reply |
 |---|---|

@@ -905,9 +905,6 @@ pub fn reset_password(
         )),
         None => {}
     }
-    r.err.push(format!(
-        "if sign-in says there were too many attempts, use klark hub open {hub}"
-    ));
     r
 }
 

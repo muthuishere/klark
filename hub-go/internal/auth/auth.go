@@ -294,6 +294,19 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// LimitKey is the sign-in limiter's key for a name. A stored account's session version is part of
+// it, so wrong guesses at an old password (before a change or a reset) do not lock out the new one.
+func LimitKey(name string, sessionVer int64) string {
+	return "u:" + strings.ToLower(name) + "@" + strconv.FormatInt(sessionVer, 10)
+}
+
+// IPLimitKey is the limiter's key for an address. It carries the built-in account's session
+// version, which only its owner can change, so a password reset starts the count again.
+func (s *Service) IPLimitKey(ip string) string {
+	u, _ := s.Store.BuiltinUser()
+	return "ip:" + ip + "@" + strconv.FormatInt(u.SessionVer, 10)
+}
+
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Username, Password string }
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
@@ -301,7 +314,8 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(body.Username))
-	ukey, ipkey := "u:"+name, "ip:"+clientIP(r)
+	account, accountErr := s.Store.User(name)
+	ukey, ipkey := LimitKey(name, account.SessionVer), s.IPLimitKey(clientIP(r))
 	for _, k := range []string{ukey, ipkey} {
 		if blocked, wait := s.Limiter.Blocked(k); blocked {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
@@ -323,7 +337,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, u)
 	}
 	mode := s.DirectoryMode()
-	u, err := s.Store.User(name)
+	u, err := account, accountErr
 	if err == nil && u.Source == SourceMock && mode != "mockldap" {
 		err = store.ErrNotFound // mock users only exist while the mock directory is the directory
 	}
