@@ -1,7 +1,7 @@
 // klarkhub is the klark hub: a Go API with the React UI embedded, in one binary.
 //
 //	klarkhub                 run the hub (configured by HUB_* and KLARKHUB_ADMIN_* environment variables)
-//	klarkhub seed            create the built-in account from KLARKHUB_ADMIN_USER / _PWD, print its name, exit
+//	klarkhub seed            create the built-in account from KLARKHUB_ADMIN_USER / _PASSWORD, print its name, exit
 //	klarkhub reset-password  set the built-in account's password (read from stdin) and end its sessions
 //	klarkhub healthcheck     exit 0 when the local hub answers /healthz (for the container HEALTHCHECK)
 //	klarkhub hash-password   print a bcrypt hash for HUB_USERS (reads the password from stdin)

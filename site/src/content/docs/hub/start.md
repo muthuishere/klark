@@ -38,7 +38,7 @@ Start the hub on the server:
 
 ```sh
 docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data \
-  -e KLARKHUB_ADMIN_USER=sam -e KLARKHUB_ADMIN_PWD='a long password' \
+  -e KLARKHUB_ADMIN_USER=sam -e KLARKHUB_ADMIN_PASSWORD='a long password' \
   ghcr.io/muthuishere/klarkhub:latest
 ```
 

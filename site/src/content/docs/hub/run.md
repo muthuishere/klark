@@ -59,13 +59,13 @@ klark hub serve
   without a terminal). The hub can keep running. It works only for a hub that `serve` installed. This machine's token goes straight into `hubs.json`, so the machine
   is linked with no approval step. A hub made by an earlier klark keeps its `admin` account.
 - **Your own username or password.** On the first run of a new hub each of `KLARKHUB_ADMIN_USER` and
-  `KLARKHUB_ADMIN_PWD` is taken, in this order, from the environment, then from
+  `KLARKHUB_ADMIN_PASSWORD` is taken, in this order, from the environment, then from
   [sec](https://github.com/muthuishere/sec) if it is on `PATH` and holds that name, then from the default above.
   With sec, klark never holds the password: `sec run` hands it to the step that creates the account.
 
   ```sh
   KLARKHUB_ADMIN_USER=sam klark hub serve          # your choice of username
-  sec ls                                           # if it lists KLARKHUB_ADMIN_PWD, serve uses it
+  sec ls                                           # if it lists KLARKHUB_ADMIN_PASSWORD, serve uses it
   ```
 
   A password from the environment or sec is not written to any file, and `klark hub creds` says where it
@@ -105,7 +105,7 @@ CI publishes a multi-arch image (linux/amd64 and linux/arm64) to GitHub's regist
 
 ```sh
 docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data \
-  -e KLARKHUB_ADMIN_USER=sam -e KLARKHUB_ADMIN_PWD='a long password' \
+  -e KLARKHUB_ADMIN_USER=sam -e KLARKHUB_ADMIN_PASSWORD='a long password' \
   ghcr.io/muthuishere/klarkhub:latest
 curl http://localhost:7470/healthz        # "ok"
 ```
@@ -113,12 +113,12 @@ curl http://localhost:7470/healthz        # "ok"
 To keep the password out of your shell history, let sec pass it through:
 
 ```sh
-sec run KLARKHUB_ADMIN_PWD -- docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data \
-  -e KLARKHUB_ADMIN_PWD ghcr.io/muthuishere/klarkhub:latest
+sec run KLARKHUB_ADMIN_PASSWORD -- docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data \
+  -e KLARKHUB_ADMIN_PASSWORD ghcr.io/muthuishere/klarkhub:latest
 ```
 
 :::caution
-`KLARKHUB_ADMIN_USER` and `KLARKHUB_ADMIN_PWD` need a klarkhub newer than 0.14.0. An older image ignores them
+`KLARKHUB_ADMIN_USER` and `KLARKHUB_ADMIN_PASSWORD` need a klarkhub newer than 0.14.0. An older image ignores them
 and starts with `admin` / `adminadmin`: set `HUB_ADMIN_PASSWORD` there.
 :::
 
@@ -133,12 +133,12 @@ The image is distroless and runs as non-root, sets `HUB_ADDR=:7470` and `HUB_DAT
 declares `VOLUME /data`, and exposes 7470. Keep `/data` on a volume.
 
 Open `http://localhost:7470` and [sign in](/hub/sign-in/). With nothing set the account is `admin` /
-`adminadmin`: set `KLARKHUB_ADMIN_PWD`, or change it on the Account settings page.
+`adminadmin`: set `KLARKHUB_ADMIN_PASSWORD`, or change it on the Account settings page.
 
 ### Docker Compose
 
 `hub-go/docker-compose.yml` builds the image and keeps `/data` in a named volume. It sets
-`KLARKHUB_ADMIN_PWD` (change it, or pass your own with `sec run KLARKHUB_ADMIN_PWD -- docker compose up -d`)
+`KLARKHUB_ADMIN_PASSWORD` (change it, or pass your own with `sec run KLARKHUB_ADMIN_PASSWORD -- docker compose up -d`)
 and lists the other settings as comments.
 
 ```sh
@@ -178,7 +178,7 @@ The full list is in [Hub configuration](/reference/hub-config/). The ones you re
 | `HUB_ADDR` | the address to listen on (`:7470`) |
 | `HUB_DATA_DIR` | where state lives (`/data` in the image) |
 | `KLARKHUB_ADMIN_USER` | the built-in account's username when it is first created (default `admin`) |
-| `KLARKHUB_ADMIN_PWD` | its password; wins on every start (default `adminadmin`; set it). `HUB_ADMIN_PASSWORD` is the older name |
+| `KLARKHUB_ADMIN_PASSWORD` | its password; wins on every start (default `adminadmin`; set it). `HUB_ADMIN_PASSWORD` is the older name |
 | `HUB_AUTH_MODE`, `HUB_LDAP_*` | sign-in; see [LDAP](/hub/ldap/) |
 | `HUB_PUBLIC_URL` | the address people open, used in the links `klark hub connect` prints |
 | `HUB_BASE_PATH` | mount prefix behind a reverse proxy, e.g. `/klark` |

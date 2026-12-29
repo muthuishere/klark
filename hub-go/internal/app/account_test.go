@@ -177,17 +177,19 @@ func TestRestartAfterRenameKeepsOneBuiltin(t *testing.T) {
 	c2.login("paul", "new-password-1")
 
 	// a password from the environment wins on every start, on the built-in account whatever its name
-	force := func(c *config.Config) { c.AdminPassword, c.AdminPasswordVar = "env-password-1", "KLARKHUB_ADMIN_PWD" }
+	force := func(c *config.Config) {
+		c.AdminPassword, c.AdminPasswordVar = "env-password-1", "KLARKHUB_ADMIN_PASSWORD"
+	}
 	a, c3 := at(force)
 	if got := builtins(t, a); len(got) != 1 || got[0] != "paul" {
 		t.Fatalf("builtins %v", got)
 	}
 	c3.login("paul", "env-password-1")
 	code, b := c3.account(map[string]any{"newPassword": "another-password", "currentPassword": "env-password-1"})
-	if code != 409 || !strings.Contains(b, "KLARKHUB_ADMIN_PWD") {
+	if code != 409 || !strings.Contains(b, "KLARKHUB_ADMIN_PASSWORD") {
 		t.Fatalf("locked password: %d %s", code, b)
 	}
-	if _, b := c3.do("GET", "/api/account", nil); !strings.Contains(string(b), `"passwordVar":"KLARKHUB_ADMIN_PWD"`) {
+	if _, b := c3.do("GET", "/api/account", nil); !strings.Contains(string(b), `"passwordVar":"KLARKHUB_ADMIN_PASSWORD"`) {
 		t.Fatalf("%s", b)
 	}
 	before, _ := a.Store.User("paul")

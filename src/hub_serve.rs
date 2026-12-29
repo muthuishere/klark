@@ -17,7 +17,7 @@
 //! ```
 //!
 //! The account is made once, before the hub first starts, by `klarkhub seed`, which gets the
-//! password in its own environment (from KLARKHUB_ADMIN_PWD, from sec, or generated here). The
+//! password in its own environment (from KLARKHUB_ADMIN_PASSWORD, from sec, or generated here). The
 //! supervised hub never gets it, so a password changed on the settings page stays changed, and a
 //! password from the environment or sec is written to no file. File modes
 //! (0600, 0700) apply on unix; on Windows the files are in the user's own profile folder.
@@ -42,7 +42,7 @@ const SEC_TIMEOUT: Duration = Duration::from_secs(20);
 const SEED_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub const USER_VAR: &str = "KLARKHUB_ADMIN_USER";
-pub const PASSWORD_VAR: &str = "KLARKHUB_ADMIN_PWD";
+pub const PASSWORD_VAR: &str = "KLARKHUB_ADMIN_PASSWORD";
 
 pub const USAGE: &str = "usage: klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
        klark hub open [<name>]           open the hub in the browser, signed in
@@ -55,7 +55,7 @@ pub const USAGE: &str = "usage: klark hub serve [<name>] [--port 7470] [--lan] [
        klark update they upgrade it (hub.db is backed up first). <name> defaults to local; the files
        are in ~/.klark/hubs/<name>/. KLARK_HUB_BINARY=/path/to/klarkhub skips the download.
        A new hub's account is your OS username with a generated password, unless KLARKHUB_ADMIN_USER
-       or KLARKHUB_ADMIN_PWD is set, or sec holds them. An existing hub keeps its account: change it
+       or KLARKHUB_ADMIN_PASSWORD is set, or sec holds them. An existing hub keeps its account: change it
        on the settings page.";
 
 // ------------------------------------------------------------------ options
@@ -2655,11 +2655,11 @@ mod tests {
         );
         assert_eq!(
             password_row("local", Some(&saved("", Some(Source::Env)))),
-            "from KLARKHUB_ADMIN_PWD"
+            "from KLARKHUB_ADMIN_PASSWORD"
         );
         assert_eq!(
             password_row("local", Some(&saved("", Some(Source::Sec)))),
-            "from sec (KLARKHUB_ADMIN_PWD)"
+            "from sec (KLARKHUB_ADMIN_PASSWORD)"
         );
     }
 
@@ -2701,8 +2701,8 @@ mod tests {
         assert_eq!(r.out, [format!("paul / {secret}")]);
 
         for (source, place) in [
-            (Source::Sec, "in sec as KLARKHUB_ADMIN_PWD"),
-            (Source::Env, "KLARKHUB_ADMIN_PWD"),
+            (Source::Sec, "in sec as KLARKHUB_ADMIN_PASSWORD"),
+            (Source::Env, "KLARKHUB_ADMIN_PASSWORD"),
         ] {
             for show in [false, true] {
                 let r = creds_reply(
@@ -2839,7 +2839,7 @@ mod tests {
         let hub = d.join("klarkhub");
         script(
             &hub,
-            "[ \"$1\" = version ] && { echo seed; exit 0; }\nprintf '%s %s %s\\n' \"$1\" \"$KLARKHUB_ADMIN_USER\" \"$KLARKHUB_ADMIN_PWD\" > seen",
+            "[ \"$1\" = version ] && { echo seed; exit 0; }\nprintf '%s %s %s\\n' \"$1\" \"$KLARKHUB_ADMIN_USER\" \"$KLARKHUB_ADMIN_PASSWORD\" > seen",
         );
         let given = Given {
             user: Some("pat".into()),
@@ -2854,7 +2854,7 @@ mod tests {
         // what the hub refuses is reported in its words
         script(
             &hub,
-            "[ \"$1\" = version ] && { echo seed; exit 0; }\necho 'KLARKHUB_ADMIN_PWD: a password is 8 to 72 characters' >&2; exit 1",
+            "[ \"$1\" = version ] && { echo seed; exit 0; }\necho 'KLARKHUB_ADMIN_PASSWORD: a password is 8 to 72 characters' >&2; exit 1",
         );
         let e = seed_account(&hub, &cx, &plan).unwrap_err();
         assert!(e.contains("8 to 72"), "{e}");

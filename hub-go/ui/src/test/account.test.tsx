@@ -72,9 +72,9 @@ describe('account settings', () => {
   });
 
   it('hides the password fields when the environment sets it', async () => {
-    hub({ ...account, passwordVar: 'KLARKHUB_ADMIN_PWD' });
+    hub({ ...account, passwordVar: 'KLARKHUB_ADMIN_PASSWORD' });
     page();
-    expect(await screen.findByText('KLARKHUB_ADMIN_PWD')).toBeInTheDocument();
+    expect(await screen.findByText('KLARKHUB_ADMIN_PASSWORD')).toBeInTheDocument();
     expect(screen.queryByLabelText('New password')).toBeNull();
     expect(screen.getByLabelText('Username')).toBeInTheDocument();
   });
@@ -91,7 +91,7 @@ describe('account settings', () => {
     const calls = mockFetch((u, init) => {
       if (u.endsWith('api/auth/me')) return { body: { username: 'pat', admin: true } };
       if (init.method === 'POST') return { body: {} };
-      return { body: [{ username: 'pat', admin: true, source: 'builtin', passwordVar: 'KLARKHUB_ADMIN_PWD' }] };
+      return { body: [{ username: 'pat', admin: true, source: 'builtin', passwordVar: 'KLARKHUB_ADMIN_PASSWORD' }] };
     });
     render(<MemoryRouter><AuthProvider><AdminUsers /></AuthProvider></MemoryRouter>);
     await screen.findByText('pat');

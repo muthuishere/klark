@@ -71,17 +71,19 @@ func TestRenameGuardFollowsTheDirectoryAtRequestTime(t *testing.T) {
 }
 
 func TestAdminUsersRefusesAPasswordTheEnvironmentSets(t *testing.T) {
-	_, ts := newApp(t, func(c *config.Config) { c.AdminPassword, c.AdminPasswordVar = "env-password-1", "KLARKHUB_ADMIN_PWD" })
+	_, ts := newApp(t, func(c *config.Config) {
+		c.AdminPassword, c.AdminPasswordVar = "env-password-1", "KLARKHUB_ADMIN_PASSWORD"
+	})
 	c := newClient(t, ts.URL)
 	c.login("admin", "env-password-1")
 	r, b := c.do("POST", "/api/admin/users", map[string]any{"username": "Admin", "password": "another-password", "admin": true})
-	if r.StatusCode != 409 || !strings.Contains(string(b), "KLARKHUB_ADMIN_PWD sets this password on every start: change it there") {
+	if r.StatusCode != 409 || !strings.Contains(string(b), "KLARKHUB_ADMIN_PASSWORD sets this password on every start: change it there") {
 		t.Fatalf("%d %s", r.StatusCode, b)
 	}
 	if r, b := c.do("POST", "/api/admin/users", map[string]any{"username": "admin", "displayName": "Boss", "admin": true}); r.StatusCode != 200 {
 		t.Fatalf("other fields still save: %d %s", r.StatusCode, b)
 	}
-	if _, b := c.do("GET", "/api/admin/users", nil); !strings.Contains(string(b), `"passwordVar":"KLARKHUB_ADMIN_PWD"`) {
+	if _, b := c.do("GET", "/api/admin/users", nil); !strings.Contains(string(b), `"passwordVar":"KLARKHUB_ADMIN_PASSWORD"`) {
 		t.Fatalf("%s", b)
 	}
 	c.login("admin", "env-password-1")

@@ -15,8 +15,8 @@ This file is what the server does today; the tests in `internal/app` pin it.
 | `HUB_MACHINES` | `name=<sha256 of token>[,fleet*=<sha256>]` machines accepted without admin UI |
 | `HUB_USERS` | `alice=<bcrypt or sha256:hex>[:admin],bob=...` |
 | `KLARKHUB_ADMIN_USER` | the username the built-in account is **created** with (default `admin`). Ignored once it exists: rename it on `/settings/account`. 1-64 of `A-Z a-z 0-9 . _ @ -`, starting with a letter or digit; anything else stops the start |
-| `KLARKHUB_ADMIN_PWD` | the built-in account's password, 8 to 72 characters. When set it **wins on every start**, so the settings page refuses to change it. Without it a new account gets `adminadmin` |
-| `HUB_ADMIN_PASSWORD` | the older name of `KLARKHUB_ADMIN_PWD`, still read (no length check). With both set `KLARKHUB_ADMIN_PWD` wins and one log line says so (names only) |
+| `KLARKHUB_ADMIN_PASSWORD` | the built-in account's password, 8 to 72 characters. When set it **wins on every start**, so the settings page refuses to change it. Without it a new account gets `adminadmin` |
+| `HUB_ADMIN_PASSWORD` | the older name of `KLARKHUB_ADMIN_PASSWORD`, still read (no length check). With both set `KLARKHUB_ADMIN_PASSWORD` wins and one log line says so (names only) |
 | `HUB_SESSION_KEY` | cookie signing secret (else generated into the data dir). |
 | `HUB_OIDC_ISSUER` `_CLIENT_ID` `_CLIENT_SECRET` `_SCOPES` `_ADMIN_GROUP` `_NAME` | ADFS / OIDC (code + PKCE; ID token checked against the jwks, RS256/384/512) |
 | `HUB_AUTH_MODE` | sign-in directory: `local`, `ldap` or `mockldap`. Empty = `ldap` when `HUB_LDAP_HOST` is set, else `local`. Sign-in is ONE built-in local account (plus `HUB_USERS` and admin-created accounts) and a configurable LDAP; the mock LDAP is opt-in only (`HUB_AUTH_MODE=mockldap`) |
@@ -45,7 +45,7 @@ name and exits. `klark hub serve` uses it, so the running hub never holds the fi
 
 `klarkhub reset-password` reads a new password (8 to 72 characters) from stdin, sets it on the built-in account in
 `HUB_DATA_DIR`, ends its sessions and prints its name; it works while the hub runs and never creates a database or an
-account. It refuses when `KLARKHUB_ADMIN_PWD`, `HUB_ADMIN_PASSWORD` or `HUB_USERS` sets that password. A running hub
+account. It refuses when `KLARKHUB_ADMIN_PASSWORD`, `HUB_ADMIN_PASSWORD` or `HUB_USERS` sets that password. A running hub
 refuses the old sessions at once and closes their event streams within 5 s. Wrong sign-ins made before a
 reset do not count against the new password. `klarkhub version --commands` lists `seed` and
 `reset-password`; an older klarkhub ignores the flag, and takes any command it does not know as "start serving".

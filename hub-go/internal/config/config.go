@@ -224,7 +224,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 // The built-in account's variables. HUB_ADMIN_PASSWORD is the older name of the password one.
 const (
 	EnvAdminUser        = "KLARKHUB_ADMIN_USER"
-	EnvAdminPassword    = "KLARKHUB_ADMIN_PWD"
+	EnvAdminPassword    = "KLARKHUB_ADMIN_PASSWORD"
 	EnvAdminPasswordOld = "HUB_ADMIN_PASSWORD"
 
 	// UsernamePattern is what a new username may be (klark reduces an OS username to the same set).

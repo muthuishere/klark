@@ -7,8 +7,8 @@ description: The built-in account, your settings, the mock directory, groups, an
 
 - **A hub made by `klark hub serve`:** `klark hub open` signs you in. The username is your OS username (or
   what you set, see [Run the hub](/hub/run/)); `klark hub creds` copies the password.
-- **A container or binary hub:** sign in with `KLARKHUB_ADMIN_USER` / `KLARKHUB_ADMIN_PWD`; with neither set
-  it is `admin` / `adminadmin`. `HUB_ADMIN_PASSWORD` is the older name of `KLARKHUB_ADMIN_PWD`.
+- **A container or binary hub:** sign in with `KLARKHUB_ADMIN_USER` / `KLARKHUB_ADMIN_PASSWORD`; with neither set
+  it is `admin` / `adminadmin`. `HUB_ADMIN_PASSWORD` is the older name of `KLARKHUB_ADMIN_PASSWORD`.
 
 Then pick how everyone else signs in at **`/admin/directory`**.
 
@@ -26,7 +26,7 @@ and password.
   username.
 - Forgot the password of a `klark hub serve` hub? Run `klark hub creds --reset` on its machine.
 - Past messages keep the name they were sent under.
-- When `KLARKHUB_ADMIN_PWD` is set for the hub it wins on every start, so the page does not change that
+- When `KLARKHUB_ADMIN_PASSWORD` is set for the hub it wins on every start, so the page does not change that
   password: change the variable and restart.
 - Accounts from `HUB_USERS`, LDAP or an identity provider are read-only here; the page says where they are
   managed.

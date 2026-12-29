@@ -64,8 +64,8 @@ Source of truth: `API.md`; code: `internal/config`.
 | `HUB_MACHINES` | empty | `name=<sha256 of token>[,fleet*=<sha256>]`; a name ending in `*` is a fleet token |
 | `HUB_USERS` | empty | `alice=<bcrypt or sha256:hex>[:admin],bob=...` |
 | `KLARKHUB_ADMIN_USER` | `admin` | the built-in account's username, used when it is first created |
-| `KLARKHUB_ADMIN_PWD` | `adminadmin` | its password, 8 to 72 characters; wins on every start; set it |
-| `HUB_ADMIN_PASSWORD` | none | the older name of `KLARKHUB_ADMIN_PWD`; still read |
+| `KLARKHUB_ADMIN_PASSWORD` | `adminadmin` | its password, 8 to 72 characters; wins on every start; set it |
+| `HUB_ADMIN_PASSWORD` | none | the older name of `KLARKHUB_ADMIN_PASSWORD`; still read |
 | `HUB_SESSION_KEY` | generated into the data dir | signs the `klark_session` cookie |
 | `HUB_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_SCOPES`, `_ADMIN_GROUP`, `_NAME` | scopes `openid profile email`, name `ADFS` | ADFS / OIDC (code + PKCE) |
 | `HUB_AUTH_MODE` | `local`, or `ldap` when `HUB_LDAP_HOST` is set | sign-in = the built-in local `admin` (plus `HUB_USERS`) and a configurable LDAP (`HUB_LDAP_*`, see API.md). `mockldap` (demo users `user1/user1pass`, `HUB_MOCK_USERS`) is opt-in only |
@@ -174,8 +174,8 @@ cd hub-go && make test     # gofmt check, go vet, go test -race ./..., then npm 
 
 ```sh
 docker build -t klarkhub hub-go
-docker run -d -p 7470:7470 -v klarkhub-data:/data -e KLARKHUB_ADMIN_PWD='choose-one' klarkhub
-# or: cd hub-go && docker compose up -d    (set KLARKHUB_ADMIN_PWD first)
+docker run -d -p 7470:7470 -v klarkhub-data:/data -e KLARKHUB_ADMIN_PASSWORD='choose-one' klarkhub
+# or: cd hub-go && docker compose up -d    (set KLARKHUB_ADMIN_PASSWORD first)
 ```
 
 The Dockerfile builds the UI with Node, builds the Go binary with `CGO_ENABLED=0`, and ships it alone on a

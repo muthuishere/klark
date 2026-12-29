@@ -59,7 +59,7 @@ Change the host port with `docker run -p 9000:7470 …`. From source, use
 ## I cannot sign in
 
 - The built-in account works in every mode. For a `klark hub serve` hub, `klark hub creds` shows its username.
-  Elsewhere it is `KLARKHUB_ADMIN_USER` (default `admin`) with `KLARKHUB_ADMIN_PWD`, `HUB_ADMIN_PASSWORD` or
+  Elsewhere it is `KLARKHUB_ADMIN_USER` (default `admin`) with `KLARKHUB_ADMIN_PASSWORD`, `HUB_ADMIN_PASSWORD` or
   `adminadmin` (`hub-go/docker-compose.yml` sets one).
 - With no LDAP host only that account, `HUB_USERS` and accounts made at
   `/admin/users` sign in. `HUB_AUTH_MODE=mockldap` adds demo users.

@@ -16,8 +16,8 @@ code: `hub-go/internal/config`.
 | `HUB_DATA_DIR` | `data` (`/data` in the image) | `hub.db` (SQLite) and `session.key` |
 | `HUB_SESSION_KEY` | generated into the data dir | signs the `klark_session` cookie |
 | `KLARKHUB_ADMIN_USER` | `admin` | the built-in account's username, used when it is first created |
-| `KLARKHUB_ADMIN_PWD` | `adminadmin` | its password, 8 to 72 characters; wins on every start; set it |
-| `HUB_ADMIN_PASSWORD` | none | the older name of `KLARKHUB_ADMIN_PWD`; still read |
+| `KLARKHUB_ADMIN_PASSWORD` | `adminadmin` | its password, 8 to 72 characters; wins on every start; set it |
+| `HUB_ADMIN_PASSWORD` | none | the older name of `KLARKHUB_ADMIN_PASSWORD`; still read |
 
 ## Sign-in
 

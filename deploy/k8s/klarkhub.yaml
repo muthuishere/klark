@@ -37,7 +37,7 @@ spec:
             #   value: http://<node-ip>:30080
             # - name: KLARKHUB_ADMIN_USER # the username, used when the account is first created
             #   value: admin
-            - name: KLARKHUB_ADMIN_PWD # 8-72 characters; wins on every start
+            - name: KLARKHUB_ADMIN_PASSWORD # 8-72 characters; wins on every start
               valueFrom:
                 secretKeyRef: { name: klarkhub, key: admin-password, optional: true }
             - name: HUB_SESSION_KEY

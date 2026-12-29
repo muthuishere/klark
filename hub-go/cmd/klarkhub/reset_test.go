@@ -21,7 +21,7 @@ func TestResetPassword(t *testing.T) {
 	if _, err := resetPassword(env(nil), strings.NewReader("new-password-1\n")); err == nil {
 		t.Fatal("reset without a hub.db")
 	}
-	if _, err := seed(env(map[string]string{"KLARKHUB_ADMIN_USER": "pat", "KLARKHUB_ADMIN_PWD": "first-password"})); err != nil {
+	if _, err := seed(env(map[string]string{"KLARKHUB_ADMIN_USER": "pat", "KLARKHUB_ADMIN_PASSWORD": "first-password"})); err != nil {
 		t.Fatal(err)
 	}
 	// a second handle stands for the running hub
@@ -35,7 +35,7 @@ func TestResetPassword(t *testing.T) {
 	if _, err := resetPassword(env(nil), strings.NewReader("short\n")); err == nil || strings.Contains(err.Error(), "short") {
 		t.Fatalf("%v", err)
 	}
-	if _, err := resetPassword(env(map[string]string{"KLARKHUB_ADMIN_PWD": "env-password-1"}), strings.NewReader("new-password-1\n")); err == nil || !strings.Contains(err.Error(), "KLARKHUB_ADMIN_PWD sets this password") {
+	if _, err := resetPassword(env(map[string]string{"KLARKHUB_ADMIN_PASSWORD": "env-password-1"}), strings.NewReader("new-password-1\n")); err == nil || !strings.Contains(err.Error(), "KLARKHUB_ADMIN_PASSWORD sets this password") {
 		t.Fatalf("%v", err)
 	}
 	name, err := resetPassword(env(nil), strings.NewReader("new-password-1\r\n"))

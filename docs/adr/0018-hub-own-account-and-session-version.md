@@ -12,7 +12,7 @@ changed password left every other session valid for up to 12 h.
 - `users.session_ver` is copied into the cookie and compared on every request. A password change sets a new
   random value and reissues the caller's cookie. Migrated rows hold 0 and old cookies carry none, so they stay
   valid across the upgrade.
-- A password from `KLARKHUB_ADMIN_PWD` (or `HUB_ADMIN_PASSWORD`) wins on every start, so the settings page
+- A password from `KLARKHUB_ADMIN_PASSWORD` (or `HUB_ADMIN_PASSWORD`) wins on every start, so the settings page
   refuses to change it.
 - `klark hub serve` creates the account with `klarkhub seed`, a separate step, so the running hub never holds
   the first password.

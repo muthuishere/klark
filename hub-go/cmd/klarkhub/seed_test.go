@@ -20,8 +20,8 @@ func TestSeed(t *testing.T) {
 	}
 	for _, bad := range []map[string]string{
 		nil,
-		{"KLARKHUB_ADMIN_PWD": "short"},
-		{"KLARKHUB_ADMIN_PWD": "long-enough-pw", "KLARKHUB_ADMIN_USER": "not a name"},
+		{"KLARKHUB_ADMIN_PASSWORD": "short"},
+		{"KLARKHUB_ADMIN_PASSWORD": "long-enough-pw", "KLARKHUB_ADMIN_USER": "not a name"},
 		{"HUB_ADMIN_PASSWORD": "short"},
 	} {
 		if _, err := seed(env(bad)); err == nil {
@@ -30,7 +30,7 @@ func TestSeed(t *testing.T) {
 			t.Fatalf("a value is in the message: %v", err)
 		}
 	}
-	name, err := seed(env(map[string]string{"KLARKHUB_ADMIN_USER": "pat", "KLARKHUB_ADMIN_PWD": "new-password-1", "HUB_ADMIN_PASSWORD": "old-password-1"}))
+	name, err := seed(env(map[string]string{"KLARKHUB_ADMIN_USER": "pat", "KLARKHUB_ADMIN_PASSWORD": "new-password-1", "HUB_ADMIN_PASSWORD": "old-password-1"}))
 	if err != nil || name != "pat" {
 		t.Fatalf("%q %v", name, err)
 	}
