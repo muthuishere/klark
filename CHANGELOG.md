@@ -16,6 +16,7 @@
 - **If you go back to an older hub** after renaming the account (or from a hub whose account is not `admin`), it makes a second `admin` with the default password `adminadmin`: change that password at once.
 - With a directory, ADFS or an OIDC provider configured, only an administrator account can change its own username.
 - `/admin/users` refuses a password for the built-in account while an environment variable sets it.
+- Hub sign-in limits: a password change starts the count for that account again, and a change to the built-in account's password or name starts it again for every address.
 - A new `klark hub serve` hub signs you in with your OS username instead of `admin`. Existing hubs keep their account.
 - `klark hub serve` no longer prints the password, and `klark hub creds` copies it to the clipboard instead of printing it.
 - Hub: going back to an agent already opened shows its chat at once, and only the new rows are fetched (the last 20 chats are kept in memory, forgotten at sign-out). The pane event stream takes an optional `after=<row id>`, so opening a chat no longer sends it twice.

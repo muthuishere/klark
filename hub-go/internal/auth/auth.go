@@ -301,7 +301,8 @@ func LimitKey(name string, sessionVer int64) string {
 }
 
 // IPLimitKey is the limiter's key for an address. It carries the built-in account's session
-// version, which only its owner can change, so a password reset starts the count again.
+// version, which only that account, an administrator, a password variable or a reset on the hub's
+// machine can change, so a password reset starts the count again.
 func (s *Service) IPLimitKey(ip string) string {
 	u, _ := s.Store.BuiltinUser()
 	return "ip:" + ip + "@" + strconv.FormatInt(u.SessionVer, 10)
