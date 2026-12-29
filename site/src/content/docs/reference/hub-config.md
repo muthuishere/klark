@@ -15,7 +15,9 @@ code: `hub-go/internal/config`.
 | `HUB_PUBLIC_URL` | from the request (`X-Forwarded-*`) | public origin, no path; used in `klark hub connect` links and OIDC redirects |
 | `HUB_DATA_DIR` | `data` (`/data` in the image) | `hub.db` (SQLite) and `session.key` |
 | `HUB_SESSION_KEY` | generated into the data dir | signs the `klark_session` cookie |
-| `HUB_ADMIN_PASSWORD` | `adminadmin` | the built-in `admin` account's password; set it |
+| `KLARKHUB_ADMIN_USER` | `admin` | the built-in account's username, used when it is first created |
+| `KLARKHUB_ADMIN_PWD` | `adminadmin` | its password, 8 to 72 characters; wins on every start; set it |
+| `HUB_ADMIN_PASSWORD` | none | the older name of `KLARKHUB_ADMIN_PWD`; still read |
 
 ## Sign-in
 

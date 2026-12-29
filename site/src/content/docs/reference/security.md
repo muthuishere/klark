@@ -38,7 +38,8 @@ everything outside the list is hidden and refused.
 ## Sign-in
 
 - Failures are rate limited per user and per address (see `hub-go/API.md`).
-- Set `HUB_ADMIN_PASSWORD`: the default is `adminadmin`.
+- Set `KLARKHUB_ADMIN_PWD`, or change the password at `/settings/account`: the default is `adminadmin`.
+- A password change ends every other session of that account.
 
 ## Files and assets
 

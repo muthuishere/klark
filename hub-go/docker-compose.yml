@@ -1,7 +1,8 @@
 # Example: docker compose up -d   then open http://localhost:7470
 # With S3 (SeaweedFS included): HUB_BACKUP=s3 HUB_BACKUP_PATH=klarkhub docker compose --profile s3 up -d
-# Sign in with admin / adminadmin unless HUB_ADMIN_PASSWORD is set (set it).
-# Sign-in is the built-in local admin (plus HUB_USERS) and, when HUB_LDAP_HOST is set, an LDAP directory.
+# Sign in with KLARKHUB_ADMIN_USER / KLARKHUB_ADMIN_PWD (admin / adminadmin if neither is set: set the password).
+# From sec, without typing it: sec run KLARKHUB_ADMIN_PWD -- docker compose up -d
+# Sign-in is the built-in local account (plus HUB_USERS) and, when HUB_LDAP_HOST is set, an LDAP directory.
 # A MOCK LDAP (user1/user1pass, user2/user2pass; demos only) is opt-in: HUB_AUTH_MODE: mockldap.
 services:
   hub:
@@ -17,7 +18,10 @@ services:
         condition: service_completed_successfully
         required: false          # only when the s3 profile is on
     environment:
-      HUB_ADMIN_PASSWORD: "change-me-please"
+      # The username is used only when the account is first created. The password wins on every start.
+      # HUB_ADMIN_PASSWORD is the older name of KLARKHUB_ADMIN_PWD.
+      KLARKHUB_ADMIN_USER: "${KLARKHUB_ADMIN_USER:-admin}"
+      KLARKHUB_ADMIN_PWD: "${KLARKHUB_ADMIN_PWD:-change-me-please}"
       # ONE storage target for the SQLite backups (<path>/sqlite/hub-<UTC time>.db.gz, every HUB_SQLITE_BACKUP_EVERY,
       # default 6h, last 7 kept, plus one on clean shutdown; a missing or older hub.db is restored from the newest on
       # start) and the analytics files (<path>/analytics/YYYY/MM/DD/HH-<hubid>.ndjson.gz).

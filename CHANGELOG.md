@@ -4,9 +4,15 @@
 
 ### Added
 - `klark feed add … --shell cmd|powershell|pwsh|<path>` runs a feed's command, `--diff` and `--filter` through that shell. PowerShell runs with UTF-8 output and keeps the command's exit code. It is shown in `klark feed show` and is part of what makes two feeds the same. Without it feeds run as before.
+- Hub: an **Account settings** page (`/settings/account`, in the account menu) to change your username, display name and password. A password change signs out your other sessions. `GET/PUT /api/account`.
+- `klark hub creds [<name>] --show` prints the password (on a terminal only).
+- `KLARKHUB_ADMIN_USER` and `KLARKHUB_ADMIN_PWD` set the built-in account, for klarkhub and for a new `klark hub serve` hub, which also takes them from `sec`. `HUB_ADMIN_PASSWORD` still works.
+- `klarkhub seed` creates the built-in account and exits.
 - Hub keyboard shortcuts: Cmd/Ctrl+K jumps to any agent by name, machine or folder (the ones that need you first); `j`/`k` or Alt+Down/Up go to the next or previous agent in the list; `n` to the next one that needs you; `/` to the message box and Esc out of it; `t` switches chat and terminal; `?` lists the keys (also in the account menu), where single-letter keys can be switched off. The live terminal keeps its keys, and typing in a box is left alone.
 
 ### Changed
+- A new `klark hub serve` hub signs you in with your OS username instead of `admin`. Existing hubs keep their account.
+- `klark hub serve` no longer prints the password, and `klark hub creds` copies it to the clipboard instead of printing it.
 - Hub: going back to an agent already opened shows its chat at once, and only the new rows are fetched (the last 20 chats are kept in memory, forgotten at sign-out). The pane event stream takes an optional `after=<row id>`, so opening a chat no longer sends it twice.
 - Hub: a message you send shows immediately, marked "sending…", until the transcript has it (after 30 s: "sent, not in the chat yet", as when the agent is busy). Chats read off the screen (older machines) are unchanged.
 - Hub: a hidden tab stops polling machines and catches up when shown; an unchanged machine tree no longer redraws the page.

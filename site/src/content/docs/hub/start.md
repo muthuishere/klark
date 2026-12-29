@@ -17,13 +17,15 @@ Or run it yourself:
 klark hub serve
 ```
 
+Your account is your OS username; the password is kept in a file, not printed.
 It downloads the hub, starts it in the background, links this machine and opens your browser signed in. Run it
 again after `klark update` to upgrade the hub.
 
 | to | run |
 |---|---|
 | open it again, signed in | `klark hub open` |
-| see the admin password | `klark hub creds` |
+| copy your password | `klark hub creds` |
+| change your username or password | Account settings, in the hub's account menu |
 | stop it, keeping its data | `klark hub stop-server` |
 | reach it from your phone or another computer on your network | `klark hub serve --lan` |
 
@@ -35,9 +37,11 @@ Start the hub on the server:
 
 ```sh
 docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data \
-  -e HUB_ADMIN_PASSWORD='a long password' \
+  -e KLARKHUB_ADMIN_USER=sam -e KLARKHUB_ADMIN_PWD='a long password' \
   ghcr.io/muthuishere/klarkhub:latest
 ```
+
+Those two variables need a klarkhub newer than 0.14.0 (older images read only `HUB_ADMIN_PASSWORD`).
 
 Then link each machine once:
 
