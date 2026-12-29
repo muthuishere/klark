@@ -682,9 +682,11 @@ impl ClientShellState {
     /// the sidebar toggle takes precedence over the agent scrollbar beneath it.
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent, outcome: &mut ClientShellInput) {
         let point = (mouse.column, mouse.row);
-        let plain_click_on_link = mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && mouse.modifiers.is_empty()
-            && self.hovered_link_at(point);
+        // Read the hover before this event clears it.
+        let link_candidate = (mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && !super::contains(self.hits.notification_toast, point))
+        .then(|| self.link_click_candidate(point))
+        .flatten();
         self.update_link_hover(mouse, outcome);
         if self.mode == ClientShellMode::Navigate
             && self.workspace_preview_action_blocked()
@@ -847,12 +849,29 @@ impl ClientShellState {
                 _ => {}
             }
         }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) && !self.replaying_url_click {
+            // A new press abandons a click still waiting to retry.
+            self.link_click.take_if(|click| click.parked.is_some());
+        }
         if !self.replaying_url_click
             && matches!(
                 mouse.kind,
                 MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
             )
         {
+            if let Some(parked) = self
+                .link_click
+                .as_mut()
+                .and_then(|click| click.parked.as_mut())
+                .filter(|events| {
+                    !events
+                        .iter()
+                        .any(|event| event.kind == MouseEventKind::Up(MouseButton::Left))
+                })
+            {
+                parked.push(mouse);
+                return;
+            }
             if let Some(fallback_events) =
                 self.pending_requests
                     .values_mut()
@@ -953,10 +972,6 @@ impl ClientShellState {
             && self.overlay.is_none()
             && self.mode == ClientShellMode::Terminal
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && (mouse
-                .modifiers
-                .contains(crossterm::event::KeyModifiers::CONTROL)
-                || plain_click_on_link)
         {
             if let Some(hit) = self
                 .hits
@@ -965,40 +980,32 @@ impl ClientShellState {
                 .find(|hit| super::contains(hit.inner_rect, point))
                 .cloned()
             {
-                let viewport_row = mouse.row.saturating_sub(hit.inner_rect.y);
-                let col = mouse.column.saturating_sub(hit.inner_rect.x);
-                let content_revision = self
-                    .pane_surface
-                    .as_ref()
-                    .and_then(|surface| {
-                        surface
-                            .panes
-                            .iter()
-                            .find(|pane| pane.pane_id == hit.pane_id)
-                    })
-                    .map(|pane| pane.content_revision);
-                self.last_pane_click = None;
-                let pane_id = hit.pane_id.clone();
-                self.push_endpoint_method_with_kind(
-                    crate::api::schema::Method::PaneLinkActivate(
-                        crate::api::schema::PaneLinkActivateParams {
-                            pane_id: pane_id.clone(),
-                            viewport_row,
-                            col,
-                            content_revision,
-                            offset_from_bottom: hit
-                                .scroll
-                                .map(|metrics| metrics.offset_from_bottom as u64),
-                        },
-                    ),
-                    PendingEndpointKind::PaneLinkActivate {
-                        pane_id,
-                        inner_rect: hit.inner_rect,
-                        fallback_events: vec![mouse],
-                    },
-                    outcome,
-                );
-                return;
+                let click = ClientPaneClick {
+                    pane_id: hit.pane_id.clone(),
+                    viewport_row: mouse.row.saturating_sub(hit.inner_rect.y),
+                    col: mouse.column.saturating_sub(hit.inner_rect.x),
+                    at: std::time::Instant::now(),
+                };
+                // The second press of a double-click must not open the link again.
+                let plain_click_on_link = mouse.modifiers.is_empty()
+                    && link_candidate.is_some()
+                    && self.link_activation_supported()
+                    && !self
+                        .last_link_click
+                        .take()
+                        .is_some_and(|previous| previous.is_double_click_for(&click));
+                if plain_click_on_link
+                    || mouse
+                        .modifiers
+                        .contains(crossterm::event::KeyModifiers::CONTROL)
+                {
+                    if plain_click_on_link {
+                        self.last_link_click = Some(click);
+                    }
+                    self.last_pane_click = None;
+                    self.activate_link(&hit, mouse, link_candidate, outcome);
+                    return;
+                }
             }
         }
         if self.visible_endpoint_notice.is_some()

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Clicking a link works in a pane that keeps printing (an agent spinner or timer). Output elsewhere in the pane no longer drops the underline or the click, and an activation that loses a race with new output is retried while the clicked cells still read the same.
+- A click opens a link without the pointer having hovered over it first.
+- Dragging from a link selects text instead of opening it.
+- When the system opener fails, klark shows a notice with the reason.
+
 ## 0.14.0
 
 ### Added

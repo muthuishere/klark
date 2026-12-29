@@ -1592,6 +1592,12 @@ async fn run_client_loop(
                         if let Some(frame) = composed {
                             state.present_frame(frame);
                         }
+                        retry_parked_link_click(
+                            &mut state,
+                            &mut endpoint_commands,
+                            &mut write_stream,
+                            &mut scheduled_activation,
+                        )?;
                     }
                     ServerMessage::PaneSurfacePatch(patch) => {
                         let patch_started = crate::render_prof::timer();
@@ -1630,6 +1636,12 @@ async fn run_client_loop(
                                 state.present_frame(frame);
                             }
                         }
+                        retry_parked_link_click(
+                            &mut state,
+                            &mut endpoint_commands,
+                            &mut write_stream,
+                            &mut scheduled_activation,
+                        )?;
                         crate::render_prof::duration_since(
                             "client_surface_patch.total",
                             patch_started,
@@ -2274,9 +2286,31 @@ async fn run_client_loop(
                 if let Ok(mut matcher) = state.direct_graphics_response.lock() {
                     matcher.expire();
                 }
+                // The only detached children here are system openers for pane links.
+                let mut open_failure = None;
                 state
                     .detached_process_children
-                    .retain_mut(|child| child.try_wait().ok().flatten().is_none());
+                    .retain_mut(|child| match child.try_wait() {
+                        Ok(None) => true,
+                        Ok(Some(status)) => {
+                            if !status.success() {
+                                warn!(%status, "system opener failed");
+                                open_failure =
+                                    Some(format!("The system opener failed ({status})."));
+                            }
+                            false
+                        }
+                        Err(_) => false,
+                    });
+                if let Some((reason, shell)) = open_failure.zip(state.shell.as_mut()) {
+                    if shell.link_open_failed(&reason) {
+                        if let Some(frame) =
+                            shell.compose(state.reported_size.0, state.reported_size.1)
+                        {
+                            state.present_frame(frame);
+                        }
+                    }
+                }
                 write_stream.tick_health(now);
                 for failure in write_stream.take_failures() {
                     if write_stream.connection(&failure.endpoint_id).is_some()
