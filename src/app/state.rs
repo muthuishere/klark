@@ -962,6 +962,8 @@ pub struct AppState {
     /// Where closed agents are recorded; `None` records nothing (tests).
     /// `[agents] close_idle_after` in seconds; `None` = off.
     pub close_idle_after_secs: Option<u64>,
+    /// `[agents] auto_trust`.
+    pub auto_trust: crate::config::AutoTrust,
     pub last_idle_close_check: std::time::Instant,
     pub closed_agents_path: Option<std::path::PathBuf>,
     /// Why the next terminal removals happen: `user`, `idle-close` or `exit`.
@@ -1212,6 +1214,7 @@ impl AppState {
             sidebar_spaces: crate::config::SpacesSidebarConfig::default(),
             next_agent_state_change_seq: 0,
             close_idle_after_secs: None,
+            auto_trust: crate::config::AutoTrust::default(),
             last_idle_close_check: std::time::Instant::now(),
             closed_agents_path: None,
             close_reason: crate::agent_lifecycle::REASON_USER,

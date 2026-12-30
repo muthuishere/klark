@@ -52,6 +52,9 @@ pub struct ServerCapabilities {
     /// Whether this server supports endpoint health probes.
     #[serde(default)]
     pub health_check: bool,
+    /// Supports `agent.start` `prompt` and `checkout`, and `worktree.ensure`.
+    #[serde(default)]
+    pub checkout_tasks: bool,
     /// Supports connection-scoped `server.ssh_agent.register` on the local JSON API.
     #[serde(default)]
     pub ssh_agent_registration: bool,

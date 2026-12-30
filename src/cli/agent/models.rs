@@ -496,6 +496,7 @@ pub(super) fn switch(
                 target: target.to_owned(),
                 text: text.clone(),
                 wait: None,
+                hold_until_ready: false,
             }))?;
             if prompted.get("error").is_some() {
                 return Ok(prompted);

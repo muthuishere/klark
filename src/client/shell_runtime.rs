@@ -96,6 +96,39 @@ pub(super) fn dispatch_client_shell_actions(
                     }
                 }
             }
+            shell::ClientShellAction::OpenPath(path) => {
+                // The server judged it openable when it resolved it; look again, so what
+                // changed in between is still never run.
+                let opened = if crate::path_open::safe_to_open(std::path::Path::new(&path)) {
+                    crate::platform::open_url(&path)
+                } else {
+                    Err(std::io::Error::other("this file may run when opened"))
+                };
+                match opened {
+                    Ok(Some(child)) => {
+                        detached_process_children.push((child, std::time::Instant::now()));
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        warn!(err = %err, "failed to open pane path");
+                        if let Some(shell) = shell.as_deref_mut() {
+                            repaint |= shell.link_open_failed(&err.to_string());
+                        }
+                    }
+                }
+            }
+            shell::ClientShellAction::RevealPath(path) => {
+                match crate::platform::reveal_path(std::path::Path::new(&path)) {
+                    // Explorer reports failure when it succeeds; nothing to watch.
+                    Ok(_) => {}
+                    Err(err) => {
+                        warn!(err = %err, "failed to show pane path");
+                        if let Some(shell) = shell.as_deref_mut() {
+                            repaint |= shell.link_open_failed(&err.to_string());
+                        }
+                    }
+                }
+            }
             shell::ClientShellAction::ReplayMouse(events) => replay_mouse.extend(events),
             shell::ClientShellAction::Keybind(action) => {
                 debug!(

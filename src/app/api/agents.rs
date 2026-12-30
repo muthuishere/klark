@@ -16,7 +16,7 @@ const AGENT_PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 /// longer to take in (Devin renders it as "[Pasted text]"), and an Enter that
 /// lands while the paste is still being read is swallowed, so the prompt sits
 /// unsent. 300 ms, plus 1 ms per 16 bytes, at most 1.5 s.
-fn submit_delay(text_len: usize) -> Duration {
+pub(crate) fn submit_delay(text_len: usize) -> Duration {
     let extra = (text_len / 16).min(1200) as u64;
     AGENT_PROMPT_SUBMIT_DELAY + Duration::from_millis(extra)
 }
@@ -159,13 +159,31 @@ impl App {
         encode_success(id, ResponseResult::AgentInfo { agent })
     }
 
-    pub(super) fn handle_agent_start(&mut self, id: String, params: AgentStartParams) -> String {
+    pub(super) fn handle_agent_start(
+        &mut self,
+        id: String,
+        mut params: AgentStartParams,
+    ) -> String {
+        if let Some(mode) = params.checkout.take() {
+            return self.handle_checkout_agent_start(id, params, mode);
+        }
+        if let Some(response) = self.repeated_pending_start(&id, &params) {
+            return response;
+        }
         let (agent, argv) = match self.start_agent(params) {
             Ok(started) => started,
             Err(err) => return encode_error_body(id, self.agent_start_error_body(err)),
         };
 
-        encode_success(id, ResponseResult::AgentStarted { agent, argv })
+        encode_success(
+            id,
+            ResponseResult::AgentStarted {
+                agent,
+                argv,
+                reused: false,
+                task: None,
+            },
+        )
     }
 
     pub(crate) fn handle_deferred_agent_api_request(
@@ -176,6 +194,9 @@ impl App {
         let crate::api::schema::Method::AgentPrompt(params) = request.method else {
             return false;
         };
+        if self.hold_startup_prompt(&request.id, &params, &respond_to) {
+            return true;
+        }
         let validated = match self.validate_agent_prompt(request.id, &params) {
             Ok(validated) => validated,
             Err(response) => {
@@ -185,77 +206,15 @@ impl App {
         };
         // Start the completion waiter before submitting, so a refused thread
         // fails the request while nothing has been sent yet.
-        let (handoff_tx, handoff_rx) = std::sync::mpsc::channel::<SubmittedAgentPrompt>();
+        let (handoff_tx, handoff_rx) = std::sync::mpsc::channel::<PromptSubmission>();
         let waiter_respond_to = respond_to.clone();
         let target = params.target.clone();
         let spawned = crate::thread_spawn::spawn_named("klark-agent-prompt", move || {
-            let Ok(SubmittedAgentPrompt {
-                id,
-                agent,
-                completion,
-                draft,
-                input_draft,
-                prompt_chars,
-                leftover_prompt_chars,
-                in_flight,
-            }) = handoff_rx.recv()
-            else {
+            let Ok(submission) = handoff_rx.recv() else {
                 return;
             };
-            let response = match completion.recv() {
-                Ok(Ok(())) => {
-                    input_draft
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .last_prompt_at = Some(std::time::Instant::now());
-                    encode_success(id, ResponseResult::AgentPrompted { agent, draft })
-                }
-                Ok(Err(err)) if crate::pty::enter_guard::is_agent_became_blocked(&err) => {
-                    // The text went in, Enter did not. Nothing more is typed:
-                    // with a dialog focused, any key (even Backspace) goes to
-                    // the dialog. The prompt stays unsent in the input; the
-                    // next prompt erases it first.
-                    input_draft
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .unsubmitted_prompt_chars += prompt_chars;
-                    agent_blocked_error(
-                        id,
-                        format!(
-                            "agent {target} became blocked before the prompt was submitted; \
-                             Enter was not sent and nothing was submitted (the prompt text \
-                             remains unsent in the agent's input)"
-                        ),
-                        draft,
-                    )
-                }
-                Ok(Err(err)) if crate::pty::enter_guard::is_agent_blocked_before_typing(&err) => {
-                    // Nothing was written, not even the erase: the person's
-                    // draft and any leftover prompt are still in the input.
-                    let mut d = input_draft.lock().unwrap_or_else(|p| p.into_inner());
-                    d.unsubmitted_prompt_chars += leftover_prompt_chars;
-                    if let Some(draft) = draft {
-                        d.text.insert_str(0, &draft);
-                    }
-                    drop(d);
-                    agent_blocked_error(
-                        id,
-                        format!(
-                            "agent {target} became blocked before the prompt was typed; \
-                             nothing was typed or submitted"
-                        ),
-                        None,
-                    )
-                }
-                Ok(Err(err)) if err.kind() == std::io::ErrorKind::TimedOut => {
-                    encode_error(id, "timeout", err.to_string())
-                }
-                Ok(Err(err)) => encode_error(id, "agent_prompt_failed", err.to_string()),
-                Err(_) => encode_error(id, "agent_prompt_failed", "pty actor closed"),
-            };
-            // Release the per-pane in-flight flag before replying so a caller
-            // that immediately sends a follow-up prompt does not race with it.
-            drop(in_flight);
+            let result = submission.completion.recv().ok();
+            let response = submission.complete(result, &target);
             let _ = waiter_respond_to.send(response);
         });
         if let Err(err) = spawned {
@@ -267,7 +226,7 @@ impl App {
             ));
             return true;
         }
-        match self.submit_agent_prompt(validated, &params) {
+        match self.submit_agent_prompt(validated, &params, false) {
             Ok(submission) => {
                 let _ = handoff_tx.send(submission);
             }
@@ -279,7 +238,7 @@ impl App {
     }
 
     /// Runs every check that can reject a prompt without touching the pane.
-    fn validate_agent_prompt(
+    pub(crate) fn validate_agent_prompt(
         &self,
         id: String,
         params: &AgentPromptParams,
@@ -348,11 +307,14 @@ impl App {
         })
     }
 
-    fn submit_agent_prompt(
+    /// `held`: the prompt was held for a starting agent, so anything typed
+    /// since is waiting behind it and a known draft can be lifted at once.
+    pub(crate) fn submit_agent_prompt(
         &mut self,
         validated: ValidatedAgentPrompt,
         params: &AgentPromptParams,
-    ) -> Result<SubmittedAgentPrompt, String> {
+        held: bool,
+    ) -> Result<PromptSubmission, String> {
         let ValidatedAgentPrompt {
             id,
             ws_idx,
@@ -414,7 +376,8 @@ impl App {
                     ),
                 ));
             }
-            let recent = d.last_input.is_some_and(|t| t.elapsed() < idle_window);
+            let recent =
+                (d.unknown || !held) && d.last_input.is_some_and(|t| t.elapsed() < idle_window);
             let has_text = !d.text.is_empty();
             match typing_mode {
                 crate::config::MsgTypingMode::Queue => {
@@ -492,7 +455,7 @@ impl App {
                 return Err(encode_error(id, "agent_prompt_failed", err.to_string()));
             }
         };
-        Ok(SubmittedAgentPrompt {
+        Ok(PromptSubmission {
             id,
             agent,
             completion,
@@ -633,6 +596,30 @@ impl App {
         else {
             return agent_not_found(id, &params.target);
         };
+        // A starting agent may not even be detected yet: hold the keys, unless
+        // a dialog is waiting for them.
+        if let Some(runtime) = self.lookup_runtime_sender(resolved.ws_idx, resolved.pane_id) {
+            if runtime.startup_hold().mode == crate::pane::HoldMode::Hold {
+                if let Err(key) = super::super::api_helpers::encode_api_keys(runtime, &params.keys)
+                {
+                    return encode_error(id, "invalid_key", format!("unsupported key {key}"));
+                }
+                let sent = super::panes::hold_api_keys(runtime, &params.keys).and_then(|now| {
+                    let bytes = super::super::api_helpers::encode_api_keys(runtime, &now)
+                        .unwrap_or_default()
+                        .concat();
+                    if bytes.is_empty() {
+                        Ok(())
+                    } else {
+                        runtime.try_send_bytes(Bytes::from(bytes))
+                    }
+                });
+                return match sent {
+                    Ok(()) => encode_success(id, ResponseResult::Ok {}),
+                    Err(err) => encode_error(id, "agent_send_keys_failed", err.to_string()),
+                };
+            }
+        }
         let Some(expected_agent) = self
             .state
             .terminals
@@ -662,7 +649,7 @@ impl App {
     }
 }
 
-struct ValidatedAgentPrompt {
+pub(crate) struct ValidatedAgentPrompt {
     id: String,
     ws_idx: usize,
     pane_id: crate::layout::PaneId,
@@ -688,12 +675,12 @@ impl Drop for InFlightPromptGuard {
 }
 
 /// A prompt handed to the PTY writer, waiting for its Enter to be written or dropped.
-struct SubmittedAgentPrompt {
+pub(crate) struct PromptSubmission {
     id: String,
     agent: crate::api::schema::AgentInfo,
-    completion: std::sync::mpsc::Receiver<std::io::Result<()>>,
+    pub(crate) completion: std::sync::mpsc::Receiver<std::io::Result<()>>,
     /// The person's draft lifted out of the input before the prompt was typed.
-    draft: Option<String>,
+    pub(crate) draft: Option<String>,
     input_draft: std::sync::Arc<std::sync::Mutex<crate::pane::InputDraft>>,
     prompt_chars: usize,
     /// Characters of an earlier unsubmitted prompt this one erases first.
@@ -701,7 +688,86 @@ struct SubmittedAgentPrompt {
     in_flight: InFlightPromptGuard,
 }
 
-fn agent_blocked_up_front(id: String, target: &str) -> String {
+impl PromptSubmission {
+    /// Settles the pane's draft state for how the submission ended and returns
+    /// the response. `None`: the PTY writer is gone.
+    pub(crate) fn complete(self, result: Option<std::io::Result<()>>, target: &str) -> String {
+        let PromptSubmission {
+            id,
+            agent,
+            completion: _,
+            draft,
+            input_draft,
+            prompt_chars,
+            leftover_prompt_chars,
+            in_flight,
+        } = self;
+        let response = match result {
+            Some(Ok(())) => {
+                input_draft
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .last_prompt_at = Some(std::time::Instant::now());
+                encode_success(
+                    id,
+                    ResponseResult::AgentPrompted {
+                        agent,
+                        draft,
+                        held: false,
+                    },
+                )
+            }
+            Some(Err(err)) if crate::pty::enter_guard::is_agent_became_blocked(&err) => {
+                // The text went in, Enter did not. Nothing more is typed:
+                // with a dialog focused, any key (even Backspace) goes to
+                // the dialog. The prompt stays unsent in the input; the
+                // next prompt erases it first.
+                input_draft
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .unsubmitted_prompt_chars += prompt_chars;
+                agent_blocked_error(
+                    id,
+                    format!(
+                        "agent {target} became blocked before the prompt was submitted; \
+                         Enter was not sent and nothing was submitted (the prompt text \
+                         remains unsent in the agent's input)"
+                    ),
+                    draft,
+                )
+            }
+            Some(Err(err)) if crate::pty::enter_guard::is_agent_blocked_before_typing(&err) => {
+                // Nothing was written, not even the erase: the person's
+                // draft and any leftover prompt are still in the input.
+                let mut d = input_draft.lock().unwrap_or_else(|p| p.into_inner());
+                d.unsubmitted_prompt_chars += leftover_prompt_chars;
+                if let Some(draft) = draft {
+                    d.text.insert_str(0, &draft);
+                }
+                drop(d);
+                agent_blocked_error(
+                    id,
+                    format!(
+                        "agent {target} became blocked before the prompt was typed; \
+                         nothing was typed or submitted"
+                    ),
+                    None,
+                )
+            }
+            Some(Err(err)) if err.kind() == std::io::ErrorKind::TimedOut => {
+                encode_error(id, "timeout", err.to_string())
+            }
+            Some(Err(err)) => encode_error(id, "agent_prompt_failed", err.to_string()),
+            None => encode_error(id, "agent_prompt_failed", "pty actor closed"),
+        };
+        // Release the per-pane in-flight flag before replying so a caller
+        // that immediately sends a follow-up prompt does not race with it.
+        drop(in_flight);
+        response
+    }
+}
+
+pub(crate) fn agent_blocked_up_front(id: String, target: &str) -> String {
     // Checked before the person's draft is touched: nothing to hand back.
     agent_blocked_error(
         id,
@@ -808,6 +874,7 @@ mod tests {
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
+                hold_until_ready: false,
             },
         );
         let success: SuccessResponse = serde_json::from_str(&response).unwrap();
@@ -921,6 +988,7 @@ mod tests {
                 target: public_pane_id,
                 text: "A != B".into(),
                 wait: None,
+                hold_until_ready: false,
             },
         );
         assert!(response_rx.try_recv().is_err());
@@ -951,6 +1019,7 @@ mod tests {
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
+                hold_until_ready: false,
             },
         );
         let raw: SuccessResponse = serde_json::from_str(&raw).unwrap();
@@ -966,6 +1035,7 @@ mod tests {
                 target: "opencode".into(),
                 text: "wrong target".into(),
                 wait: None,
+                hold_until_ready: false,
             },
         );
         let error: crate::api::schema::ErrorResponse = serde_json::from_str(&rejected).unwrap();
@@ -994,6 +1064,7 @@ mod tests {
                 target: "reviewer".into(),
                 text: "hello".into(),
                 wait: None,
+                hold_until_ready: false,
             },
         );
 
@@ -1028,6 +1099,7 @@ mod tests {
                     target: target.into(),
                     text: text.into(),
                     wait: None,
+                    hold_until_ready: false,
                 },
             );
 
@@ -1061,6 +1133,7 @@ mod tests {
                 target: "reviewer".into(),
                 text: "unrelated prompt".into(),
                 wait: None,
+                hold_until_ready: false,
             },
         );
 
@@ -1112,6 +1185,7 @@ mod tests {
             target: "reviewer".into(),
             text: text.into(),
             wait: None,
+            hold_until_ready: false,
         }
     }
 
@@ -1266,6 +1340,7 @@ mod tests {
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
+                hold_until_ready: false,
             },
         );
         let success: SuccessResponse = serde_json::from_str(&response).unwrap();
@@ -1319,7 +1394,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn agent_prompt_rejects_managed_agent_while_startup_is_pending() {
+    async fn agent_prompt_is_held_while_managed_agent_startup_is_pending() {
         let mut app = app_with_agent();
         let pane_id = app.state.workspaces[0].tabs[0].root_pane;
         let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
@@ -1336,20 +1411,39 @@ mod tests {
         );
         terminal.set_detected_state(Some(Agent::OpenCode), AgentState::Idle);
         let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
-        app.state.insert_test_runtime(pane_id, runtime);
+        app.terminal_runtimes.insert(terminal_id, runtime);
 
-        let response = run_deferred_agent_prompt(
+        let response = start_deferred_agent_prompt(
             &mut app,
             "req-pending",
             AgentPromptParams {
                 target: "reviewer".into(),
                 text: "A != B".into(),
                 wait: None,
+                hold_until_ready: false,
             },
         );
-        let error: crate::api::schema::ErrorResponse = serde_json::from_str(&response).unwrap();
-        assert_eq!(error.error.code, "agent_not_ready");
-        assert!(rx.try_recv().is_err());
+        app.advance_startups(now);
+        assert!(response.try_recv().is_err(), "answered when submitted");
+        assert!(rx.try_recv().is_err(), "nothing typed while pending");
+
+        app.advance_startups(now + std::time::Duration::from_secs(4));
+        assert_eq!(rx.recv().await.unwrap(), Bytes::from_static(b"A != B"));
+        assert_eq!(rx.recv().await.unwrap(), Bytes::from_static(b"\r"));
+        let give_up = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let response = loop {
+            app.advance_startups(now + std::time::Duration::from_secs(4));
+            if let Ok(response) = response.try_recv() {
+                break response;
+            }
+            assert!(std::time::Instant::now() < give_up, "no answer");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        assert!(matches!(
+            success.result,
+            ResponseResult::AgentPrompted { held: false, .. }
+        ));
     }
 
     #[test]

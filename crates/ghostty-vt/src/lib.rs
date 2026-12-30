@@ -837,6 +837,23 @@ pub enum LinkTarget {
     Text { text: String, clicked_byte: usize },
 }
 
+/// One cell of a logical (soft-wrap joined) line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineCell {
+    /// Viewport row, or `None` when the cell is scrolled out of view.
+    pub row: Option<u16>,
+    pub col: u16,
+    /// Columns the cell covers: 1, or 2 for a wide character.
+    pub width: u16,
+    /// What the cell shows; a space when it is empty.
+    pub text: String,
+    /// The OSC 8 hyperlink on the cell.
+    pub uri: Option<String>,
+}
+
+/// Rows of one logical line read above and below the pointed row.
+const LOGICAL_LINE_REACH: u32 = 8;
+
 /// Inclusive display-cell columns on the current viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkRegion {
@@ -1805,6 +1822,71 @@ impl Terminal {
             },
             Some(selection),
         )))
+    }
+
+    /// The soft-wrap joined line through viewport cell `(x, y)`, and the index of that
+    /// cell in it. Bounded to a few rows either side.
+    pub fn viewport_logical_line(
+        &self,
+        x: u16,
+        y: u32,
+    ) -> Result<Option<(Vec<LineCell>, usize)>, Error> {
+        let cols = self.cols()?;
+        let rows = self.rows()?;
+        if x >= cols || y >= u32::from(rows) {
+            return Ok(None);
+        }
+        let total = u32::try_from(self.total_rows()?).unwrap_or(u32::MAX);
+        let top = self.viewport_top()?;
+        let clicked_row = top.saturating_add(y);
+        let mut first = clicked_row;
+        while first > 0
+            && clicked_row - first < LOGICAL_LINE_REACH
+            && self.link_row_soft_wrapped(first - 1)?
+        {
+            first -= 1;
+        }
+        let mut last = clicked_row;
+        while last + 1 < total
+            && last - clicked_row < LOGICAL_LINE_REACH
+            && self.link_row_soft_wrapped(last)?
+        {
+            last += 1;
+        }
+        let mut cells: Vec<LineCell> = Vec::new();
+        let mut clicked = None;
+        for screen_row in first..=last {
+            let row = screen_row
+                .checked_sub(top)
+                .and_then(|row| u16::try_from(row).ok())
+                .filter(|row| *row < rows);
+            let mut grid_ref = self.grid_ref(ghostty_screen_point(0, screen_row))?;
+            for col in 0..cols {
+                grid_ref.x = col;
+                let wide = grid_ref_wide(&grid_ref)?;
+                if matches!(wide, CellWide::SpacerHead | CellWide::SpacerTail) {
+                    continue;
+                }
+                let mut text: String = grid_ref_graphemes(&grid_ref)?
+                    .into_iter()
+                    .filter_map(char::from_u32)
+                    .collect();
+                if text.is_empty() {
+                    text.push(' ');
+                }
+                if screen_row == clicked_row && col <= x {
+                    clicked = Some(cells.len());
+                }
+                cells.push(LineCell {
+                    row,
+                    col,
+                    width: if wide == CellWide::Wide { 2 } else { 1 },
+                    text,
+                    uri: grid_ref_hyperlink_uri(&grid_ref)?,
+                });
+            }
+        }
+        Ok(clicked.map(|clicked| (cells, clicked)))
     }
 
     /// Resolve only the bounded plain-text token. OSC 8 regions are resolved by

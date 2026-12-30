@@ -80,4 +80,4 @@ Rules:
 - **Buffering:** programs buffer when writing to a pipe, so lines arrive late or in a lump. Use `grep --line-buffered`, `python -u`, `stdbuf -oL` (`gstdbuf -oL` on macOS, from coreutils).
 - **After a restart** the command runs with a new pane's environment, not yours: put the variables it needs in your shell profile.
 - **Feeds stop themselves** after too many messages in an hour (default 30) or nothing to say for 7 days; the agent gets one message saying why. Tell the user; run `klark feed start <id>` only if they want it back.
-- The command runs in the user's `$SHELL` (its quoting rules), with your cwd. Local agents only; a feed never crosses to a hub. On Windows `klark feed` is not supported yet.
+- The command runs in the user's `$SHELL` (its quoting rules), with your cwd. Local agents only; a feed never crosses to a hub.

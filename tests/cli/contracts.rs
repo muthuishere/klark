@@ -680,7 +680,7 @@ fn agent_prompt_nested_wait_presence_contract() {
     let cases: Vec<(Vec<&str>, Value)> = vec![
         (
             vec!["agent", "prompt", "named-agent", "literal - text"],
-            json!({"id":"cli:agent:prompt","method":"agent.prompt","params":{"target":"named-agent","text":"literal - text"}}),
+            json!({"id":"cli:agent:prompt","method":"agent.prompt","params":{"target":"named-agent","text":"literal - text","hold_until_ready":true}}),
         ),
         (
             vec!["agent", "prompt", "named-agent", "literal - text", "--wait"],
@@ -715,11 +715,11 @@ fn text_operands_keep_flag_shaped_words_like_the_legacy_cli() {
     for (args, expected) in [
         (
             vec!["agent", "prompt", "main", "--wait"],
-            json!({"id":"cli:agent:prompt","method":"agent.prompt","params":{"target":"main","text":"--wait"}}),
+            json!({"id":"cli:agent:prompt","method":"agent.prompt","params":{"target":"main","text":"--wait","hold_until_ready":true}}),
         ),
         (
             vec!["agent", "prompt", "-agent", "--wait"],
-            json!({"id":"cli:agent:prompt","method":"agent.prompt","params":{"target":"-agent","text":"--wait"}}),
+            json!({"id":"cli:agent:prompt","method":"agent.prompt","params":{"target":"-agent","text":"--wait","hold_until_ready":true}}),
         ),
         (
             vec!["pane", "send-text", "p1", "--help", "more"],

@@ -15,6 +15,7 @@ mod agent_find;
 mod agent_index;
 mod agent_lifecycle;
 mod agent_resume;
+mod agent_trust;
 mod agent_view_eval;
 mod api;
 mod app;
@@ -54,6 +55,8 @@ mod logging;
 mod metadata_tokens;
 mod noninteractive_process;
 mod pane;
+mod path_open;
+mod preview_cmd;
 use ghostty_vt::pane_graphics_files;
 mod persist;
 mod platform;
@@ -140,6 +143,21 @@ const DEFAULT_CONFIG: &str = r##"# klark configuration
 
 # Render pane images in Kitty graphics-compatible outer terminals.
 # kitty_graphics = true
+
+# What clicking a file or folder path printed in a pane does: "preview" (a read-only
+# popup, or a new tab for a folder), "system" (the default app, only when you are at this
+# machine) or "off".
+# path_clicks = "preview"
+
+[agents]
+# When klark answers an agent's "do you trust this folder?" prompt for you:
+# "known" for a git worktree of a repository that agent already trusts and for a
+# new folder klark made, "off" for never, "all" for any folder. --trust on
+# "klark worktree create" and "klark agent start" answers it for one launch.
+# auto_trust = "known"
+
+# Close agents that have been idle this long, e.g. "3h". Off by default.
+# close_idle_after = ""
 
 [update]
 # Update channel used by background version checks and `klark update`.
@@ -490,12 +508,24 @@ const SKILL: &str = include_str!("../skills/klark/SKILL.md");
 const SKILL_FILES: &[(&str, &str)] = &[
     ("SKILL.md", SKILL),
     (
-        "references/operations.md",
-        include_str!("../skills/klark/references/operations.md"),
+        "references/create.md",
+        include_str!("../skills/klark/references/create.md"),
+    ),
+    (
+        "references/agents.md",
+        include_str!("../skills/klark/references/agents.md"),
+    ),
+    (
+        "references/panes.md",
+        include_str!("../skills/klark/references/panes.md"),
     ),
     (
         "references/messaging.md",
         include_str!("../skills/klark/references/messaging.md"),
+    ),
+    (
+        "references/errors.md",
+        include_str!("../skills/klark/references/errors.md"),
     ),
     (
         "references/feed.md",
@@ -823,6 +853,10 @@ fn main() -> io::Result<()> {
         hooks::run(&args[2..]);
     }
 
+    if args.get(1).map(|s| s.as_str()) == Some("preview") {
+        preview_cmd::run(&args[2..]);
+    }
+
     if args.get(1).map(|s| s.as_str()) == Some("offer") {
         offer_cmd::run(&args[2..]);
     }
@@ -891,6 +925,7 @@ fn main() -> io::Result<()> {
         );
         println!("       klark msg <whoami|ls|send|reply|log|name|login|status> ...");
         println!("       klark feed <add|list|show|set|stop|start|leave|agent|batch|logs> ...");
+        println!("       klark preview <path>[:line[:column]]   (read-only look at a file)");
         println!("       klark channel set <stable|preview>");
         println!("       klark machine <subcommand> ...");
         println!("       klark server stop");
@@ -990,8 +1025,10 @@ fn main() -> io::Result<()> {
         println!("                      Keybindings for --remote app attach (default: local)");
         println!("  --handoff           Opt into live handoff for update or remote attach");
         println!("  --default-config    Print default configuration and exit");
-        println!("  --skill [name]      Print the agent skill (or one reference: operations,");
-        println!("                      messaging, feed, feed-recipes, hub) and exit");
+        println!(
+            "  --skill [name]      Print the agent skill (or one reference: create, agents, panes,"
+        );
+        println!("                      messaging, errors, feed, feed-recipes, hub) and exit");
         println!("  --install-skill     Install the agent skill for Claude Code and ~/.agents");
         println!("  --version, -V       Print version and exit");
         println!("  --help, -h          Show this help");
@@ -1024,7 +1061,7 @@ fn main() -> io::Result<()> {
             Some(text) => print!("{text}"),
             None => {
                 eprintln!(
-                    "error: no skill reference {:?} (have: operations, messaging, feed, feed-recipes, hub)",
+                    "error: no skill reference {:?} (have: create, agents, panes, messaging, errors, feed, feed-recipes, hub)",
                     name.unwrap_or_default()
                 );
                 std::process::exit(2);
@@ -1069,6 +1106,7 @@ fn main() -> io::Result<()> {
                 "expose",
                 "hub",
                 "offer",
+                "preview",
                 "link",
                 "status",
                 "stats",
@@ -1335,11 +1373,12 @@ mod tests {
                     "{path}"
                 );
             }
-            // A reference from an older release goes; a missing one comes back.
-            std::fs::write(dir.join("references/old.md"), "gone").unwrap();
+            // A reference from an older release goes (operations.md was split
+            // after 0.14.0); a missing one comes back.
+            std::fs::write(dir.join("references/operations.md"), "gone").unwrap();
             std::fs::remove_file(dir.join("references/feed.md")).unwrap();
             install_skill_in(&home, &versions, V);
-            assert!(!dir.join("references/old.md").exists());
+            assert!(!dir.join("references/operations.md").exists());
             assert!(dir.join("references/feed.md").exists());
         }
 
@@ -1375,7 +1414,8 @@ mod tests {
             assert_eq!(skill_text(Some("nope")), None);
             // SKILL.md names every reference it ships.
             for (path, _) in &SKILL_FILES[1..] {
-                assert!(SKILL.contains(path), "{path}");
+                let name = path.trim_start_matches("references/");
+                assert!(SKILL.contains(&format!("`{name}`")), "{path}");
             }
         }
 

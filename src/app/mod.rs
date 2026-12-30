@@ -11,11 +11,13 @@ mod agent_resume;
 mod agent_suspend_tests;
 pub(crate) mod agent_view;
 mod agents;
+pub(crate) use agents::{normalize_agent_name, valid_agent_name, INVALID_AGENT_NAME_MESSAGE};
 pub(crate) use agents::{AGENT_START_SETTLE_DELAY, MAX_AGENT_START_TIMEOUT};
 mod api;
 #[cfg(test)]
 pub(crate) use api::test_support::exiting_test_command;
 mod api_helpers;
+pub(crate) mod checkout_task;
 pub(crate) use api_helpers::limit_snapshot_lines;
 mod creation;
 mod custom_commands;
@@ -25,6 +27,8 @@ mod ids;
 mod popup;
 mod runtime;
 mod session;
+mod startup;
+mod startup_trust;
 pub mod state;
 pub(crate) mod tab_bar_status;
 mod terminal_targets;
@@ -132,6 +136,13 @@ pub struct App {
     pub(crate) restored_worktree_validation_retry_at: Option<Instant>,
     pub(crate) git_status_cache: HashMap<std::path::PathBuf, crate::workspace::GitStatusCacheEntry>,
     pub(crate) pending_api_worktree_creates: HashMap<std::path::PathBuf, u64>,
+    /// Operation id by (repository, branch), and the creates waiting for one of them.
+    pub(crate) pending_api_worktree_branches: HashMap<(String, String), u64>,
+    pub(crate) waiting_api_worktree_creates: Vec<api::WaitingWorktreeCreate>,
+    pub(crate) checkout_records: checkout_task::CheckoutRecords,
+    /// Checkout tasks (by hash) being submitted to agents that were already there.
+    pub(crate) direct_checkout_tasks:
+        std::collections::HashSet<(crate::terminal::TerminalId, String)>,
     pub(crate) worktree_read_slots: std::sync::Arc<tokio::sync::Semaphore>,
     pub(crate) pending_api_worktree_removes: HashMap<String, u64>,
     pub(crate) pending_api_worktree_remove_paths: HashMap<std::path::PathBuf, u64>,
@@ -145,6 +156,12 @@ pub struct App {
     pub(crate) loaded_host_cursor: crate::config::HostCursorModeConfig,
     pub(crate) agent_metadata_deadline: Option<Instant>,
     pub(crate) pending_agent_resume_deadline: Option<Instant>,
+    /// Agents being started here, and the next time to look at them.
+    pub(crate) startup_launches: HashMap<crate::terminal::TerminalId, startup::StartupLaunch>,
+    pub(crate) startup_returns: HashMap<crate::terminal::TerminalId, startup::StartupReturn>,
+    pub(crate) startup_deadline: Option<Instant>,
+    /// Folders klark created for a workspace, until an agent is started there.
+    pub(crate) new_folders: HashMap<String, std::path::PathBuf>,
     pub(crate) pending_host_appearance_deadline: Option<Instant>,
     pane_host_appearance: Option<crate::terminal_theme::HostAppearance>,
     startup_per_agent_delay: Duration,
@@ -546,6 +563,7 @@ impl App {
                 crate::agent_lifecycle::set_keep_closed(config.agents.keep_closed_secs());
                 config.agents.close_idle_after_secs()
             },
+            auto_trust: config.agents.auto_trust(),
             last_idle_close_check: std::time::Instant::now(),
             closed_agents_path: (!cfg!(test)).then(crate::agent_lifecycle::closed_log_path),
             close_reason: crate::agent_lifecycle::REASON_USER,
@@ -654,6 +672,14 @@ impl App {
             restored_worktree_validation_retry_at: None,
             git_status_cache: HashMap::new(),
             pending_api_worktree_creates: HashMap::new(),
+            pending_api_worktree_branches: HashMap::new(),
+            waiting_api_worktree_creates: Vec::new(),
+            checkout_records: checkout_task::CheckoutRecords::new(
+                policy
+                    .persist_session
+                    .then(|| crate::session::data_dir().join("worktree-tasks.json")),
+            ),
+            direct_checkout_tasks: std::collections::HashSet::new(),
             worktree_read_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
             pending_api_worktree_removes: HashMap::new(),
             pending_api_worktree_remove_paths: HashMap::new(),
@@ -669,6 +695,10 @@ impl App {
             loaded_host_cursor: config.ui.host_cursor,
             agent_metadata_deadline: None,
             pending_agent_resume_deadline: None,
+            startup_launches: HashMap::new(),
+            startup_returns: HashMap::new(),
+            startup_deadline: None,
+            new_folders: HashMap::new(),
             pending_host_appearance_deadline: None,
             pane_host_appearance: None,
             startup_per_agent_delay: Duration::from_millis(
@@ -738,6 +768,14 @@ impl App {
         ) {
             app.plugin_installation_cleanup_allowed = false;
         }
+        // Panes are matched by their process once restored.
+        let startups: Vec<(u32, crate::handoff_runtime::HandoffStartup)> = imports
+            .values_mut()
+            .filter_map(|import| {
+                let startup = import.state.startup.take()?;
+                Some((import.state.child_pid, startup))
+            })
+            .collect();
         let (workspaces, terminals, runtimes) = crate::persist::restore_handoff(
             snapshot,
             config.advanced.scrollback_limit_bytes,
@@ -772,6 +810,16 @@ impl App {
                 .and_then(|ws| ws.focused_pane_id().map(|pane_id| (idx, pane_id)))
         });
         app.refresh_restored_workspace_git_metadata();
+        for (child_pid, startup) in startups {
+            let terminal_id = app
+                .terminal_runtimes
+                .iter()
+                .find(|(_, runtime)| runtime.child_pid() == Some(child_pid))
+                .map(|(terminal_id, _)| terminal_id.clone());
+            if let Some(terminal_id) = terminal_id {
+                app.adopt_handoff_startup(&terminal_id, startup, Instant::now());
+            }
+        }
         app.assign_automatic_agent_names();
         Ok(app)
     }
@@ -941,8 +989,6 @@ impl App {
                 self.state.agent_panel_sort =
                     agent_panel_sort_from_config(config.ui.agent_panel_sort);
                 self.state.sidebar_agents = config.ui.sidebar.agents.clone();
-                self.state.close_idle_after_secs = config.agents.close_idle_after_secs();
-                crate::agent_lifecycle::set_keep_closed(config.agents.keep_closed_secs());
                 self.state.sidebar_spaces = config.ui.sidebar.spaces.clone();
                 self.state.sound = config.ui.sound.clone();
                 self.state.toast_config = config.ui.toast.clone();
@@ -990,6 +1036,12 @@ impl App {
             } else {
                 self.state.headless_size = config.headless_size();
             }
+        }
+
+        if !invalid_section("agents") {
+            self.state.close_idle_after_secs = config.agents.close_idle_after_secs();
+            crate::agent_lifecycle::set_keep_closed(config.agents.keep_closed_secs());
+            self.state.auto_trust = config.agents.auto_trust();
         }
 
         if !invalid_section("advanced") {
@@ -1592,6 +1644,39 @@ mod tests {
             ratatui::style::Color::Rgb(7, 8, 9)
         );
         assert_eq!(app.state.palette.text, ratatui::style::Color::Rgb(4, 5, 6));
+    }
+
+    #[test]
+    fn config_reload_keeps_every_agents_setting() {
+        let _guard = config_env_lock().lock().unwrap();
+        let path = temp_config_path("reload-agents");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
+        let mut app = test_app();
+        std::fs::write(
+            &path,
+            "[agents]\nclose_idle_after = \"3h\"\nkeep_closed = \"2d\"\nauto_trust = \"all\"\n",
+        )
+        .unwrap();
+
+        let report = app.apply_config_from_disk(false);
+
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        assert_eq!(app.state.close_idle_after_secs, Some(3 * 3600));
+        assert_eq!(crate::agent_lifecycle::keep_closed_secs(), 2 * 86400);
+        assert_eq!(app.state.auto_trust, crate::config::AutoTrust::All);
+
+        std::fs::write(&path, "[agents]\nauto_trust = \"yes\"\n").unwrap();
+        let report = app.apply_config_from_disk(false);
+        assert!(
+            report.diagnostics.iter().any(|d| d.contains("auto_trust")),
+            "{:?}",
+            report.diagnostics
+        );
+        assert_eq!(app.state.auto_trust, crate::config::AutoTrust::Known);
+
+        std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
@@ -3000,11 +3085,15 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req_agent_start_target".into(),
             method: crate::api::schema::Method::AgentStart(crate::api::schema::AgentStartParams {
+                trust: false,
                 name: "worker".into(),
                 kind: "pi".into(),
                 pane_id,
                 args: Vec::new(),
                 timeout_ms: Some(1_000),
+                wait_for_shell: false,
+                prompt: None,
+                checkout: None,
             }),
         });
         let response: serde_json::Value = serde_json::from_str(&response).unwrap();
@@ -3042,11 +3131,15 @@ mod tests {
         let request = || crate::api::schema::Request {
             id: "req_agent_start_input".into(),
             method: crate::api::schema::Method::AgentStart(crate::api::schema::AgentStartParams {
+                trust: false,
                 name: "worker".into(),
                 kind: "codex".into(),
                 pane_id: pane_id.clone(),
                 args: vec!["resume".into(), "codex-session".into()],
                 timeout_ms: Some(4_000),
+                wait_for_shell: false,
+                prompt: None,
+                checkout: None,
             }),
         };
         let response = app.handle_api_request(request());

@@ -29,6 +29,42 @@ pub(crate) struct HandoffRuntimeState {
     pub initial_history_ansi: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_state: Option<crate::terminal::state::HandoffAgentState>,
+    /// A launch in progress and the input held for it. Ignored by servers
+    /// before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<HandoffStartup>,
+}
+
+/// What `app/startup.rs` keeps for a pane, carried so a task is delivered once
+/// or reported failed.
+#[cfg(unix)]
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct HandoffStartup {
+    #[serde(default)]
+    pub launch: Option<crate::terminal::state::HandoffLaunch>,
+    /// The command still to be typed.
+    #[serde(default)]
+    pub command: Option<Vec<String>>,
+    #[serde(default)]
+    pub mode: crate::pane::HoldMode,
+    #[serde(default)]
+    pub items: Vec<crate::pane::HandoffHeld>,
+    /// The launch failed and its input waits to be returned.
+    #[serde(default)]
+    pub returning: bool,
+    #[serde(default)]
+    pub startup_task: Option<crate::api::schema::AgentStartupTask>,
+}
+
+/// Held input is what the person and agents wrote: it stays out of logs.
+#[cfg(unix)]
+impl std::fmt::Debug for HandoffStartup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HandoffStartup")
+            .field("items", &self.items.len())
+            .field("returning", &self.returning)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(unix)]

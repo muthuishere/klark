@@ -58,6 +58,47 @@ pub struct PaneLinkActivateParams {
     pub offset_from_bottom: Option<u64>,
 }
 
+/// What a path printed in a pane points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PanePathKind {
+    /// A text file.
+    File,
+    /// A PNG, JPEG, GIF or WebP image.
+    Image,
+    Dir,
+    /// Anything else that exists.
+    Other,
+}
+
+/// An existing file or folder that a pane printed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PanePathTarget {
+    /// Absolute path on the pane's machine.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    pub kind: PanePathKind,
+    /// The system's default app can only show it: it is not a program or a script.
+    #[serde(default)]
+    pub openable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PanePathOpenParams {
+    /// Absolute path, as returned by `pane.path.resolve`.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    /// The person asking is on this machine, so the preview may offer to use its apps.
+    #[serde(default)]
+    pub local: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PaneDirection {
@@ -549,6 +590,11 @@ pub struct PaneProcessInfo {
     pub foreground_process_group_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tty: Option<String>,
+    /// The shell leads the foreground process group and the PTY is in
+    /// non-canonical mode, as a line editor at its prompt leaves it. Absent
+    /// where that cannot be known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_at_prompt: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub foreground_processes: Vec<PaneProcessInfoProcess>,
 }

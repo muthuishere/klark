@@ -1527,6 +1527,10 @@ impl AppState {
                 })
                 .into_iter()
                 .collect(),
+            AppEvent::AgentStartupObserved { pane_id, ready } => self
+                .update_terminal_state(pane_id, |terminal| terminal.observe_managed_startup(ready))
+                .into_iter()
+                .collect(),
             AppEvent::StateChanged {
                 pane_id,
                 agent,
@@ -1727,6 +1731,7 @@ impl AppState {
             }
             AppEvent::WorktreeAddFinished(_) => Vec::new(),
             AppEvent::WorktreeRemoveFinished(_) => Vec::new(),
+            AppEvent::CheckoutTaskSubmitted { .. } => Vec::new(),
             AppEvent::WorktreeReadFinished(_) => Vec::new(),
             AppEvent::TabBarCommandFinished { .. } => Vec::new(),
             AppEvent::PluginCommandFinished { .. } => Vec::new(),

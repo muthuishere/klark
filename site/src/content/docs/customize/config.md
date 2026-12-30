@@ -77,6 +77,7 @@ when klark starts means all defaults.
 | `terminal.default_shell` | `$SHELL`, then `/bin/sh` | program for new panes |
 | `terminal.shell_mode` | `auto` | `auto`, `login` or `non_login`; `auto` is a login shell on macOS |
 | `terminal.new_cwd` | `follow` | `follow`, `home`, `current` or a path |
+| `terminal.path_clicks` | `preview` | what clicking a file or folder path does: `preview`, `system` (the default app) or `off`; see [Open paths](/start/navigate/#open-paths) |
 | `server.headless_cols`, `headless_rows` | `120`, `40` | size with no client attached |
 | `session.resume_agents_on_restore` | `true` | resume agent conversations after a server restart |
 | `paste.image_as_path` | `true` | paste a clipboard image as a file path |

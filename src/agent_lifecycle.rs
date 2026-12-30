@@ -175,6 +175,11 @@ pub(crate) fn set_keep_closed(secs: Option<u64>) {
     );
 }
 
+#[cfg(test)]
+pub(crate) fn keep_closed_secs() -> u64 {
+    KEEP_CLOSED_SECS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// For CLI commands: read the retention from config.toml.
 pub(crate) fn load_keep_closed_from_config() {
     set_keep_closed(crate::config::Config::load().config.agents.keep_closed_secs());

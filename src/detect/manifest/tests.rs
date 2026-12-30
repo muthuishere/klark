@@ -948,3 +948,157 @@ fn karya_bundled_manifest_classifies_idle_working_blocked_and_overlay() {
         assert!(explain(Agent::Karya, overlay).skip_state_update);
     });
 }
+
+fn startup_matches_text(manifest: &str, screen: &str) -> Option<bool> {
+    let loaded = loaded_manifest(
+        parse_manifest(manifest).expect("manifest"),
+        ManifestSource::Bundled,
+        None,
+        None,
+        false,
+    )
+    .expect("compiled");
+    loaded_startup_matches(
+        &loaded,
+        DetectionInput {
+            screen,
+            osc_title: "",
+            osc_progress: "",
+        },
+    )
+}
+
+#[test]
+fn startup_table_uses_the_rule_region_and_gates() {
+    let manifest = local_manifest("blocked", "allow?")
+        + r#"
+[startup]
+region = "bottom_non_empty_lines(2)"
+contains = ["composer"]
+line_regex = ['^status ']
+any = [{ regex = ['ready|set'] }]
+not = [{ contains = ["allow?"] }]
+"#;
+    assert_eq!(
+        startup_matches_text(&manifest, "composer\nstatus ready"),
+        Some(true)
+    );
+    assert_eq!(startup_matches_text(&manifest, "composer"), Some(false));
+    assert_eq!(
+        startup_matches_text(&manifest, "composer allow?\nstatus ready"),
+        Some(false)
+    );
+    assert_eq!(
+        startup_matches_text(&manifest, "composer\nstatus ready\none\ntwo"),
+        Some(false)
+    );
+}
+
+#[test]
+fn a_manifest_without_startup_parses_and_has_no_answer() {
+    let manifest = local_manifest("idle", "composer");
+    assert!(parse_manifest(&manifest)
+        .expect("manifest")
+        .startup
+        .is_none());
+    assert_eq!(startup_matches_text(&manifest, "composer"), None);
+}
+
+#[test]
+fn startup_table_is_validated() {
+    let base = local_manifest("idle", "composer");
+    for bad in [
+        "[startup]\nregion = \"nowhere\"\ncontains = [\"a\"]\n",
+        "[startup]\nnot = [{ contains = [\"a\"] }]\n",
+        "[startup]\nregex = ['(']\n",
+        "[startup]\ncontains = [\"a\"]\nstate = \"idle\"\n",
+    ] {
+        assert!(parse_manifest(&format!("{base}{bad}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn trust_table_parses_and_is_validated() {
+    let base = local_manifest("idle", "composer");
+    let good = r#"[trust]
+store = "codex"
+marker = ">"
+footer = "enter"
+[[trust.variants]]
+lines = [{ text = "Folder" }, { path = "folder" }, { text = "Trust?" }]
+options = ["yes", "no"]
+accept = 1
+"#;
+    let trust = parse_manifest(&format!("{base}{good}"))
+        .expect("manifest")
+        .trust
+        .expect("trust");
+    assert!(!trust.status_line);
+    assert_eq!(trust.variants.len(), 1);
+
+    for (from, to) in [
+        ("marker = \">\"", "marker = \"\""),
+        ("footer = \"enter\"", "footer = \"\""),
+        ("accept = 1", "accept = 2"),
+        ("options = [\"yes\", \"no\"]", "options = [\"yes\"]"),
+        ("store = \"codex\"", "store = \"other\""),
+        ("accept = 1", "accept = 1\nregion = \"whole_recent\""),
+        ("{ text = \"Folder\" }", "{ text = \" \" }"),
+        ("{ text = \"Folder\" }, ", ""),
+        ("{ path = \"folder\" }", "{ path = \"repo\" }"),
+        ("{ path = \"folder\" }", "{ path = \"home\" }"),
+        ("{ text = \"Trust?\" }", "{ path = \"repo\" }"),
+    ] {
+        let bad = good.replace(from, to);
+        assert_ne!(bad, good, "{from}");
+        assert!(parse_manifest(&format!("{base}{bad}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn bundled_agents_with_startup_evidence_parse() {
+    for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {
+        let manifest = bundled_manifest(agent).expect("bundled manifest");
+        assert!(manifest.startup.is_some(), "{}", agent_label(agent));
+        bundled_loaded_manifest(agent, manifest, None, None, false);
+    }
+}
+
+/// The dialogs klark answers, as the panes' own detectors see them: blocked, and
+/// not past startup, so a held task never goes into one.
+#[test]
+fn trust_dialogs_are_blocked_and_not_past_startup() {
+    use crate::agent_trust::tests::{
+        agy_screen, claude_screen, claude_worktree_screen, codex_screen, narrow,
+    };
+    let (main, folder) = ("/made-up/main", "/made-up/wt/x");
+    for (agent, screen) in [
+        (Agent::Claude, claude_worktree_screen(main, folder, 0)),
+        (Agent::Claude, claude_screen(main, 0)),
+        (Agent::Codex, codex_screen(folder, Some(main))),
+        (Agent::Codex, codex_screen(main, None)),
+        (Agent::Antigravity, agy_screen(folder)),
+    ] {
+        // Codex's rule wants its question unbroken, so it is only read wide.
+        let wrapped = (agent != Agent::Codex).then(|| narrow(&screen, 57));
+        for screen in wrapped.into_iter().chain([screen]) {
+            let manifest = bundled_manifest(agent).expect("bundled manifest");
+            let loaded = bundled_loaded_manifest(agent, manifest, None, None, false);
+            let input = DetectionInput {
+                screen: &screen,
+                osc_title: "",
+                osc_progress: "",
+            };
+            assert_eq!(
+                loaded_startup_matches(&loaded, input),
+                Some(false),
+                "{screen}"
+            );
+            assert_eq!(
+                evaluate_loaded_manifest(agent, input, loaded, false).state,
+                AgentState::Blocked,
+                "{screen}"
+            );
+        }
+    }
+}
