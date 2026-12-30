@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.1
 
 ### Changed
 - New klark logo: "klARk" with small letters around a big AR, the A one open curve. The hub shows it on the sign-in page and above the agent list, the docs site in its header and on the home page; the browser tab and app icons show the AR.
