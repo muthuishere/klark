@@ -16,11 +16,11 @@ use super::{
 
 pub(crate) use super::unix_common::{
     configure_status_command, create_remote_private_dir, create_remote_ssh_config_dir,
-    create_remote_ssh_config_file, hostname, local_datetime, remote_bridge_endpoint_path,
-    remote_private_temp_base, remote_reattach_argument, remote_reattach_program,
-    remote_ssh_config_paths, set_default_plugin_pane_pwd, shutdown_client_stream,
-    status_commands_supported, wait_client_stream_readable, write_client_stream,
-    ClientStreamReader, PinnedSshControlSocket, StatusCommandGuard,
+    create_remote_ssh_config_file, has_execute_bit, hostname, local_datetime, open_regular_file,
+    remote_bridge_endpoint_path, remote_private_temp_base, remote_reattach_argument,
+    remote_reattach_program, remote_ssh_config_paths, set_default_plugin_pane_pwd,
+    shutdown_client_stream, status_commands_supported, wait_client_stream_readable,
+    write_client_stream, ClientStreamReader, PinnedSshControlSocket, StatusCommandGuard,
 };
 
 mod bootstrap;
@@ -699,6 +699,18 @@ pub fn clipboard_text_matches(_bytes: &[u8]) -> Option<bool> {
 pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
     Command::new("open")
         .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Some)
+}
+
+/// Shows the file, selected, in Finder.
+pub(crate) fn reveal_path(path: &std::path::Path) -> std::io::Result<Option<std::process::Child>> {
+    Command::new("open")
+        .arg("-R")
+        .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

@@ -452,6 +452,14 @@ impl TerminalRuntime {
         self.0.link_regions_at(col, row, resolve)
     }
 
+    pub(crate) fn logical_line_at(
+        &self,
+        col: u16,
+        row: u16,
+    ) -> Option<(Vec<crate::ghostty::LineCell>, usize)> {
+        self.0.logical_line_at(col, row)
+    }
+
     pub(crate) fn link_target_at(&self, col: u16, row: u16) -> Option<crate::ghostty::LinkTarget> {
         self.0.link_target_at(col, row)
     }

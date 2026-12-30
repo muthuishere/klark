@@ -3988,6 +3988,14 @@ impl PaneRuntime {
         self.terminal.link_regions_at(col, row, resolve)
     }
 
+    pub(crate) fn logical_line_at(
+        &self,
+        col: u16,
+        row: u16,
+    ) -> Option<(Vec<crate::ghostty::LineCell>, usize)> {
+        self.terminal.logical_line_at(col, row)
+    }
+
     pub(crate) fn link_target_at(&self, col: u16, row: u16) -> Option<crate::ghostty::LinkTarget> {
         self.terminal.link_target_at(col, row)
     }

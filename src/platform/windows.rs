@@ -2962,6 +2962,35 @@ pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
     }
 }
 
+/// Shows the file, selected, in Explorer.
+pub(crate) fn reveal_path(path: &std::path::Path) -> std::io::Result<Option<std::process::Child>> {
+    use std::os::windows::process::CommandExt as _;
+    // Explorer parses its own command line, so the quotes go around the path alone. A
+    // Windows file name cannot hold a quote.
+    let shown = path.to_string_lossy().replace('/', "\\").replace('"', "");
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{shown}\""))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(Some)
+}
+
+/// Windows has no execute bit; the extension decides.
+pub(crate) fn has_execute_bit(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Opens a regular file for reading.
+pub(crate) fn open_regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let is_file = std::fs::metadata(path)?.is_file();
+    if !is_file {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    std::fs::File::open(path)
+}
+
 pub fn read_clipboard_image() -> Option<ClipboardImage> {
     for attempt in 0..10 {
         if unsafe { OpenClipboard(null_mut()) } != 0 {

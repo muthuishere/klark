@@ -242,10 +242,14 @@ impl ClientShellState {
             }
             match event {
                 RawInputEvent::Key(key) => {
+                    if key.kind != crossterm::event::KeyEventKind::Release {
+                        self.cancel_path_open();
+                    }
                     let key = self.host_erase_key(key);
                     self.handle_key(key, &mut outcome)
                 }
                 RawInputEvent::Text(text) => {
+                    self.cancel_path_open();
                     let text = text.into_string();
                     if matches!(
                         self.overlay,
@@ -280,6 +284,7 @@ impl ClientShellState {
                     }
                 }
                 RawInputEvent::Paste(text) => {
+                    self.cancel_path_open();
                     if matches!(
                         self.overlay,
                         Some(

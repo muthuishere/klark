@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Clicking a file or folder path printed in a pane opens it: text, code and Markdown in a read-only popup (at the line of `path:12`), PNG, JPEG, WebP and GIF pictures in the same popup, a folder in a new tab, anything else with its name, type and size. The pane's right-click menu on a path previews it, copies it and shows it in the file manager. `terminal.path_clicks` is `preview` (default), `system` or `off`. New `klark preview <path>[:line]`; new API methods `pane.path.resolve` and `pane.path.open` (ADR 0017).
 - `klark worktree create --agent KIND --prompt "<task>"` (or `--prompt-file <file>`, `-` for stdin) creates the worktree and the agent and hands over the task in one command. `klark agent start` takes the same two flags. `--name` names the agent.
 - Running `klark worktree create` again is safe: it returns the existing worktree and agent, says when the task was sent, and never sends it twice. `--if-exists error` fails instead. A different task for that agent is refused with the command that sends it.
 - `[agents] auto_trust = "known"` (default; also `"off"` and `"all"`) and `--trust` for one launch: klark answers the folder trust prompt of Claude, Codex and Antigravity, then sends the task. `known` covers a git worktree of a repository that agent already trusts and a new folder klark made; everything else waits for you, and running the same command again with `--trust` answers it. In a worktree, the agent then trusts the whole repository.

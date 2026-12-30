@@ -7,6 +7,7 @@ mod feeds;
 mod integrations;
 mod layouts;
 mod panes;
+mod paths;
 pub(crate) mod plugins;
 pub(super) mod responses;
 mod session;
@@ -1227,6 +1228,12 @@ impl App {
             }
             Method::PaneLinkActivate(params) => {
                 return self.handle_pane_link_activate(request.id, params);
+            }
+            Method::PanePathResolve(params) => {
+                return self.handle_pane_path_resolve(request.id, params);
+            }
+            Method::PanePathOpen(params) => {
+                return self.handle_pane_path_open(request.id, params);
             }
             Method::PaneRename(params) => return self.handle_pane_rename(request.id, params),
             Method::PaneRead(params) => return self.handle_pane_read(request.id, params),

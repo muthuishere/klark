@@ -18,6 +18,7 @@ cmds=(
   "klark feed|feed --help"
   "klark expose|expose --help"
   "klark offer|offer --help"
+  "klark preview|preview --help"
   "klark transcript|transcript --help"
   "klark session|session"
   "klark agent|agent"

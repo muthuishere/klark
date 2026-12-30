@@ -299,6 +299,12 @@ pub enum ResponseResult {
         url: Option<String>,
         handled: bool,
     },
+    PanePathResolved {
+        /// The cells of the path, on the pane's viewport. Empty without a target.
+        regions: Vec<super::panes::PaneLinkRegion>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<super::panes::PanePathTarget>,
+    },
     PluginLogList {
         logs: Vec<PluginCommandLogInfo>,
     },

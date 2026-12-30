@@ -44,6 +44,10 @@ pub(crate) struct ClientShellConfig {
     pub(super) confirm_close: bool,
     pub(super) mouse_capture: bool,
     pub(super) mouse_scroll_lines: usize,
+    /// `[terminal] path_clicks`.
+    pub(super) path_clicks: crate::config::PathClicksConfig,
+    /// The person looks at this machine's own screen: not over SSH, not a remote attach.
+    pub(super) client_on_this_machine: bool,
     pub(super) right_click_passthrough_modifiers: Option<crossterm::event::KeyModifiers>,
     pub(super) redraw_on_focus_gained: bool,
     pub(super) switch_ascii_input_source_in_prefix: bool,
@@ -252,6 +256,10 @@ pub(crate) enum ClientShellAction {
     },
     ClipboardWrite(Vec<u8>),
     OpenSafeWebUrl(String),
+    /// Hand an existing local file or folder to the system's default app.
+    OpenPath(String),
+    /// Show a local file in the system's file manager.
+    RevealPath(String),
     ActivateEndpoint {
         endpoint_id: ClientEndpointId,
         target: Option<ClientEndpointFocusTarget>,
@@ -575,6 +583,9 @@ pub(super) enum ClientContextMenuAction {
     Zoom,
     ToggleRightClickPassthrough,
     ClosePane,
+    PreviewPath,
+    CopyPath,
+    RevealPath,
 }
 
 #[derive(Debug)]
@@ -597,7 +608,16 @@ pub(super) enum ClientContextMenuTarget {
         source_pane_id: Option<String>,
         has_manual_label: bool,
         right_click_passthrough: bool,
+        /// Set once the server says the right-clicked text is a path.
+        path: Option<ContextMenuPath>,
     },
+}
+
+#[derive(Debug)]
+pub(super) struct ContextMenuPath {
+    pub(super) target: crate::api::schema::PanePathTarget,
+    /// The client is on the pane's machine.
+    pub(super) local: bool,
 }
 
 #[derive(Debug)]
@@ -715,6 +735,10 @@ pub(super) enum PendingEndpointKind {
     },
     PaneLinkResolve {
         target: super::link_hover::LinkHoverTarget,
+    },
+    PanePathResolve {
+        point: super::path_click::PathPoint,
+        intent: super::path_click::PathIntent,
     },
     PaneLinkActivate {
         pane_id: String,
@@ -835,10 +859,13 @@ pub(super) struct ClientPaneClick {
     pub(super) at: std::time::Instant,
 }
 
+/// Two presses on a pane cell this close together are a double-click.
+pub(super) const DOUBLE_CLICK_WINDOW: std::time::Duration = std::time::Duration::from_millis(350);
+
 impl ClientPaneClick {
     pub(super) fn is_double_click_for(&self, next: &Self) -> bool {
         self.pane_id == next.pane_id
-            && next.at.duration_since(self.at) <= std::time::Duration::from_millis(350)
+            && next.at.duration_since(self.at) <= DOUBLE_CLICK_WINDOW
             && self.viewport_row.abs_diff(next.viewport_row) <= 1
             && self.col.abs_diff(next.col) <= 1
     }
@@ -973,6 +1000,7 @@ pub(crate) struct ClientShellState {
     pub(super) link_hover: Option<super::link_hover::LinkHover>,
     pub(super) url_click_consumes_until_up: bool,
     pub(super) link_click: Option<super::link_click::LinkClick>,
+    pub(super) path_clicks: super::path_click::PathClicks,
     pub(super) last_link_click: Option<ClientPaneClick>,
     /// A URL the server answered before the button came up, with the events so far.
     pub(super) link_open_on_release: Option<(String, Vec<crossterm::event::MouseEvent>)>,
@@ -1156,6 +1184,7 @@ impl ClientShellState {
             link_hover: None,
             url_click_consumes_until_up: false,
             link_click: None,
+            path_clicks: Default::default(),
             last_link_click: None,
             link_open_on_release: None,
             host_reports_key_releases: false,
@@ -1359,6 +1388,7 @@ impl ClientShellState {
         self.url_click_consumes_until_up = false;
         self.link_click = None;
         self.last_link_click = None;
+        self.reset_path_clicks();
         self.link_open_on_release = None;
         self.replaying_url_click = false;
         self.selection = None;
@@ -1982,6 +2012,7 @@ impl ClientShellState {
         self.selection_autoscroll_deadline
             .into_iter()
             .chain(self.selection_repaint_deadline)
+            .chain(self.path_deadline())
             .min()
             .map(|deadline| deadline.saturating_duration_since(now).min(default))
             .unwrap_or(default)
