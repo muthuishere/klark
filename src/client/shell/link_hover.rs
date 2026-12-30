@@ -424,40 +424,49 @@ impl ClientShellState {
         else {
             return;
         };
-        let rect = hover.target.inner_rect;
-        for region in &hover.regions {
-            let row = rect.y.saturating_add(region.row);
-            if row >= frame.height {
-                continue;
-            }
-            occlusion.cover(
-                Rect::new(
-                    rect.x.saturating_add(region.start_col),
-                    row,
-                    region
-                        .end_col
-                        .saturating_sub(region.start_col)
-                        .saturating_add(1),
-                    1,
-                )
-                .intersection(Rect::new(0, 0, frame.width, frame.height)),
-            );
-            for col in region.start_col..=region.end_col {
-                let col = rect.x.saturating_add(col);
-                if col >= frame.width {
-                    continue;
-                }
-                if let Some(cell) = frame
-                    .cells
-                    .get_mut(usize::from(row) * usize::from(frame.width) + usize::from(col))
-                {
-                    cell.modifier |= Modifier::UNDERLINED.bits();
-                }
-            }
-        }
+        underline(frame, occlusion, hover.target.inner_rect, &hover.regions);
     }
 }
 
 fn region_contains(region: &PaneLinkRegion, col: u16, row: u16) -> bool {
     region.row == row && col >= region.start_col && col <= region.end_col
+}
+
+/// Underlines `regions` of the pane at `rect` in a composed frame.
+pub(super) fn underline(
+    frame: &mut FrameData,
+    occlusion: &mut crate::kitty_graphics::surface::Occlusion,
+    rect: Rect,
+    regions: &[PaneLinkRegion],
+) {
+    for region in regions {
+        let row = rect.y.saturating_add(region.row);
+        if row >= frame.height {
+            continue;
+        }
+        occlusion.cover(
+            Rect::new(
+                rect.x.saturating_add(region.start_col),
+                row,
+                region
+                    .end_col
+                    .saturating_sub(region.start_col)
+                    .saturating_add(1),
+                1,
+            )
+            .intersection(Rect::new(0, 0, frame.width, frame.height)),
+        );
+        for col in region.start_col..=region.end_col {
+            let col = rect.x.saturating_add(col);
+            if col >= frame.width {
+                continue;
+            }
+            if let Some(cell) = frame
+                .cells
+                .get_mut(usize::from(row) * usize::from(frame.width) + usize::from(col))
+            {
+                cell.modifier |= Modifier::UNDERLINED.bits();
+            }
+        }
+    }
 }

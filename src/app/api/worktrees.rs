@@ -11,6 +11,15 @@ use super::responses::{encode_error, encode_success};
 mod deferred;
 mod reads;
 
+pub(crate) use deferred::WaitingWorktreeCreate;
+
+/// A checkout opened, or found open, as a workspace.
+struct OpenedWorktree {
+    ws_idx: usize,
+    already_open: bool,
+    worktree: WorktreeInfo,
+}
+
 struct ApiFailure {
     code: &'static str,
     message: String,
@@ -70,11 +79,42 @@ impl App {
         &mut self,
         id: String,
         params: WorktreeOpenParams,
-        mut source: WorktreeSource,
+        source: WorktreeSource,
         entry: crate::worktree::ExistingWorktree,
     ) -> String {
+        let opened = match self.open_worktree_checkout(&id, params, source, entry) {
+            Ok(opened) => opened,
+            Err(response) => return response,
+        };
+        let ws_idx = opened.ws_idx;
+        let tab_idx = self.state.workspaces[ws_idx].active_tab;
+        encode_success(
+            id,
+            ResponseResult::WorktreeOpened {
+                workspace: self.workspace_info(ws_idx),
+                tab: self
+                    .tab_info(ws_idx, tab_idx)
+                    .expect("opened worktree workspace should have an active tab"),
+                root_pane: self
+                    .root_pane_info(ws_idx, tab_idx)
+                    .expect("opened worktree workspace should have an active root pane"),
+                worktree: opened.worktree,
+                already_open: opened.already_open,
+            },
+        )
+    }
+
+    /// The error is the response to send.
+    fn open_worktree_checkout(
+        &mut self,
+        id: &str,
+        params: WorktreeOpenParams,
+        mut source: WorktreeSource,
+        entry: crate::worktree::ExistingWorktree,
+    ) -> Result<OpenedWorktree, String> {
+        let fail = |code: &str, message: String| Err(encode_error(id.to_owned(), code, message));
         if entry.is_bare || entry.is_prunable {
-            return encode_error(id, "worktree_not_found", "worktree cannot be opened");
+            return fail("worktree_not_found", "worktree cannot be opened".into());
         }
         let canonical_path = crate::worktree::canonical_or_original(&entry.path);
         let target_matches =
@@ -83,10 +123,9 @@ impl App {
                     && space.checkout_key == canonical_path.display().to_string()
             });
         if !target_matches {
-            return encode_error(
-                id,
+            return fail(
                 "worktree_not_found",
-                "worktree checkout changed during discovery; retry the request",
+                "worktree checkout changed during discovery; retry the request".into(),
             );
         }
         let canonical_source = crate::worktree::canonical_or_original(&source.source_checkout_path);
@@ -96,7 +135,7 @@ impl App {
         let created_source_workspace =
             match self.ensure_source_parent_membership(&mut source, !defer_source_created_event) {
                 Ok(created) => created,
-                Err(err) => return encode_error(id, err.code, err.message),
+                Err(err) => return fail(err.code, err.message),
             };
         let (ws_idx, created_workspace) = if let Some(ws_idx) = already_open {
             if params.focus {
@@ -114,7 +153,7 @@ impl App {
         } else {
             match self.create_workspace_with_options(entry.path.clone(), params.focus) {
                 Ok(ws_idx) => (ws_idx, true),
-                Err(err) => return encode_error(id, "worktree_open_failed", err.to_string()),
+                Err(err) => return fail("worktree_open_failed", err.to_string()),
             }
         };
         self.mark_worktree_membership(
@@ -153,23 +192,13 @@ impl App {
             self.emit_workspace_open_events(ws_idx);
         }
 
-        let tab_idx = self.state.workspaces[ws_idx].active_tab;
         let worktree = self.worktree_info_for_entry(&source, entry);
         self.emit_worktree_opened_event(ws_idx, worktree.clone(), already_open.is_some());
-        encode_success(
-            id,
-            ResponseResult::WorktreeOpened {
-                workspace: self.workspace_info(ws_idx),
-                tab: self
-                    .tab_info(ws_idx, tab_idx)
-                    .expect("opened worktree workspace should have an active tab"),
-                root_pane: self
-                    .root_pane_info(ws_idx, tab_idx)
-                    .expect("opened worktree workspace should have an active root pane"),
-                worktree,
-                already_open: already_open.is_some(),
-            },
-        )
+        Ok(OpenedWorktree {
+            ws_idx,
+            already_open: already_open.is_some(),
+            worktree,
+        })
     }
 
     fn resolve_worktree_source(
@@ -803,6 +832,7 @@ mod tests {
             tab,
             root_pane,
             worktree,
+            ..
         } = success.result
         else {
             panic!("expected worktree_created response");
@@ -1009,6 +1039,221 @@ mod tests {
         let _ = std::fs::remove_dir_all(repo);
     }
 
+    fn create_request(
+        workspace_id: &str,
+        branch: &str,
+        if_exists: Option<crate::api::schema::worktrees::WorktreeIfExists>,
+        path: Option<PathBuf>,
+    ) -> Request {
+        Request {
+            id: "req".into(),
+            method: crate::api::schema::Method::WorktreeEnsure(
+                crate::api::schema::worktrees::WorktreeEnsureParams {
+                    create: WorktreeCreateParams {
+                        workspace_id: Some(workspace_id.into()),
+                        branch: Some(branch.into()),
+                        path: path.map(|path| path.display().to_string()),
+                        ..WorktreeCreateParams::default()
+                    },
+                    if_exists,
+                },
+            ),
+        }
+    }
+
+    /// (path, already_open, new_workspace, workspace id)
+    fn created(response: &str) -> (String, bool, bool, String) {
+        let success: SuccessResponse = serde_json::from_str(response).expect(response);
+        let ResponseResult::WorktreeCreated {
+            workspace,
+            worktree,
+            already_open,
+            new_workspace,
+            ..
+        } = success.result
+        else {
+            panic!("expected worktree_created: {response}");
+        };
+        (
+            worktree.path,
+            already_open,
+            new_workspace,
+            workspace.workspace_id,
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn simultaneous_and_repeated_creates_make_one_worktree() {
+        use crate::api::schema::worktrees::WorktreeIfExists::Open;
+        let repo = create_committed_repo("api-worktree-twice-repo");
+        let worktree_root = unique_temp_path("api-worktree-twice-root");
+        let mut app = app_with_parent(&repo);
+        app.state.worktree_directory = worktree_root.clone();
+        // The workspaces must stay open, so their shell must not exit.
+        app.state.default_shell = "/bin/cat".into();
+        let parent = app.state.workspaces[0].id.clone();
+
+        let (first_tx, first_rx) = response_channel();
+        let (second_tx, second_rx) = response_channel();
+        for respond_to in [first_tx, second_tx] {
+            assert!(app.handle_deferred_worktree_api_request(
+                create_request(&parent, "twice", Some(Open), None),
+                respond_to,
+                false,
+            ));
+        }
+        assert!(second_rx.try_recv().is_err(), "the second create waits");
+        let mut responses = Vec::new();
+        let mut pending = [Some(first_rx), Some(second_rx)];
+        while responses.len() < 2 {
+            // Panes of the new workspace report events of their own.
+            let event = wait_for_app_event(&mut app);
+            app.handle_internal_event(event);
+            for slot in &mut pending {
+                if let Some(response) = slot.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                    responses.push(response);
+                    *slot = None;
+                }
+            }
+        }
+        let first = created(&responses[0]);
+        let second = created(&responses[1]);
+        assert!(!first.1);
+        assert_eq!((second.1, second.2), (true, false));
+        assert_eq!(
+            crate::worktree::canonical_or_original(Path::new(&second.0)),
+            crate::worktree::canonical_or_original(Path::new(&first.0)),
+        );
+        assert_eq!(second.3, first.3);
+        assert_eq!(app.state.workspaces.len(), 2);
+        assert!(app.waiting_api_worktree_creates.is_empty());
+        assert!(app.pending_api_worktree_branches.is_empty());
+
+        // Once more, in sequence.
+        let again = created(&run_deferred_api_request(
+            &mut app,
+            create_request(&parent, "twice", Some(Open), None),
+        ));
+        assert_eq!((again.1, &again.3), (true, &first.3));
+        assert_eq!(app.state.workspaces.len(), 2);
+
+        // Without if_exists it is an error that says where the branch is.
+        let response =
+            run_deferred_api_request(&mut app, create_request(&parent, "twice", None, None));
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(error.error.code, "worktree_create_failed");
+        assert!(
+            error.error.message.contains(&format!(
+                "already open in workspace {0}: klark workspace focus {0}",
+                first.3
+            )),
+            "{}",
+            error.error.message
+        );
+
+        // Another path than the existing checkout stays an error.
+        let elsewhere = worktree_root.join("elsewhere");
+        let response = run_deferred_api_request(
+            &mut app,
+            create_request(&parent, "twice", Some(Open), Some(elsewhere.clone())),
+        );
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert!(
+            error.error.message.contains("not at the given path"),
+            "{}",
+            error.error.message
+        );
+        assert!(!elsewhere.exists());
+
+        for (_, runtime) in app.terminal_runtimes.drain() {
+            runtime.shutdown();
+        }
+        let _ = std::fs::remove_dir_all(worktree_root);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+
+    #[tokio::test]
+    async fn a_leftover_checkout_folder_is_not_reused() {
+        use crate::api::schema::worktrees::WorktreeIfExists::Open;
+        let repo = create_committed_repo("api-worktree-leftover-repo");
+        let leftover = unique_temp_path("api-worktree-leftover-folder");
+        std::fs::create_dir_all(&leftover).unwrap();
+        std::fs::write(leftover.join("file"), "left behind").unwrap();
+        let mut app = app_with_parent(&repo);
+        let parent = app.state.workspaces[0].id.clone();
+
+        let response = run_deferred_api_request(
+            &mut app,
+            create_request(&parent, "leftover", Some(Open), Some(leftover.clone())),
+        );
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(error.error.code, "worktree_create_failed");
+        assert_eq!(app.state.workspaces.len(), 1);
+        assert!(leftover.join("file").exists());
+
+        let _ = std::fs::remove_dir_all(leftover);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn api_worktree_remove_drops_the_task_record() {
+        let repo = create_committed_repo("api-worktree-record-repo");
+        let worktree_root = unique_temp_path("api-worktree-record-root");
+        let mut app = app_with_parent(&repo);
+        app.state.worktree_directory = worktree_root.clone();
+        // The workspace must stay open, so its shell must not exit.
+        app.state.default_shell = "/bin/cat".into();
+        let parent = app.state.workspaces[0].id.clone();
+        let response =
+            run_deferred_api_request(&mut app, create_request(&parent, "recorded", None, None));
+        let (path, _, _, workspace_id) = created(&response);
+        let checkout = PathBuf::from(path);
+        app.checkout_records
+            .put(
+                &checkout,
+                crate::app::checkout_task::CheckoutRecord {
+                    agent_name: "a".into(),
+                    kind: "codex".into(),
+                    terminal_id: "t".into(),
+                    pane_id: "p".into(),
+                    task: None,
+                },
+            )
+            .unwrap();
+
+        let (respond_to, response_rx) = response_channel();
+        assert!(app.handle_deferred_worktree_api_request(
+            Request {
+                id: "req".into(),
+                method: crate::api::schema::Method::WorktreeRemove(WorktreeRemoveParams {
+                    workspace_id,
+                    force: true,
+                    trust_repository: false,
+                }),
+            },
+            respond_to,
+            false,
+        ));
+        // Panes report events of their own before the removal finishes.
+        let response = loop {
+            let event = wait_for_app_event(&mut app);
+            app.handle_internal_event(event);
+            if let Ok(response) = response_rx.try_recv() {
+                break response;
+            }
+        };
+        assert!(response.contains("worktree_removed"), "{response}");
+        assert!(app.checkout_records.get(&checkout).unwrap().is_none());
+
+        for (_, runtime) in app.terminal_runtimes.drain() {
+            runtime.shutdown();
+        }
+        let _ = std::fs::remove_dir_all(worktree_root);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+
     #[test]
     fn deferred_api_worktree_create_failure_clears_pending_checkout() {
         let repo = create_committed_repo("api-worktree-create-failure-repo");
@@ -1166,6 +1411,7 @@ mod tests {
         let (respond_to, response_rx) = response_channel();
 
         app.handle_api_worktree_add_finished(WorktreeAddResult {
+            existing: None,
             path: checkout.clone(),
             api_request: Some(ApiWorktreeAddRequest {
                 id: "req".into(),

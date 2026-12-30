@@ -14,10 +14,12 @@ This file is what the server does today; the tests in `internal/app` pin it.
 | `HUB_DATA_DIR` | `hub.db` (SQLite) and `session.key`, default `data` |
 | `HUB_MACHINES` | `name=<sha256 of token>[,fleet*=<sha256>]` machines accepted without admin UI |
 | `HUB_USERS` | `alice=<bcrypt or sha256:hex>[:admin],bob=...` |
-| `HUB_ADMIN_PASSWORD` | the built-in `admin` account's password (default `adminadmin`) |
+| `KLARKHUB_ADMIN_USER` | the username the built-in account is **created** with (default `admin`). Ignored once it exists: rename it on `/settings/account`. 1-64 of `A-Z a-z 0-9 . _ @ -`, starting with a letter or digit; anything else stops the start |
+| `KLARKHUB_ADMIN_PASSWORD` | the built-in account's password, 8 to 72 characters. When set it **wins on every start**, so the settings page refuses to change it. Without it a new account gets `adminadmin` |
+| `HUB_ADMIN_PASSWORD` | the older name of `KLARKHUB_ADMIN_PASSWORD`, still read (no length check). With both set `KLARKHUB_ADMIN_PASSWORD` wins and one log line says so (names only) |
 | `HUB_SESSION_KEY` | cookie signing secret (else generated into the data dir). |
 | `HUB_OIDC_ISSUER` `_CLIENT_ID` `_CLIENT_SECRET` `_SCOPES` `_ADMIN_GROUP` `_NAME` | ADFS / OIDC (code + PKCE; ID token checked against the jwks, RS256/384/512) |
-| `HUB_AUTH_MODE` | sign-in directory: `local`, `ldap` or `mockldap`. Empty = `ldap` when `HUB_LDAP_HOST` is set, else `local`. Sign-in is ONE built-in local admin (plus `HUB_USERS` and admin-created accounts) and a configurable LDAP; the mock LDAP is opt-in only (`HUB_AUTH_MODE=mockldap`) |
+| `HUB_AUTH_MODE` | sign-in directory: `local`, `ldap` or `mockldap`. Empty = `ldap` when `HUB_LDAP_HOST` is set, else `local`. Sign-in is ONE built-in local account (plus `HUB_USERS` and admin-created accounts) and a configurable LDAP; the mock LDAP is opt-in only (`HUB_AUTH_MODE=mockldap`) |
 | `HUB_MOCK_USERS` | only with `HUB_AUTH_MODE=mockldap`: `name=password[:admin][:group1\|group2],...` seeds the mock LDAP (added when missing on each start; replaces the default `user1/user1pass`, `user2/user2pass`, which are seeded once). Passwords cannot contain `,` or `:` |
 | `HUB_LDAP_HOST` `_PORT` `_SSL` `_STARTTLS` `_SKIP_CERT_CHECK` `_TIMEOUT_SECONDS` | real LDAP connection (port default 389, 636 with SSL; timeout default 10) |
 | `HUB_LDAP_BIND_DN` `_BIND_PASSWORD` | service account for user/group searches (else anonymous). The password is never returned by any API |
@@ -38,6 +40,18 @@ This file is what the server does today; the tests in `internal/app` pin it.
 | `HUB_MOCK_ADFS=1`, `HUB_MOCK_ADFS_USERS="alice=pw:admin,bob=pw"` | dev only: the hub serves an IdP at `/mock-adfs/` and uses it |
 
 `klarkhub healthcheck` (exit 0 when `/healthz` answers), `klarkhub hash-password`, `klarkhub hash-token` (read stdin).
+`klarkhub seed` creates the built-in account in `HUB_DATA_DIR` from the variables above (a password is required), prints its
+name and exits. `klark hub serve` uses it, so the running hub never holds the first password.
+
+`klarkhub reset-password` reads a new password (8 to 72 characters) from stdin, sets it on the built-in account in
+`HUB_DATA_DIR`, ends its sessions and prints its name; it works while the hub runs and never creates a database or an
+account. It refuses when `KLARKHUB_ADMIN_PASSWORD`, `HUB_ADMIN_PASSWORD` or `HUB_USERS` sets that password. A running hub
+refuses the old sessions at once and closes their event streams within 5 s. Wrong sign-ins made before a
+reset do not count against the new password. `klarkhub version --commands` lists `seed` and
+`reset-password`; an older klarkhub ignores the flag, and takes any command it does not know as "start serving".
+
+`<data>/builtin-user` holds the built-in account's username (no secret). The hub writes it at start and on a rename;
+`klark` reads it.
 
 ## URLs and the base path
 
@@ -50,7 +64,7 @@ to it. Responses carry `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Refer
 Text responses are gzipped; event streams and the machine link never are.
 
 Browser routes (served as `index.html`): `/`, `/login`, `/m/:machine`, `/m/:machine/p/:pane`,
-`/m/:machine/f?path=&pane=`, `/go?machine=&pane=`, `/connect?code=`, `/messages`, `/admin/users`, `/admin/machines`, `/admin/directory`, `/admin/analytics`, `/admin/storage` (UI routes; the API is below).
+`/m/:machine/f?path=&pane=`, `/go?machine=&pane=`, `/connect?code=`, `/messages`, `/settings/account`, `/admin/users`, `/admin/machines`, `/admin/directory`, `/admin/analytics`, `/admin/storage` (UI routes; the API is below).
 
 ## Machine link (ADR 0013 protocol v4/5, unchanged)
 
@@ -60,12 +74,12 @@ Browser routes (served as `index.html`): `/`, `/login`, `/m/:machine`, `/m/:mach
 
 Session = HttpOnly, SameSite=Lax cookie `klark_session` (HMAC-signed, 12 h; Secure behind https). JSON everywhere under
 `/api`; errors are `{"error":"message"}`. State-changing requests (POST/PUT/DELETE) are refused with 403 when their `Origin`
-is not the hub's own host (or `Sec-Fetch-Site: cross-site`). Login failures are rate limited (5 per user / 15 min and 20
-per IP; then `429` + `Retry-After`).
+is not the hub's own host (or `Sec-Fetch-Site: cross-site`). Login failures are rate limited (5 per user and 5 per IP in 15 min;
+then `429` + `Retry-After`). The counts start again when the built-in account's password changes.
 
 | request | reply |
 |---|---|
-| `GET /api/auth/providers` | `{"static":true,"directory":{"mode":"local","name":"Local"},"adfs":{"enabled":true,"name":"ADFS","loginUrl":"auth/adfs/login"},"oidc":[{"id":"google","name":"Google","loginUrl":"auth/oidc/google/login"}]}`. `directory.mode` is `local` (name `Local`: the default; no directory, only the built-in admin and `HUB_USERS`/admin-created accounts), `ldap` (`LDAP`) or `mockldap` (`Mock LDAP`, opt-in only); `adfs:{enabled:false}` when off; `oidc` is `[]` when none. The login page shows the username/password form always, and a button per `adfs`/`oidc` entry (links are relative to the base tag) |
+| `GET /api/auth/providers` | `{"static":true,"directory":{"mode":"local","name":"Local"},"adfs":{"enabled":true,"name":"ADFS","loginUrl":"auth/adfs/login"},"oidc":[{"id":"google","name":"Google","loginUrl":"auth/oidc/google/login"}]}`. `directory.mode` is `local` (name `Local`: the default; no directory, only the built-in account and `HUB_USERS`/admin-created accounts), `ldap` (`LDAP`) or `mockldap` (`Mock LDAP`, opt-in only); `adfs:{enabled:false}` when off; `oidc` is `[]` when none. The login page shows the username/password form always, and a button per `adfs`/`oidc` entry (links are relative to the base tag) |
 | `POST /api/auth/login` `{username,password}` | `200 {username,displayName,admin}` + cookie, `401` (wrong name/password, empty password, or not in an allowed group), `429`, or `503 {"error"}` when the LDAP server cannot be reached (not counted as a failed attempt) |
 | `POST /api/auth/logout` | `204` |
 | `GET /api/auth/me` | `200 {username,displayName,admin}` or `401` |
@@ -73,9 +87,30 @@ per IP; then `429` + `Retry-After`).
 | `GET auth/oidc/{id}/login[?return=/path]`, `GET auth/oidc/{id}/callback` | the same flow for an `HUB_OIDC_PROVIDERS` entry (`404` for an unknown id); a state minted for one provider is refused by another; failure: 302 to `login?error=oidc_failed&provider={id}` (or `oidc_unavailable&provider={id}`) |
 | `GET auth/adfs/callback` | verifies state, exchanges the code, verifies the ID token, sets the cookie, 302 to `{base}/` (or `return`); on failure 302 to `login?error=adfs_failed` (or `adfs_unavailable`) |
 
-Sign-in order on `POST /api/auth/login` (default mode `local`: only the built-in admin and `HUB_USERS`/admin-created accounts sign in; `ldap` adds the LDAP server; `mockldap` is for demos and tests): the built-in `admin` and accounts in the users table with source `builtin`/`env`/`local` first (a wrong password there is final); otherwise the directory: `mockldap` checks the users table rows with source `mockldap` (bcrypt hashes); `ldap` asks the LDAP server (a bind as the user, so the hub never sees it stored); `local` has no directory. Mock rows are ignored while the mode is not `mockldap`. `allowedGroups` also gates mock users (their `groups`). The same rate limiter (per user and per IP) covers every path. Empty passwords are refused before any LDAP call. LDAP users are not stored: the session carries `username` (as typed), `displayName` and `admin` (member of the admin group), and lasts 12 h.
+Sign-in order on `POST /api/auth/login` (default mode `local`: only the built-in account and `HUB_USERS`/admin-created accounts sign in; `ldap` adds the LDAP server; `mockldap` is for demos and tests): the built-in account and accounts in the users table with source `builtin`/`env`/`local` first (a wrong password there is final); otherwise the directory: `mockldap` checks the users table rows with source `mockldap` (bcrypt hashes); `ldap` asks the LDAP server (a bind as the user, so the hub never sees it stored); `local` has no directory. Mock rows are ignored while the mode is not `mockldap`. `allowedGroups` also gates mock users (their `groups`). The same rate limiter (per user and per IP) covers every path. Empty passwords are refused before any LDAP call. LDAP users are not stored: the session carries `username` (as typed), `displayName` and `admin` (member of the admin group), and lasts 12 h.
 
 ADFS and `oidc` users are not stored; their session carries the name and `admin` (member of `HUB_OIDC_ADMIN_GROUP`; for the mock: group `klark-admins`).
+
+### Own account
+
+The built-in account is the users row with source `builtin`, whatever its name. Its current name and `admin` are reserved:
+no created user and no directory, LDAP or OIDC sign-in can take them.
+
+| request | reply |
+|---|---|
+| `GET /api/account` | `200 {username,displayName,source,editable,managedBy?,passwordVar?,minPassword}`. `source` is `builtin`, `local`, `env`, `ldap`, `mockldap` or `oidc`; `editable` only for `builtin` and `local`, else `managedBy` says where the account lives. `passwordVar` names the variable that sets the password, when one does. `usernameFixed` says why the person cannot rename the account: it is not an admin, and the directory mode is not `local` or ADFS or an OIDC provider is on (read on each request) |
+| `PUT /api/account` `{username?,displayName?,currentPassword?,newPassword?}` | `200` with the GET body and, after a rename or password change, a new cookie. Changing the username or password needs `currentPassword`; a new password is 8 to 72 characters. `400` invalid, `403` wrong current password (rate limited like sign-in, then `429`), `409` username taken or reserved, read-only account, password set by a variable, or any change of a fixed username (`your username is fixed on this hub, because people also sign in through a directory or single sign-on`) |
+
+`GET /api/admin/users` gives the built-in row `passwordVar` while a variable sets its password, and `POST /api/admin/users`
+with a password for it is then `409` with the same message as above. Its other fields still save.
+
+**Sessions.** The cookie carries the account's session version (`users.session_ver`). A password change ends every other
+session of that account and its open event streams; a rename and deleting a user do too. LDAP and OIDC sessions have no
+row and last their 12 h. Cookies from before this version stay valid until the account's password or name changes.
+
+**What a rename moves.** `machines.created_by` and `connect_requests.decided_by` follow the new name, so ownership is
+kept. `messages.sender`/`from` and `assets.by_user` are history and keep the old name. A non-admin cannot take a name that
+machines are recorded under.
 
 ## Data API (all need the cookie; 401 otherwise)
 

@@ -88,11 +88,15 @@ fn start_request(pane_id: &str, argument: &str) -> Request {
     Request {
         id: "start".into(),
         method: Method::AgentStart(AgentStartParams {
+            trust: false,
             name: "worker".into(),
             kind: "codex".into(),
             pane_id: pane_id.into(),
             args: vec!["resume".into(), argument.into()],
             timeout_ms: Some(10_000),
+            wait_for_shell: false,
+            prompt: None,
+            checkout: None,
         }),
     }
 }

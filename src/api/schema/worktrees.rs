@@ -51,6 +51,24 @@ cli_params! {
     }
 }
 
+/// `worktree.ensure`: `worktree.create` that can be run again. A method of its
+/// own because the shape of `worktree.create` is frozen for client endpoints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, Default)]
+pub struct WorktreeEnsureParams {
+    #[serde(flatten)]
+    pub create: WorktreeCreateParams,
+    /// What to do when the branch's checkout already exists. Absent means `error`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_exists: Option<WorktreeIfExists>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeIfExists {
+    Open,
+    Error,
+}
+
 cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, Default)]
     pub struct WorktreeOpenParams => WorktreeOpenProjection {

@@ -126,6 +126,12 @@ type Config struct {
 	Machines      []MachineEntry
 	Users         []User
 	AdminPassword string
+	// AdminPasswordVar names the variable AdminPassword came from; AdminPasswordBoth says the old
+	// and the new one were both set.
+	AdminPasswordVar  string
+	AdminPasswordBoth bool
+	// AdminUser names the built-in account when it is first created (KLARKHUB_ADMIN_USER).
+	AdminUser     string
 	SessionKey    string
 	PublicURL     string
 	OIDC          OIDC
@@ -156,12 +162,11 @@ func NormalizeBase(p string) string {
 // FromEnv builds the config from getenv (os.Getenv in production).
 func FromEnv(getenv func(string) string) (Config, error) {
 	c := Config{
-		Addr:          orDefault(getenv("HUB_ADDR"), ":7470"),
-		BasePath:      NormalizeBase(getenv("HUB_BASE_PATH")),
-		DataDir:       orDefault(getenv("HUB_DATA_DIR"), "data"),
-		AdminPassword: getenv("HUB_ADMIN_PASSWORD"),
-		SessionKey:    getenv("HUB_SESSION_KEY"),
-		PublicURL:     strings.TrimRight(getenv("HUB_PUBLIC_URL"), "/"),
+		Addr:       orDefault(getenv("HUB_ADDR"), ":7470"),
+		BasePath:   NormalizeBase(getenv("HUB_BASE_PATH")),
+		DataDir:    orDefault(getenv("HUB_DATA_DIR"), "data"),
+		SessionKey: getenv("HUB_SESSION_KEY"),
+		PublicURL:  strings.TrimRight(getenv("HUB_PUBLIC_URL"), "/"),
 		OIDC: OIDC{
 			Issuer:       strings.TrimRight(getenv("HUB_OIDC_ISSUER"), "/"),
 			ClientID:     getenv("HUB_OIDC_CLIENT_ID"),
@@ -173,6 +178,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		MockADFS: truthy(getenv("HUB_MOCK_ADFS")),
 	}
 	var err error
+	if err = c.parseAdmin(getenv); err != nil {
+		return c, err
+	}
 	if c.Machines, err = parseMachines(getenv("HUB_MACHINES")); err != nil {
 		return c, err
 	}
@@ -211,6 +219,39 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// The built-in account's variables. HUB_ADMIN_PASSWORD is the older name of the password one.
+const (
+	EnvAdminUser        = "KLARKHUB_ADMIN_USER"
+	EnvAdminPassword    = "KLARKHUB_ADMIN_PASSWORD"
+	EnvAdminPasswordOld = "HUB_ADMIN_PASSWORD"
+
+	// UsernamePattern is what a new username may be (klark reduces an OS username to the same set).
+	UsernamePattern = `^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`
+	MinPassword     = 8
+	MaxPassword     = 72 // bytes: bcrypt reads no further
+)
+
+var usernameRE = regexp.MustCompile(UsernamePattern)
+
+// parseAdmin reads the built-in account's variables. No message holds a value.
+func (c *Config) parseAdmin(getenv func(string) string) error {
+	c.AdminUser = strings.TrimSpace(getenv(EnvAdminUser))
+	if c.AdminUser != "" && !usernameRE.MatchString(c.AdminUser) {
+		return fmt.Errorf("%s: a username is 1-64 letters, digits, '.', '_', '-' or '@', starting with a letter or digit", EnvAdminUser)
+	}
+	pw, old := getenv(EnvAdminPassword), getenv(EnvAdminPasswordOld)
+	switch {
+	case pw != "":
+		if len(pw) < MinPassword || len(pw) > MaxPassword {
+			return fmt.Errorf("%s: a password is %d to %d characters", EnvAdminPassword, MinPassword, MaxPassword)
+		}
+		c.AdminPassword, c.AdminPasswordVar, c.AdminPasswordBoth = pw, EnvAdminPassword, old != ""
+	case old != "":
+		c.AdminPassword, c.AdminPasswordVar = old, EnvAdminPasswordOld
+	}
+	return nil
 }
 
 // envInt reads a whole number >= min; empty = def, a smaller number is raised to min.

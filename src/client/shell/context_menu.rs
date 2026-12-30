@@ -54,9 +54,26 @@ impl ClientContextMenuOverlay {
                 source_pane_id,
                 has_manual_label,
                 right_click_passthrough,
+                path,
                 ..
             } => {
-                let mut items = vec![item("Rename pane", Action::RenamePane)];
+                let mut items = Vec::new();
+                if let Some(path) = path {
+                    let folder = path.target.kind == crate::api::schema::PanePathKind::Dir;
+                    items.push(item(
+                        if folder {
+                            "Open folder in a new tab"
+                        } else {
+                            "Preview"
+                        },
+                        Action::PreviewPath,
+                    ));
+                    items.push(item("Copy path", Action::CopyPath));
+                    if path.local {
+                        items.push(item("Show in file manager", Action::RevealPath));
+                    }
+                }
+                items.push(item("Rename pane", Action::RenamePane));
                 if *has_manual_label {
                     items.push(item("Clear pane name", Action::ClearPaneName));
                 }
@@ -160,6 +177,7 @@ impl ClientShellState {
                 source_pane_id,
                 has_manual_label: pane.label.is_some(),
                 right_click_passthrough: pane.right_click_passthrough,
+                path: None,
             },
             x,
             y,
@@ -201,6 +219,30 @@ impl ClientShellState {
                 tab_id,
                 workspace_id,
             } => self.activate_tab_context_action(tab_id, workspace_id, action, outcome),
+            ClientContextMenuTarget::Pane {
+                pane_id,
+                path: Some(path),
+                ..
+            } if matches!(
+                action,
+                ClientContextMenuAction::PreviewPath
+                    | ClientContextMenuAction::CopyPath
+                    | ClientContextMenuAction::RevealPath
+            ) =>
+            {
+                match action {
+                    ClientContextMenuAction::PreviewPath => {
+                        self.preview_path(&pane_id, path.target, outcome)
+                    }
+                    ClientContextMenuAction::CopyPath => outcome.actions.push(
+                        ClientShellAction::ClipboardWrite(path.target.path.into_bytes()),
+                    ),
+                    _ => outcome
+                        .actions
+                        .push(ClientShellAction::RevealPath(path.target.path)),
+                }
+                outcome.repaint = true;
+            }
             ClientContextMenuTarget::Pane {
                 pane_id,
                 workspace_id,

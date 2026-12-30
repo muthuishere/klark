@@ -255,6 +255,15 @@ mod tests {
             actual.remove("pane.link.resolve").as_deref(),
             Some("f5e4a3e01453ae7b188f127ce951c12c20e0bebcc17cc364eeb6d1a01fd5bf81")
         );
+        // ADR 0017: clicked paths.
+        assert_eq!(
+            actual.remove("pane.path.resolve").as_deref(),
+            Some("5452755e7c13fb3027b5e3bac27ee83d8fb00e215dfb6943add09edb8bfb14b4")
+        );
+        assert_eq!(
+            actual.remove("pane.path.open").as_deref(),
+            Some("9a8dbce96fe6e44042c5c3ffbe1960d66cbb76bc9a966d3b9f5630d9e135775c")
+        );
         // ADR 0015 (A1): the feeds overlay's methods.
         for (method, digest) in [
             (

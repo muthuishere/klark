@@ -25,6 +25,7 @@ Usage: klark [options]
        klark hub <serve|connect|ls|use|rm|status|creds|stop-server>   (run a hub here, or connect to one)
        klark msg <whoami|ls|send|reply|log|name|login|status> ...
        klark feed <add|list|show|set|stop|start|leave|agent|batch|logs> ...
+       klark preview <path>[:line[:column]]   (read-only look at a file)
        klark channel set <stable|preview>
        klark machine <subcommand> ...
        klark server stop
@@ -104,7 +105,7 @@ usage: klark hub connect [--url http://host[:port]] [--as <name>] [<name>] [--ag
        klark hub ls | use <name> | rm <name> | status [<name>]
        klark hub serve [<name>] [--port 7470] [--lan] [--no-browser] [--json]
                                         a hub on this machine in one line (see `klark hub serve --help`)
-       klark hub open [<name>] | creds [<name>] | stop-server [<name>]
+       klark hub open [<name>] | creds [<name>] [--show | --reset] | stop-server [<name>]
        connect --url adds (or refreshes) a hub: approve this machine in the browser and the hub
        issues its token. With a <name>, connects to that saved hub; with nothing, the default.
        Saved in <config dir>/hubs.json (0600). --token / --token-stdin / KLARK_HUB_TOKEN skip the
@@ -240,6 +241,30 @@ usage: klark offer <path> [--pane <pane-id>] [--force] [--json]
   --pane defaults to KLARK_PANE_ID; the hub to KLARK_HUB_URL (or the default `klark hub` hub, or `klark msg login`);
   the token to KLARK_HUB_TOKEN (the machine token `klark expose` uses), else the default hub's.
   Credential-looking paths are refused unless --force. Files over 100 MB are refused.
+```
+
+## `klark preview`
+
+```text
+klark preview: look at a file without opening an editor (ADR 0017)
+
+usage:
+  klark preview <path>[:line[:column]]        text, code, Markdown or an image
+  klark preview --line <n> -- <path>          when the name itself ends in :<digits>
+
+keys:
+  arrows, j k, PgUp PgDn, space, g G, mouse wheel    scroll
+  left right, h l                                    scroll sideways
+  /text Enter, n, N                                  search
+  r                 show in the file manager (with --local)
+  o                 open with the default app (with --local; never for programs or scripts)
+  q, Esc            close
+
+options:
+  --local           the person looking is on this machine: offer r and o
+  --line <n>        start at this line
+
+Files over 10 MB, images over 40 megapixels and files that look like credentials are not shown.
 ```
 
 ## `klark transcript`

@@ -19,6 +19,8 @@ func (a *App) mountAPI(mux *http.ServeMux) {
 	user := func(f http.HandlerFunc) http.Handler { return auth.CSRF(a.Auth.Require(false, f)) }
 	admin := func(f http.HandlerFunc) http.Handler { return auth.CSRF(a.Auth.Require(true, f)) }
 
+	mux.Handle("GET /api/account", user(a.getAccount))
+	mux.Handle("PUT /api/account", user(a.putAccount))
 	mux.Handle("GET /api/machines", user(a.listMachines))
 	mux.Handle("GET /api/machines/{id}/tree", user(a.getTree))
 	mux.Handle("POST /api/machines/{id}/call", user(a.postCall))

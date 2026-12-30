@@ -29,8 +29,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ask();
     return () => { live = false; clearTimeout(retry); };
   }, []);
-  // Any later 401 (cookie expired) drops the user back to the login page.
-  useEffect(() => onUnauthorized(() => { clearChatCache(); setMe(null); }), []);
+  // Any later 401 (cookie expired) drops the user back to the login page. It asks once more first: a
+  // request that was on its way while the password or username was saved still carried the old cookie.
+  useEffect(() => onUnauthorized(() => {
+    const out = () => { clearChatCache(); setMe(null); };
+    getMe().then(setMe).catch(out);
+  }), []);
 
   const signOut = useCallback(async () => { try { await apiLogout(); } finally { clearChatCache(); setMe(null); } }, []);
   const value = useMemo(() => ({ me, loading, error, setMe, signOut }), [me, loading, error, signOut]);

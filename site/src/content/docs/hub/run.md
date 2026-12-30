@@ -21,23 +21,20 @@ klark hub serve
 ```
 
 ```text
-  klark hub  · local · 0.13.5 ·  installing
+  klark hub  · local · x.y.z ·  installing
 
-  ✓ Hub binary     klarkhub 0.13.5 downloaded, checksum ok
-  ✓ Credentials    admin password and this machine's token created
+  ✓ Hub binary     klarkhub x.y.z downloaded, checksum ok
+  ✓ Credentials    account sam and this machine's token created
   ✓ Supervised     klark hook klarkhub-local, restarts on failure
   ✓ Started        healthy in 1 s
-  ✓ Admin          sign-in verified
+  ✓ Account        sign-in verified
   ✓ This machine   linked, no approval needed
 
-  ╭─────────────────────────────────────────────╮
-  │  Open      http://127.0.0.1:7470            │
-  │  Sign in   admin                            │
-  │  Password  xxxxx-xxxxx-xxxxx-xxxxx-xxxxx    │
-  ╰─────────────────────────────────────────────╯
-  later: klark hub open  ·  klark hub creds
+  Open      http://127.0.0.1:7470
+  Sign in   sam
+  Password  saved · klark hub creds local
 
-  opening your browser, signed in as admin
+  opening your browser, signed in as sam
 ```
 
 - **Light by design.** klark does not carry the hub. The first run downloads the `klarkhub` for
@@ -48,16 +45,36 @@ klark hub serve
   starts again with klark's hooks, the same on every platform. See
   [hooks](https://github.com/muthuishere/klark/blob/master/docs/hooks.md). If the hooks supervisor
   was not running, `serve` starts it, and it starts every hook in `config.toml`.
-- **Credentials.** The first run makes a random admin password and passes it to the hub once; the
-  hub keeps it (hashed) in its own SQLite, so a password you change in the hub stays changed. The
-  password is printed when stdout is a terminal. Piped, with `--json`, or in an agent's non-terminal
-  shell, `serve` and `klark hub creds` print a hint instead of the value. A copy is in
-  `~/.klark/hubs/local/credentials.json` (0600 on macOS and Linux; on Windows it is in your user
-  profile). This machine's token goes straight into `hubs.json`, so the machine is linked with no
-  approval step.
+- **Your account.** The account is your OS username (reduced to letters, digits and `. _ @ -`;
+  `admin` if nothing is left) with a random password. Neither `serve` nor `creds` puts the password on
+  screen by itself:
+  - `klark hub creds [name]` prints the username and the file's path and copies the password to the clipboard;
+  - `klark hub creds [name] --show` prints it, only when stdout is a terminal.
+
+  It is kept in `~/.klark/hubs/local/credentials.json` (0600 on macOS and Linux; on Windows it is in your
+  user profile). That is the first-run password: after you change it on the hub's **Account settings** page,
+  the file does not know the new one.
+  Forgotten it? On the hub's own machine, `klark hub creds [name] --reset` asks, sets a new random password,
+  ends your other sessions, saves it to the file and copies it (`--yes` skips the question, and is needed
+  without a terminal). The hub can keep running. It works only for a hub that `serve` installed. This machine's token goes straight into `hubs.json`, so the machine
+  is linked with no approval step. A hub made by an earlier klark keeps its `admin` account.
+- **Your own username or password.** On the first run of a new hub each of `KLARKHUB_ADMIN_USER` and
+  `KLARKHUB_ADMIN_PASSWORD` is taken, in this order, from the environment, then from
+  [sec](https://github.com/muthuishere/sec) if it is on `PATH` and holds that name, then from the default above.
+  With sec, klark never holds the password: `sec run` hands it to the step that creates the account.
+
+  ```sh
+  KLARKHUB_ADMIN_USER=sam klark hub serve          # your choice of username
+  sec ls                                           # if it lists KLARKHUB_ADMIN_PASSWORD, serve uses it
+  ```
+
+  A password from the environment or sec is not written to any file, and `klark hub creds` says where it
+  lives. It must be 8 to 72 characters. If sec is installed but locked or fails, `serve` stops and says so.
+  The two variables only create the account: a later `serve` ignores them, says so, and keeps what you set on
+  the settings page.
 - **Signed in for you.** `serve` (on a terminal) and `klark hub open [name]` write a one-time code
   to `data/login-once` (0600, valid 60 s) and open `/login/once?code=…`. The hub checks the code
-  against that file in constant time, signs the browser in as admin, deletes the file and redirects
+  against that file in constant time, signs the browser in as your account, deletes the file and redirects
   to `/`. A second use, a wrong code or an expired one gets a 403. Only someone who can write the
   hub's data folder can use it, also with `--lan`.
 - **Later runs.** `klark hub serve` prints one line and changes nothing. After `klark update` it
@@ -88,10 +105,22 @@ CI publishes a multi-arch image (linux/amd64 and linux/arm64) to GitHub's regist
 
 ```sh
 docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data \
-  -e HUB_ADMIN_PASSWORD='a long password' \
+  -e KLARKHUB_ADMIN_USER=sam -e KLARKHUB_ADMIN_PASSWORD='a long password' \
   ghcr.io/muthuishere/klarkhub:latest
 curl http://localhost:7470/healthz        # "ok"
 ```
+
+To keep the password out of your shell history, let sec pass it through:
+
+```sh
+sec run KLARKHUB_ADMIN_PASSWORD -- docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data \
+  -e KLARKHUB_ADMIN_PASSWORD ghcr.io/muthuishere/klarkhub:latest
+```
+
+:::caution
+`KLARKHUB_ADMIN_USER` and `KLARKHUB_ADMIN_PASSWORD` need a klarkhub newer than 0.14.0. An older image ignores them
+and starts with `admin` / `adminadmin`: set `HUB_ADMIN_PASSWORD` there.
+:::
 
 Or build it yourself from `hub-go/Dockerfile`:
 
@@ -103,13 +132,14 @@ docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data klarkhub
 The image is distroless and runs as non-root, sets `HUB_ADDR=:7470` and `HUB_DATA_DIR=/data`,
 declares `VOLUME /data`, and exposes 7470. Keep `/data` on a volume.
 
-Open `http://localhost:7470` and [sign in as admin](/hub/sign-in/) with `adminadmin`, or the value
-of `HUB_ADMIN_PASSWORD`.
+Open `http://localhost:7470` and [sign in](/hub/sign-in/). With nothing set the account is `admin` /
+`adminadmin`: set `KLARKHUB_ADMIN_PASSWORD`, or change it on the Account settings page.
 
 ### Docker Compose
 
 `hub-go/docker-compose.yml` builds the image and keeps `/data` in a named volume. It sets
-`HUB_ADMIN_PASSWORD` (change it) and lists the other settings as comments.
+`KLARKHUB_ADMIN_PASSWORD` (change it, or pass your own with `sec run KLARKHUB_ADMIN_PASSWORD -- docker compose up -d`)
+and lists the other settings as comments.
 
 ```sh
 cd hub-go
@@ -125,7 +155,7 @@ cd .. && make build && ./bin/klarkhub
 ```
 
 The hub listens on `:7470`. Needs Go and Node. Data goes to `./data` unless `HUB_DATA_DIR` is set.
-With nothing configured only the built-in `admin` and `HUB_USERS` sign in.
+With nothing configured only the built-in account and `HUB_USERS` sign in.
 
 ### Use your LDAP or Active Directory
 
@@ -147,7 +177,8 @@ The full list is in [Hub configuration](/reference/hub-config/). The ones you re
 |---|---|
 | `HUB_ADDR` | the address to listen on (`:7470`) |
 | `HUB_DATA_DIR` | where state lives (`/data` in the image) |
-| `HUB_ADMIN_PASSWORD` | the built-in admin's password (default `adminadmin`; set it) |
+| `KLARKHUB_ADMIN_USER` | the built-in account's username when it is first created (default `admin`) |
+| `KLARKHUB_ADMIN_PASSWORD` | its password; wins on every start (default `adminadmin`; set it). `HUB_ADMIN_PASSWORD` is the older name |
 | `HUB_AUTH_MODE`, `HUB_LDAP_*` | sign-in; see [LDAP](/hub/ldap/) |
 | `HUB_PUBLIC_URL` | the address people open, used in the links `klark hub connect` prints |
 | `HUB_BASE_PATH` | mount prefix behind a reverse proxy, e.g. `/klark` |

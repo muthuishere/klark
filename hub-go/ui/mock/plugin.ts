@@ -85,6 +85,21 @@ export function mockApi(): Plugin {
         if (p === '/api/auth/logout') { res.setHeader('Set-Cookie', 'klark_session=; Path=/; Max-Age=0'); return json(res, 204); }
         if (!me) return json(res, 401, { error: 'sign in' });
         if (p === '/api/auth/me') return json(res, 200, me);
+        if (p === '/api/account') {
+          // bob is not an admin and the mock has ADFS on, so his username is fixed, as in the hub
+          const fixed = me.admin ? undefined : 'your username is fixed on this hub, because people also sign in through a directory or single sign-on';
+          const view = () => ({ username: me.username, displayName: me.displayName, source: me.admin ? 'builtin' : 'local', editable: true, usernameFixed: fixed, minPassword: 8 });
+          if (req.method !== 'PUT') return json(res, 200, view());
+          const b = JSON.parse((await body(req)) || '{}');
+          const name = String(b.username || me.username).trim();
+          if (name !== me.username && fixed) return json(res, 409, { error: fixed });
+          if ((name !== me.username || b.newPassword) && b.currentPassword !== 'pw') return json(res, 403, { error: 'the current password is wrong' });
+          if (users.some((x) => x !== me && x.username.toLowerCase() === name.toLowerCase())) return json(res, 409, { error: 'that username is taken' });
+          me.username = name;
+          me.displayName = String(b.displayName || me.displayName);
+          res.setHeader('Set-Cookie', `klark_session=ok:${me.username}; Path=/; HttpOnly; SameSite=Lax`);
+          return json(res, 200, view());
+        }
 
         let m: RegExpExecArray | null;
         if (p === '/api/machines') return json(res, 200, realNames().length ? [...machines, realMachine()] : machines);

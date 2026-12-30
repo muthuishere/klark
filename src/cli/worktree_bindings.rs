@@ -77,10 +77,29 @@ pub(crate) fn command() -> Command {
                         .help("Agent to start in the new worktree (default: the calling pane's agent kind)"),
                 )
                 .arg(
+                    clap::Arg::new("trust")
+                        .long("trust")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Answer the agent's folder trust prompt for this launch; the agent then trusts the whole repository"),
+                )
+                .arg(
                     clap::Arg::new("no_agent")
                         .long("no-agent")
                         .action(clap::ArgAction::SetTrue)
                         .help("Do not start an agent in the new worktree"),
+                )
+                .args(crate::cli::agent::task_args())
+                .arg(
+                    clap::Arg::new("name")
+                        .long("name")
+                        .value_name("NAME")
+                        .help("Name of the agent (default: from the workspace label)"),
+                )
+                .arg(
+                    clap::Arg::new("if_exists")
+                        .long("if-exists")
+                        .value_name("open|error")
+                        .help("Reuse the branch's existing checkout, or fail (default: open)"),
                 )
         })
         .mut_subcommand("open", |open| {

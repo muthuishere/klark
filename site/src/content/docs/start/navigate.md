@@ -115,6 +115,46 @@ copy_on_select = false
 Point at an `http` or `https` link and it is underlined. Click it to open it.
 `ctrl+click` works too.
 
+### Open paths
+
+File and folder paths that a pane prints work too. Point at one and, if it
+exists, it is underlined; click it to open it. Relative paths are read from the
+pane's current folder; `~`, `file://` links, quoted names with spaces,
+`path:12:5` and paths wrapped over several rows are understood.
+
+| what you click | what happens |
+|---|---|
+| text, code, Markdown | a read-only preview in a popup, at the line if one is given |
+| PNG, JPEG, WebP, GIF (first frame) | the picture in the popup; its size only, where pictures cannot be shown |
+| folder | a new tab in the workspace, in that folder |
+| anything else | its name, type and size |
+
+In the preview, scroll with the arrows, `PageUp`, `PageDown`, `j` `k`, `g` `G`
+or the wheel, search with `/` then `n` `N`, and close with `q` or `esc`. When you
+are at the pane's machine (not over SSH or `klark --remote`), `r` shows the file
+in the file manager and `o` opens it with the default app. `o` is offered only
+for documents, pictures and media, and for source files that open in an editor:
+never for programs, scripts, app bundles or files with the execute bit. Files
+over 10 MB, pictures over 40 megapixels and files that look like credentials are
+not shown.
+
+A path opens a third of a second after the click, so that a double-click can
+still select the word under it and open nothing; typing, scrolling or dragging
+in that moment calls the open off too.
+
+A drag that starts on a path selects text as usual. A program that uses the
+mouse itself (`vim`, `lazygit`) keeps its clicks: right-click the path there to
+preview it, copy it or show it in the file manager.
+
+To hand clicked paths to the system's default app instead, or to switch this off:
+
+```toml
+[terminal]
+path_clicks = "system"   # or "off"; the default is "preview"
+```
+
+The same preview works from a shell: `klark preview src/main.rs:40`.
+
 ## More mouse actions
 
 | do this | to |
@@ -124,6 +164,7 @@ Point at an `http` or `https` link and it is underlined. Click it to open it.
 | drag a tab | reorder it |
 | turn the wheel over the tabs | switch tabs |
 | right-click a tab or pane | rename, close, split, zoom |
+| right-click a path in a pane | preview, copy path, show in file manager |
 
 A program that uses the mouse itself receives clicks inside its pane. To let your
 terminal handle the mouse instead, set `mouse_capture = false` under `[ui]`.

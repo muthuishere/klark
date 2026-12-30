@@ -151,6 +151,17 @@ fn agent_projection_raw_vectors_and_start_defaults() {
 }
 
 #[test]
+fn agent_start_trust_is_only_the_exact_flag() {
+    assert_eq!(
+        params(&["start", "name", "--kind=codex", "--pane=1", "--trust"]),
+        serde_json::json!({"name":"name", "kind":"codex", "pane_id":"1", "trust":true})
+    );
+    for other in ["--trust-repository", "--trus"] {
+        assert!(parse(&["start", "name", "--kind=codex", "--pane=1", other]).is_err());
+    }
+}
+
+#[test]
 fn agent_get_accepts_json_as_a_no_op() {
     assert_eq!(params(&["get", "opaque", "--json"]), params(&["get", "opaque"]));
 }
@@ -216,4 +227,24 @@ fn agent_projection_clap_relations_and_help_before_transport() {
             leaf.get_name()
         );
     }
+}
+
+#[test]
+fn agent_start_takes_a_task_from_one_source() {
+    let start = |extra: &[&str]| {
+        let mut args = vec!["start", "name", "--kind", "codex", "--pane", "1"];
+        args.extend_from_slice(extra);
+        parse(&args)
+    };
+    let Ok(Operation::Start(params)) = start(&["--prompt", "--do it\n"]) else {
+        panic!("start")
+    };
+    assert_eq!(params.prompt.as_deref(), Some("--do it"));
+    assert!(start(&["--prompt", "a", "--prompt-file", "b"]).is_err());
+    assert!(start(&["--prompt", ""]).is_err());
+    // After `--` they are the agent's own arguments.
+    let Ok(Operation::Start(params)) = start(&["--", "--prompt", "a"]) else {
+        panic!("start")
+    };
+    assert_eq!(params.prompt, None);
 }

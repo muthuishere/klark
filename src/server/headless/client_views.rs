@@ -236,7 +236,9 @@ impl HeadlessServer {
                 | Method::TabCreate(_)
                 | Method::WorkspaceClose(_)
                 | Method::WorkspaceCreate(_)
+                | Method::WorkspaceCreateInNewFolder(_)
                 | Method::WorktreeCreate(_)
+                | Method::WorktreeEnsure(_)
                 | Method::WorktreeOpen(_)
                 | Method::WorktreeRemove(_)
         )
@@ -259,6 +261,8 @@ impl HeadlessServer {
                 | Method::PaneInputSet(_)
                 | Method::PaneLinkActivate(_)
                 | Method::PaneLinkResolve(_)
+                | Method::PanePathResolve(_)
+                | Method::PanePathOpen(_)
                 | Method::PaneRename(_)
                 | Method::PaneResize(_)
                 | Method::PaneScroll(_)
@@ -273,11 +277,13 @@ impl HeadlessServer {
                 | Method::TabRename(_)
                 | Method::WorkspaceClose(_)
                 | Method::WorkspaceCreate(_)
+                | Method::WorkspaceCreateInNewFolder(_)
                 | Method::WorkspaceFocus(_)
                 | Method::WorkspaceMove(_)
                 | Method::WorkspaceMoveBlock(_)
                 | Method::WorkspaceRename(_)
                 | Method::WorktreeCreate(_)
+                | Method::WorktreeEnsure(_)
                 | Method::WorktreeOpen(_)
                 | Method::WorktreeRemove(_)
         )
@@ -304,8 +310,10 @@ impl HeadlessServer {
                 | Method::TabFocus(_)
                 | Method::WorkspaceClose(_)
                 | Method::WorkspaceCreate(_)
+                | Method::WorkspaceCreateInNewFolder(_)
                 | Method::WorkspaceFocus(_)
                 | Method::WorktreeCreate(_)
+                | Method::WorktreeEnsure(_)
                 | Method::WorktreeOpen(_)
                 | Method::WorktreeRemove(_)
         )
@@ -851,6 +859,7 @@ impl HeadlessServer {
         };
         let create_focus_requested = match &msg.request.method {
             api::schema::Method::WorkspaceCreate(params) => params.focus,
+            api::schema::Method::WorkspaceCreateInNewFolder(params) => params.focus,
             api::schema::Method::TabCreate(params) => params.focus,
             _ => false,
         };

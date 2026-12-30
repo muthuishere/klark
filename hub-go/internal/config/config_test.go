@@ -91,3 +91,19 @@ func TestStatsAndStorageEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminVariables(t *testing.T) {
+	c, err := FromEnv(env(map[string]string{"HUB_ADMIN_PASSWORD": "old"}))
+	if err != nil || c.AdminPassword != "old" || c.AdminPasswordVar != EnvAdminPasswordOld || c.AdminPasswordBoth {
+		t.Fatalf("the older name keeps working, as before: %v", err)
+	}
+	c, err = FromEnv(env(map[string]string{"HUB_ADMIN_PASSWORD": "old-password", "KLARKHUB_ADMIN_PASSWORD": "new-password", "KLARKHUB_ADMIN_USER": "pat"}))
+	if err != nil || c.AdminPassword != "new-password" || c.AdminPasswordVar != EnvAdminPassword || !c.AdminPasswordBoth || c.AdminUser != "pat" {
+		t.Fatalf("KLARKHUB_ADMIN_PASSWORD wins: %v", err)
+	}
+	for _, bad := range []map[string]string{{"KLARKHUB_ADMIN_PASSWORD": "short"}, {"KLARKHUB_ADMIN_USER": "-x"}} {
+		if _, err := FromEnv(env(bad)); err == nil {
+			t.Errorf("accepted %d", len(bad))
+		}
+	}
+}

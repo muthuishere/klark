@@ -21,6 +21,7 @@ use crate::app::App;
 #[cfg(test)]
 use crate::app::Mode;
 use crate::layout::{find_in_direction, NavDirection, PaneId};
+use crate::pane::HeldInput;
 
 use super::super::api_helpers::{
     detect_state_from_api, encode_api_keys, normalize_metadata_source, normalize_metadata_tokens,
@@ -540,6 +541,11 @@ impl App {
         let shell_pid = runtime.child_pid();
         let foreground_job = shell_pid.and_then(crate::detect::foreground_job);
         let foreground_process_group_id = foreground_job.as_ref().map(|job| job.process_group_id);
+        let shell_at_prompt = shell_at_prompt(
+            runtime.pty_canonical_input(),
+            shell_pid,
+            foreground_process_group_id,
+        );
         let foreground_processes = foreground_job
             .map(|job| {
                 job.processes
@@ -565,6 +571,7 @@ impl App {
                     shell_pid,
                     foreground_process_group_id,
                     tty: None,
+                    shell_at_prompt,
                     foreground_processes,
                 },
             },
@@ -1920,6 +1927,11 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
+        match runtime.hold_input(|| HeldInput::ApiText(params.text.clone())) {
+            Ok(true) => return encode_success(id, ResponseResult::Ok {}),
+            Ok(false) => {}
+            Err(err) => return encode_error(id, "pane_send_failed", err.to_string()),
+        }
         if let Err(err) = runtime.try_send_bytes(Bytes::copy_from_slice(params.text.as_bytes())) {
             return encode_error(id, "pane_send_failed", err.to_string());
         }
@@ -1939,11 +1951,27 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
-        let bytes = match super::super::api_helpers::encode_api_input(
-            runtime,
-            &params.text,
-            &params.keys,
-        ) {
+        let (mut text, mut keys) = (params.text.clone(), params.keys.clone());
+        // Refuse unknown keys before holding anything.
+        if let Err(key) = encode_api_keys(runtime, &keys) {
+            return encode_error(id, "invalid_key", format!("unsupported key {key}"));
+        }
+        if !text.is_empty() {
+            match runtime.hold_input(|| HeldInput::ApiPaste(text.clone())) {
+                Ok(true) => text.clear(),
+                Ok(false) => {}
+                Err(err) => return encode_error(id, "pane_send_failed", err.to_string()),
+            }
+        }
+        match hold_api_keys(runtime, &keys) {
+            Ok(unheld) => keys = unheld,
+            Err(err) => return encode_error(id, "pane_send_failed", err.to_string()),
+        }
+        if text.is_empty() && keys.is_empty() && !(params.text.is_empty() && params.keys.is_empty())
+        {
+            return encode_success(id, ResponseResult::Ok {});
+        }
+        let bytes = match super::super::api_helpers::encode_api_input(runtime, &text, &keys) {
             Ok(bytes) => bytes,
             Err(key) => return encode_error(id, "invalid_key", format!("unsupported key {key}")),
         };
@@ -1955,8 +1983,8 @@ impl App {
         }
         {
             let mut draft = runtime.input_draft();
-            draft.note_programmatic_text(&params.text);
-            draft.note_programmatic_keys(&params.keys);
+            draft.note_programmatic_text(&text);
+            draft.note_programmatic_keys(&keys);
         }
 
         encode_success(id, ResponseResult::Ok {})
@@ -2054,7 +2082,14 @@ impl App {
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
-        let encoded_keys = match encode_api_keys(runtime, &params.keys) {
+        if let Err(key) = encode_api_keys(runtime, &params.keys) {
+            return encode_error(id, "invalid_key", format!("unsupported key {key}"));
+        }
+        let keys = match hold_api_keys(runtime, &params.keys) {
+            Ok(unheld) => unheld,
+            Err(err) => return encode_error(id, "pane_send_failed", err.to_string()),
+        };
+        let encoded_keys = match encode_api_keys(runtime, &keys) {
             Ok(encoded_keys) => encoded_keys,
             Err(key) => return encode_error(id, "invalid_key", format!("unsupported key {key}")),
         };
@@ -2063,10 +2098,25 @@ impl App {
                 return encode_error(id, "pane_send_failed", err.to_string());
             }
         }
-        runtime.input_draft().note_programmatic_keys(&params.keys);
+        runtime.input_draft().note_programmatic_keys(&keys);
 
         encode_success(id, ResponseResult::Ok {})
     }
+}
+
+/// Holds the keys an agent starting in this pane cannot take yet and returns
+/// those to write now.
+pub(super) fn hold_api_keys(
+    runtime: &crate::terminal::TerminalRuntime,
+    keys: &[String],
+) -> Result<Vec<String>, tokio::sync::mpsc::error::TrySendError<Bytes>> {
+    let mut now = Vec::new();
+    for key in keys {
+        if !runtime.hold_input(|| HeldInput::ApiKey(key.clone()))? {
+            now.push(key.clone());
+        }
+    }
+    Ok(now)
 }
 
 fn normalize_presentation_text(value: Option<String>) -> Option<String> {
@@ -2324,6 +2374,16 @@ fn split_path_id(idx: usize, path: &[bool]) -> String {
     format!("split_{idx}_{path}")
 }
 
+/// The `shell_at_prompt` fact of `pane.process_info`; `None` when the terminal
+/// mode or either process is unknown.
+fn shell_at_prompt(
+    canonical_input: Option<bool>,
+    shell_pid: Option<u32>,
+    foreground_process_group_id: Option<u32>,
+) -> Option<bool> {
+    Some(!canonical_input? && shell_pid? == foreground_process_group_id?)
+}
+
 fn invalid_agent(id: String) -> String {
     encode_error(id, "invalid_agent", "agent label must not be empty")
 }
@@ -2334,6 +2394,22 @@ fn validate_optional_resume_argv(argv: Option<&[String]>) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shell_at_prompt_needs_line_editor_mode_and_a_foreground_shell() {
+        use super::shell_at_prompt;
+        assert_eq!(shell_at_prompt(Some(false), Some(10), Some(10)), Some(true));
+        // rc files still running
+        assert_eq!(shell_at_prompt(Some(true), Some(10), Some(10)), Some(false));
+        // a full-screen program owns the terminal
+        assert_eq!(
+            shell_at_prompt(Some(false), Some(10), Some(20)),
+            Some(false)
+        );
+        assert_eq!(shell_at_prompt(None, Some(10), Some(10)), None);
+        assert_eq!(shell_at_prompt(Some(false), None, Some(10)), None);
+        assert_eq!(shell_at_prompt(Some(false), Some(10), None), None);
+    }
+
     use super::*;
     use crate::{
         api::schema::{ErrorResponse, SplitDirection, SuccessResponse},

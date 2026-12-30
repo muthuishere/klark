@@ -48,6 +48,7 @@ export function AppSidebar() {
               ))}
             </div>
             <button type="button" className="menu-item" onClick={openShortcutHelp}>Keyboard shortcuts</button>
+            <Link to="/settings/account">Account settings</Link>
             <Link to="/messages">Messages</Link>
             {me?.admin && <><Link to="/admin/users">Users</Link><Link to="/admin/directory">Sign-in directory</Link><Link to="/admin/machines">Machines</Link></>}
             <button type="button" className="menu-item" onClick={() => void signOut()}>Sign out</button>
