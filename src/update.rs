@@ -30,7 +30,7 @@ const KLARK_UPDATE_COMMAND: &str = "klark update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade klark";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade klark";
 const NIX_UPDATE_COMMAND: &str = "update through Nix";
-const NPM_UPDATE_COMMAND: &str = "npm i -g klark@latest";
+const NPM_UPDATE_COMMAND: &str = "npm i -g @muthuishere/klark@latest";
 const MISE_INSTALLS_DIR_ENV: &str = "MISE_INSTALLS_DIR";
 const FAKE_UPDATE_VERSION_ENV: &str = "KLARK_FAKE_UPDATE_VERSION";
 const FAKE_UPDATE_NOTES_VERSION_ENV: &str = "KLARK_FAKE_UPDATE_NOTES_VERSION";
@@ -1886,7 +1886,7 @@ pub(crate) fn update_install_instruction(install_command: &str) -> String {
             "detach, update through Nix, then run Klark again to reconnect".to_string()
         }
         NPM_UPDATE_COMMAND => {
-            "detach, run `npm i -g klark@latest`, then run Klark again to reconnect".to_string()
+            "detach, run `npm i -g @muthuishere/klark@latest`, then run Klark again to reconnect".to_string()
         }
         command => format!("detach, run `{command}`, then run Klark again to reconnect"),
     }
@@ -1941,7 +1941,7 @@ pub(crate) fn package_manager_channel_update_guidance_for_current_install() -> O
     } else if is_nix_managed_install() {
         Some("Update through Nix to update Nix-managed Klark installs.")
     } else if is_npm_managed_install() {
-        Some("Use `npm i -g klark@latest` to update npm installs.")
+        Some("Use `npm i -g @muthuishere/klark@latest` to update npm installs.")
     } else {
         None
     }
@@ -1960,7 +1960,7 @@ fn preview_channel_rejection_for_exe_path(path: &Path) -> Option<&'static str> {
         Some("preview channel is only available for direct Klark installs; Nix installs update through Nix")
     } else if is_npm_managed_exe_path_following_links(path) {
         Some(
-            "preview channel is only available for direct Klark installs; npm installs update through `npm i -g klark@latest`",
+            "preview channel is only available for direct Klark installs; npm installs update through `npm i -g @muthuishere/klark@latest`",
         )
     } else {
         None
@@ -2082,8 +2082,8 @@ fn paths_match(left: &Path, right: &Path) -> bool {
 }
 
 /// An npm install (global or local): the binary is a package's `bin/klark` (`bin\klark.exe` on
-/// Windows) inside a `node_modules` directory, either the main `klark` package (after its
-/// postinstall) or a platform package `@muthuishere/klark-<os>-<cpu>`. pnpm's nested layout ends
+/// Windows) inside a `node_modules` directory, either the main package `@muthuishere/klark` (after its
+/// first run; or an unscoped `klark`) or a platform package `@muthuishere/klark-<os>-<cpu>`. pnpm's nested layout ends
 /// the same way. The path is split on both separators so a Windows path is recognised on any
 /// host; `klark.exe` is matched case-insensitively.
 fn is_npm_managed_exe_path(path: &Path) -> bool {
@@ -2098,13 +2098,13 @@ fn is_npm_managed_exe_path(path: &Path) -> bool {
     {
         return false;
     }
-    if *package == "klark" {
+    if *package == "klark" && *scope_or_package == "node_modules" {
         // .../node_modules/klark/bin/klark: the arguments are shifted one place left.
-        return *scope_or_package == "node_modules";
+        return true;
     }
     *node_modules == "node_modules"
         && *scope_or_package == "@muthuishere"
-        && package.starts_with("klark-")
+        && (*package == "klark" || package.starts_with("klark-"))
 }
 
 fn is_homebrew_managed_exe_path(path: &Path) -> bool {
@@ -3372,6 +3372,8 @@ mod tests {
     #[test]
     fn npm_global_and_local_package_paths_are_detected() {
         for path in [
+            "/usr/local/lib/node_modules/@muthuishere/klark/bin/klark",
+            "/proj/node_modules/.pnpm/@muthuishere+klark@0.15.3/node_modules/@muthuishere/klark/bin/klark",
             "/usr/local/lib/node_modules/klark/bin/klark",
             "/usr/local/lib/node_modules/@muthuishere/klark-darwin-arm64/bin/klark",
             "/home/me/.nvm/versions/node/v24/lib/node_modules/@muthuishere/klark-linux-x64/bin/klark",
@@ -3417,6 +3419,8 @@ mod tests {
     fn non_npm_paths_are_not_detected() {
         for path in [
             "/home/me/.local/bin/klark",
+            "/proj/node_modules/@other/klark/bin/klark",
+            "/home/me/@muthuishere/klark/bin/klark",
             "/proj/node_modules_backup/klark/bin/klark",
             "/proj/my_node_modules/klark/bin/klark",
             "/proj/node_modules/other/bin/klark",
@@ -3439,7 +3443,7 @@ mod tests {
             .is_some_and(|message| message.contains("npm")));
         assert_eq!(
             update_install_instruction(NPM_UPDATE_COMMAND),
-            "detach, run `npm i -g klark@latest`, then run Klark again to reconnect"
+            "detach, run `npm i -g @muthuishere/klark@latest`, then run Klark again to reconnect"
         );
     }
 

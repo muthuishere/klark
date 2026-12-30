@@ -38,11 +38,11 @@ Options, set before the command:
 
 | setting | meaning | default |
 |---|---|---|
-| `KLARK_VERSION=v0.9.5.4` | install that release | the latest |
+| `KLARK_VERSION=v0.15.2` | install that release | the latest |
 | `INSTALL_DIR=/usr/local/bin` | where to put klark | `~/.local/bin`; on Windows `%LOCALAPPDATA%\klark\bin` |
 
-macOS and Linux: `curl -fsSL https://muthuishere.github.io/klark/install.sh | KLARK_VERSION=v0.9.5.4 sh`.
-Windows: run `set KLARK_VERSION=v0.9.5.4` (and `set INSTALL_DIR=C:\tools` if you want) on their own lines first, then the command above.
+macOS and Linux: `curl -fsSL https://muthuishere.github.io/klark/install.sh | KLARK_VERSION=v0.15.2 sh`.
+Windows: run `set KLARK_VERSION=v0.15.2` (and `set INSTALL_DIR=C:\tools` if you want) on their own lines first, then the command above.
 
 Prefer to read a script before you run it? It is plain text:
 [install.sh](https://muthuishere.github.io/klark/install.sh) and
@@ -54,13 +54,15 @@ Prefer to read a script before you run it? It is plain text:
 macOS, Linux and Windows, with Node 16 or later:
 
 ```sh
-npm i -g klark       # or run it once: npx klark
+npm i -g @muthuishere/klark       # or run it once: npx @muthuishere/klark
 ```
 
-The `klark` package installs the native binary for your machine from an optional dependency
+The `@muthuishere/klark` package installs the native binary for your machine from an optional dependency
 (`@muthuishere/klark-<os>-<cpu>`), so do not install with `--no-optional`. On macOS and Linux a
-small Node launcher swaps itself for the native binary on its first run, so later calls skip Node's startup (only where that folder isn't writable does each call go through Node). The package has no install script, so npm shows no allow-scripts warning. Update with `npm i -g klark@latest`: `klark update` does not change an
+small Node launcher swaps itself for the native binary on its first run, so later calls skip Node's startup (only where that folder isn't writable does each call go through Node). The package has no install script, so npm shows no allow-scripts warning. Update with `npm i -g @muthuishere/klark@latest`: `klark update` does not change an
 npm install.
+
+The name is `@muthuishere/klark`, not `klark`: npm does not allow the short name. The command is `klark`.
 
 On Windows the package `@muthuishere/klark-win32-x64` carries `klark.exe` with Microsoft's modern ConPTY folder
 beside it (the same files as the `klark-windows-x86_64.zip` release asset), and works on x64 and on Windows on ARM.
@@ -92,8 +94,9 @@ klark --version
 
 On Windows, download `klark-windows-x86_64.exe` from the release page and rename it `klark.exe`.
 
-On macOS the binary is not signed. If macOS refuses to open it, clear the download flag:
-`xattr -d com.apple.quarantine ~/.local/bin/klark`.
+The macOS binaries are signed and notarized by Apple.
+
+The Linux binaries need glibc (Ubuntu 22.04, Debian 12 or newer); Alpine (musl) is not supported.
 
 ## Update
 

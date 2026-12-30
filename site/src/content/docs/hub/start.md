@@ -31,6 +31,7 @@ again after `klark update` to upgrade the hub.
 | reach it from your phone or another computer on your network | `klark hub serve --lan` |
 
 `--lan` uses plain HTTP, so use it only on a network you trust. Details: [Run the hub](/hub/run/).
+Away from home, or as an app on your phone: [Reach it from anywhere](/hub/anywhere/).
 
 ## On a server
 

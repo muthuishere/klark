@@ -1,5 +1,5 @@
 {
-  "name": "klark",
+  "name": "@muthuishere/klark",
   "version": "__VERSION__",
   "description": "Klark: a terminal multiplexer for coding agents. Installs the native klark binary for your platform.",
   "license": "Apache-2.0",
