@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.3
 
 ### Fixed
 - npm: the package is @muthuishere/klark (`npm i -g @muthuishere/klark`), because npm refuses the name `klark`. The command stays `klark`. klark recognises this install and leaves updating it to npm.
