@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth';
+import { Logo } from '../components/Logo';
 import { getProviders, login } from '../lib/api';
 import { url } from '../lib/base';
 import type { Providers } from '../lib/types';
@@ -50,6 +51,7 @@ export function Login() {
 
   return (
     <main className="login">
+      <Logo className="login-logo" />
       <h1>Sign in to klark</h1>
       {urlErr && <p className="error" role="alert">{urlErr}</p>}
       {showStatic && (

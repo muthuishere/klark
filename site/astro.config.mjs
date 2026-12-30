@@ -18,6 +18,11 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'klark',
+			logo: {
+				light: '../assets/klark-wordmark.svg',
+				dark: '../assets/klark-wordmark-dark.svg',
+				replacesTitle: true,
+			},
 			components: { SiteTitle: './src/components/SiteTitle.astro' },
 			// Open in the light Paper theme (the hub's default) unless the visitor chose one.
 			head: [

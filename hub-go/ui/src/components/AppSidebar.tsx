@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { url } from '../lib/base';
 import { currentTheme, setTheme, THEMES, writeStore } from '../lib/theme';
 import { useMachines } from '../shell';
+import { Logo } from './Logo';
 import { Menu } from './Menu';
 import { openShortcutHelp } from '../lib/shortcuts';
 
@@ -34,7 +35,7 @@ export function AppSidebar() {
         empty={<p className="empty pad">No machines are linked yet. On a machine, run <code>klark hub connect</code>.</p>}
         notice={error && <p className="error pad" role="alert">{error} {items.length > 0 ? 'This list may be out of date.' : ''} Trying again…</p>}
         header={<>
-          <Link className="brand" to="/" onClick={closeDrawer}><span className="brand-text">klark</span></Link>
+          <Link className="brand" to="/" onClick={closeDrawer}><Logo /></Link>
           <button type="button" className="icon side-x" aria-label="Close sidebar" title="Close sidebar" onClick={() => { document.documentElement.classList.add('side-closed'); writeStore('side', 'closed'); }}><IconSidebar /></button>
         </>}
         footer={<>
