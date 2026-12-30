@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 ### Added
 - Clicking a file or folder path printed in a pane opens it: text, code and Markdown in a read-only popup (at the line of `path:12`), PNG, JPEG, WebP and GIF pictures in the same popup, a folder in a new tab, anything else with its name, type and size. The pane's right-click menu on a path previews it, copies it and shows it in the file manager. `terminal.path_clicks` is `preview` (default), `system` or `off`. New `klark preview <path>[:line]`; new API methods `pane.path.resolve` and `pane.path.open` (ADR 0017).
