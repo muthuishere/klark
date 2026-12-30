@@ -42,6 +42,35 @@ klark config check
 Start hooks run once, when the first klark server starts. They keep running while
 any session runs, and stop a few seconds after the last server stops.
 
+## Example: a page for what your agents make
+
+One hook can serve every web page your agents make, at one address that stays up:
+
+```toml
+[[hooks.start]]
+name = "preview"
+run = '''
+mkdir -p ~/.klark/previews && cd ~/.klark/previews || exit 1
+(while :; do
+  find . -mindepth 1 -maxdepth 1 | while IFS= read -r d; do
+    [ -n "$(find "$d" -ctime -7 | head -n 1)" ] || rm -rf "$d"
+  done
+  sleep 86400
+done) &
+exec python3 -u -m http.server 7480 --bind 127.0.0.1
+'''
+```
+
+```sh
+klark hooks start preview
+```
+
+Then say "show me a preview" to an agent. It copies the page to
+`~/.klark/previews/<name>/` and gives you `http://127.0.0.1:7480/<name>/`.
+<http://127.0.0.1:7480/> lists them all. Only this machine can open the pages, and
+a preview not changed for a week is deleted, so agents put copies there. It needs
+`python3`, and macOS or Linux.
+
 ## Add a stop hook
 
 ```toml

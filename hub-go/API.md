@@ -13,7 +13,7 @@ This file is what the server does today; the tests in `internal/app` pin it.
 | `HUB_PUBLIC_URL` | public origin (`https://host`, no path) used for OIDC redirects; else derived from the request (`X-Forwarded-*`) |
 | `HUB_DATA_DIR` | `hub.db` (SQLite) and `session.key`, default `data` |
 | `HUB_MACHINES` | `name=<sha256 of token>[,fleet*=<sha256>]` machines accepted without admin UI |
-| `HUB_USERS` | `alice=<bcrypt or sha256:hex>[:admin],bob=...` |
+| `HUB_USERS` | `alice=<bcrypt or sha256:hex>[:admin],bob=...`. An account taken out of the list is deleted on the next start |
 | `KLARKHUB_ADMIN_USER` | the username the built-in account is **created** with (default `admin`). Ignored once it exists: rename it on `/settings/account`. 1-64 of `A-Z a-z 0-9 . _ @ -`, starting with a letter or digit; anything else stops the start |
 | `KLARKHUB_ADMIN_PASSWORD` | the built-in account's password, 8 to 72 characters. When set it **wins on every start**, so the settings page refuses to change it. Without it a new account gets `adminadmin` |
 | `HUB_ADMIN_PASSWORD` | the older name of `KLARKHUB_ADMIN_PASSWORD`, still read (no length check). With both set `KLARKHUB_ADMIN_PASSWORD` wins and one log line says so (names only) |

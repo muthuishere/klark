@@ -75,6 +75,10 @@ another) under the fixed identifier `com.muthuishere.klark`, so macOS keeps a us
 Access, folders) across updates. An unsigned build loses them on every update
 ([docs/macos-permissions.md](macos-permissions.md)).
 
+**No free macOS machine at GitHub:** `scripts/release_from_mac.sh <X.Y.Z>` (first with `--dry-run`) builds, signs
+and notarizes both macOS binaries here, takes the other files from the tag's run, stops that run and publishes the
+release. It stops if a file is missing.
+
 **Windows (cross-built on the Mac):** one-time `cargo install xwin`, then
 `python3 scripts/windows_cross.py setup --accept-license` (downloads Microsoft's SDK to
 `~/.local/share/klark/windows-cross`) and `ln -sfn "$(xcrun --show-sdk-path)/usr" ~/.local/share/klark/windows-cross/usr`

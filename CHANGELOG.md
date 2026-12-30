@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Hub: an account taken out of `HUB_USERS` is deleted on the next start. It could still sign in before, and the Users page refused to delete it.
+
+### Added
+- The klark skill and the docs have a `preview` hook: one address, `http://127.0.0.1:7480/`, for the web pages agents make.
+
 ## 0.15.1
 
 ### Changed
