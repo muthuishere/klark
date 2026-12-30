@@ -116,12 +116,6 @@ h1, h2, h3, h4, h5, h6, .site-title {
 	border: 1px solid var(--sl-color-gray-5);
 }
 
-.hero img {
-	border-radius: 0.75rem;
-	border: 1px solid var(--sl-color-gray-5);
-	box-shadow: 0 20px 50px -24px rgb(30 35 41 / 0.35);
-}
-
 /* Screenshot pairs: desktop + phone side by side, stacked on narrow screens. */
 .shots {
 	display: grid;

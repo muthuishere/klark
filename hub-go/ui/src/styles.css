@@ -216,7 +216,7 @@ a.banner { animation: banner-away .4s ease 5s forwards; }
 
 .brand .tagline { display: block; font-size: .68rem; font-weight: 450; color: var(--muted, #888); letter-spacing: 0; margin-top: 1px; }
 .brand { display: inline-flex; align-items: center; gap: .5rem; }
-.brand .logo { height: 1.6rem; width: auto; max-width: 2.4rem; border-radius: 4px; }
+.brand .logo { height: 1.9rem; width: auto; display: block; }
 .brand .brand-text { display: block; }
 .ent-sub .kind { color: var(--fg); font-weight: 600; }
 
@@ -224,6 +224,7 @@ a.banner { animation: banner-away .4s ease 5s forwards; }
 .pane-app > .page { flex: 1; min-height: 0; overflow-y: auto; width: 100%; }
 .app.home .pane-app .page { display: none; }
 .login { padding: 0 16px; }
+.login-logo { width: 220px; max-width: 70%; height: auto; margin: 0 auto 8px; color: var(--fg); }
 .login h1 { font-size: 1.4rem; }
 .btn-link { display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); font-weight: 550; }
 .btn-link:hover { background: var(--hover); }
