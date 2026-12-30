@@ -49,6 +49,7 @@ ADFS or another OpenID Connect provider can be added as a sign-in button
 An admin manages accounts at **`/admin/users`**: add a user, reset a password,
 delete a user. `HUB_USERS` adds accounts from configuration:
 `alice=<bcrypt or sha256:hex>[:admin]`, hashed with `klarkhub hash-password`.
+Take an account out of the list and restart the hub to delete it.
 
 The mock directory (`mockldap`, opt-in) seeds `user1`/`user1pass` and
 `user2`/`user2pass`; `HUB_MOCK_USERS` seeds others. Use it for trials only.

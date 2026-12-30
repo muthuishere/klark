@@ -23,6 +23,7 @@ Klark runs coding agents in panes, grouped into workspaces and worktrees. Works 
 | **remove** a worktree (the branch stays) | `klark worktree list --cwd <repo>` → `open_workspace_id`, then `klark worktree remove --workspace <id>` |
 | run a command beside me | `klark pane split --current --direction right --cwd "$PWD" --no-focus` → `pane_id`, then `klark pane run <pane_id> "<cmd>"` |
 | show the person a file or picture | `klark preview <path>[:line]` in a pane beside you (`q` closes); they can also click any path you print |
+| show the person a web page you made (HTML, a built site) | if `klark hooks list` shows `preview`: copy it to `~/.klark/previews/<name>/` with an `index.html`, give them `http://127.0.0.1:7480/<name>/`; not listed: `panes.md`, Previews |
 | share this pane | `klark expose url` |
 
 Agent names: lowercase letters, digits, `-` and `_`, starting with a letter, at most 32. Workspace ids are in `klark workspace list`.

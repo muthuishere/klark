@@ -73,14 +73,16 @@ func New(st *store.Store, cfg config.Config, signer *Signer) *Service {
 		providers: map[string]*oidcProvider{}, dummy: d, Dial: DialLDAP}
 }
 
-// Seed makes the built-in account and the HUB_USERS accounts in hub.db. A password from the
-// environment always wins.
+// Seed makes the built-in account and the HUB_USERS accounts in hub.db, and deletes the accounts
+// that have left HUB_USERS: they could still sign in. A password from the environment always wins.
 func (s *Service) Seed() error {
 	if err := s.seedBuiltin(); err != nil {
 		return err
 	}
 	builtin, _ := s.Store.BuiltinUser()
+	listed := map[string]bool{}
 	for _, u := range s.Cfg.Users {
+		listed[strings.ToLower(u.Name)] = true
 		row := store.User{Name: u.Name, Hash: u.Hash, Admin: u.Admin, Source: "env"}
 		if builtin.Name != "" && strings.EqualFold(u.Name, builtin.Name) {
 			// still the built-in account, so that no second one is ever made
@@ -88,6 +90,17 @@ func (s *Service) Seed() error {
 		}
 		if err := s.Store.UpsertUser(row); err != nil {
 			return err
+		}
+	}
+	all, err := s.Store.Users()
+	if err != nil {
+		return err
+	}
+	for _, u := range all {
+		if u.Source == "env" && !listed[strings.ToLower(u.Name)] {
+			if err := s.Store.DeleteUser(u.Name); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
 		}
 	}
 	s.NoteBuiltin()

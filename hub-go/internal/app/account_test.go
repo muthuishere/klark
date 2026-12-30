@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -220,6 +221,31 @@ func TestHubUsersTakingTheBuiltinNameNeverMakesASecondAccount(t *testing.T) {
 			t.Fatalf("env account saved: %d", code)
 		}
 	}
+}
+
+func TestAccountsThatLeaveHubUsersAreDeletedOnStart(t *testing.T) {
+	dir := t.TempDir()
+	at := func(users ...config.User) (*App, *client) {
+		a, ts := newApp(t, func(c *config.Config) { c.DataDir, c.Users = dir, users })
+		return a, newClient(t, ts.URL)
+	}
+	bob := config.User{Name: "Bob", Hash: auth.Sha256Hash("bob-password"), Admin: true}
+	eve := config.User{Name: "eve", Hash: auth.Sha256Hash("eve-password")}
+	a, _ := at(bob, eve)
+	hash, _ := auth.HashPassword("local-password")
+	if err := a.Store.UpsertUser(store.User{Name: "lou", Hash: hash, Source: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	a, c := at(config.User{Name: "bob", Hash: bob.Hash, Admin: true}) // eve left, bob changed case
+	if _, err := a.Store.User("eve"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("eve is still there: %v", err)
+	}
+	if r, _ := c.do("POST", "/api/auth/login", map[string]any{"username": "eve", "password": "eve-password"}); r.StatusCode != 401 {
+		t.Fatalf("eve signed in: %d", r.StatusCode)
+	}
+	c.login("bob", "bob-password")
+	c.login("lou", "local-password")
+	c.login("admin", "adminadmin")
 }
 
 func TestReadOnlyAccounts(t *testing.T) {

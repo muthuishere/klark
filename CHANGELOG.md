@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Linux: the binaries start on Ubuntu 22.04, Debian 12 and newer. They needed glibc 2.39 (Ubuntu 24.04).
+- npm: publishing `klark` no longer waits for a macOS machine at GitHub.
+- Hub: an account taken out of `HUB_USERS` is deleted on the next start. It could still sign in before, and the Users page refused to delete it.
+
+### Added
+- The klark skill and the docs have a `preview` hook: one address, `http://127.0.0.1:7480/`, for the web pages agents make.
+
 ## 0.15.1
 
 ### Changed
