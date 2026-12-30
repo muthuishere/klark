@@ -19,7 +19,7 @@ func (m *machine) gotTree(rev string, snap json.RawMessage) {
 	}
 	m.treeChecked = time.Now()
 	waiters := m.treeWait
-	m.treeWait = nil
+	m.treeWait, m.treeAsked = nil, time.Time{}
 	res := treeResult{rev: m.treeRev, snap: m.treeSnap}
 	m.mu.Unlock()
 	for _, w := range waiters {
@@ -29,7 +29,8 @@ func (m *machine) gotTree(rev string, snap json.RawMessage) {
 
 // Tree returns the machine's tree. A recent answer is reused; otherwise the machine is asked with the revision
 // the hub holds (`known_rev`) and answers `tree_unchanged` when nothing moved, so an idle tree costs nothing.
-// Concurrent callers share one request.
+// Concurrent callers share one request; one that got no answer is sent again, however many still wait. A machine
+// that is slow to answer keeps the tree it sent last.
 func (rt *Runtime) Tree(ctx context.Context, machineID string) (Tree, error) {
 	return rt.get(machineID).tree(ctx, rt.TreeFresh)
 }
@@ -46,24 +47,32 @@ func (m *machine) tree(ctx context.Context, fresh time.Duration) (Tree, error) {
 		return t, nil
 	}
 	ch := make(chan treeResult, 1)
-	first := len(m.treeWait) == 0
+	ask := m.treeAsked.IsZero() || time.Since(m.treeAsked) >= m.rt.TreeWait
+	if ask {
+		m.treeAsked = time.Now()
+	}
 	m.treeWait = append(m.treeWait, ch)
 	known := m.treeRev
 	m.mu.Unlock()
-	if first {
+	if ask {
 		msg := map[string]any{"type": "get_tree"}
 		if known != "" {
 			msg["known_rev"] = known
 		}
 		c.Send(msg)
 	}
-	t := time.NewTimer(5 * time.Second)
+	t := time.NewTimer(m.rt.TreeWait)
 	defer t.Stop()
 	select {
 	case r := <-ch:
 		return Tree{Rev: r.rev, Snapshot: r.snap}, r.err
 	case <-t.C:
 		m.dropWaiter(ch)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.treeSnap != nil {
+			return Tree{Rev: m.treeRev, Snapshot: m.treeSnap}, nil
+		}
 		return Tree{}, ErrTimeout
 	case <-ctx.Done():
 		m.dropWaiter(ch)

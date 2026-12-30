@@ -14,11 +14,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let live = true;
-    getMe()
-      .then((m) => live && setMe(m))
-      .catch((e) => { if (live && !(e instanceof ApiError && e.status === 401)) setError(e.message); })
-      .finally(() => live && setLoading(false));
-    return () => { live = false; };
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      getMe()
+        .then((m) => { if (live) { setMe(m); setError(null); } })
+        .catch((e) => {
+          if (!live) return;
+          if (e instanceof ApiError && e.status === 401) { setError(null); return; }
+          setError(e.message);
+          retry = setTimeout(ask, 3000); // the page opens by itself once the hub is back
+        })
+        .finally(() => live && setLoading(false));
+    };
+    ask();
+    return () => { live = false; clearTimeout(retry); };
   }, []);
   // Any later 401 (cookie expired) drops the user back to the login page. It asks once more first: a
   // request that was on its way while the password or username was saved still carried the old cookie.

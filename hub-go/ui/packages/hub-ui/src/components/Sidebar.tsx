@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyEvent, type MouseEvent, type ReactNode } from 'react';
-import { agentIcon, agentKey, buildHierarchy, displayName, folderName, groupRows, hasHierarchy, highlight, paneAgent, paneCwd, paneStatus, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, workspaceLabel, type Group, type Row, type WsNode } from '../panes';
+import { agentIcon, agentKey, buildHierarchy, displayName, folderName, groupRows, hasHierarchy, highlight, machineNote, paneAgent, paneCwd, paneStatus, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, workspaceLabel, type Group, type Row, type WsNode } from '../panes';
 import { defaultStorage, type Storage } from '../storage';
 import type { MachineTree } from '../types';
 
@@ -29,6 +29,8 @@ export interface SidebarProps {
   footer?: ReactNode;
   /** Shown when there are no machines. */
   empty?: ReactNode;
+  /** On top of the list, e.g. that the hub does not answer. Replaces the "Loading agents…" line. */
+  notice?: ReactNode;
   /** Cmd/Ctrl+K focuses the search box. false: the host owns that key. Default true. */
   searchKey?: boolean;
 }
@@ -45,7 +47,7 @@ const Hl = ({ text, words }: { text: string; words: string[] }) => (
 );
 
 /** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. */
-export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store = defaultStorage, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty, searchKey = true }: SidebarProps) {
+export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store = defaultStorage, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty, notice, searchKey = true }: SidebarProps) {
   const [own, setOwn] = useState('');
   const filter = filterProp ?? own;
   const setFilter = (f: string) => { if (filterProp === undefined) setOwn(f); onFilterChange?.(f); };
@@ -107,6 +109,11 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
     saveTimer.current = setTimeout(() => { if (listRef.current) store.set('scroll:' + tab, String(Math.round(listRef.current.scrollTop))); }, 150);
   };
   const offline = items.filter((i) => !i.machine.online);
+  // An online machine that adds no row says why: the list is never silently empty.
+  const notes = items.filter((i) => i.machine.online).flatMap((i) => {
+    const text = machineNote(i, showAll);
+    return text ? [{ id: i.machine.id, text }] : [];
+  });
 
   const fold = (k: string) => {
     const n = new Set(folded);
@@ -202,6 +209,9 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
         ))}
       </div>
       <nav className="side-list" aria-label="Panes" ref={listRef} onScroll={onScroll}>
+        {notice}
+        {!loaded && items.length === 0 && !notice && <p className="empty pad" role="status">Loading agents…</p>}
+        {tab === 'all' && !filter && notes.map((n) => <p key={'n:' + n.id} className="empty pad" role="status">{n.text}</p>)}
         {tab === 'all' && loaded && items.length === 0 && (empty ?? <p className="empty pad">No machines are linked yet.</p>)}
         {tab === 'recent' && (
           <section className="proj recent" aria-label="Recent">

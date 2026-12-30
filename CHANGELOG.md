@@ -34,6 +34,9 @@
 - `@muthuishere/klark-hub-ui`: `Transport` gains optional `resumes` and `events(..., { after })`; new `clearChatCache`, and `Sidebar searchKey={false}` for a host that owns Cmd/Ctrl+K. The sidebar's key hint says Ctrl K outside macOS.
 
 ### Fixed
+- Hub: the agent list no longer goes empty when a machine is slow or an answer is lost. The page keeps the last list and says when it may be old, and always gives the reason when there is nothing to show: the hub is not answering, still loading, or no agents running. It connects again by itself.
+- Hub: after one lost answer, a hub with more than one viewer could stop asking a machine for its agents until the machine linked again.
+- `klark hub connect`: one busy session no longer hides the agents of all the others. Sessions are asked at the same time, for at most 3 s, and a busy one keeps its last list.
 - `klark server reload-config` applies the `[agents]` section. It used to put `close_idle_after` and `keep_closed` back to their defaults, and `klark config check` called the section unknown.
 - Windows: `klark feed add --cwd` ran the command in `C:\Windows` instead of that directory.
 - Windows: a `--diff` command received the two file paths in quotes cmd does not understand.
