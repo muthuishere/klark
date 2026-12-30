@@ -8,7 +8,7 @@
 #
 # The "klark" job publishes the whole binary: five platform packages
 # (@muthuishere/klark-darwin-arm64, -darwin-x64, -linux-arm64, -linux-x64, -win32-x64) and then the
-# main package "klark" (so `npm i -g klark` / `npx klark` work). It waits for the release
+# main package "@muthuishere/klark" (so `npm i -g @muthuishere/klark` / `npx @muthuishere/klark` work). It waits for the release
 # assets that klark.yml builds on the same tag, then runs scripts/npm_pack_klark.sh.
 # ONE-TIME owner setup for it: scripts/npm_first_publish.sh <older version> --yes publishes the
 # six packages by hand and gives each the same trusted publisher as hub-ui (npm accepts one only
@@ -107,9 +107,9 @@ jobs:
       - name: Already on npm?
         id: check
         run: |
-          # "klark" is published last, so if it is there, all six are.
-          if npm view "klark@$VERSION" version >/dev/null 2>&1; then
-            echo "::notice title=npm::klark@$VERSION is already published; nothing to do"
+          # The main package is published last, so if it is there, all six are.
+          if npm view "@muthuishere/klark@$VERSION" version >/dev/null 2>&1; then
+            echo "::notice title=npm::@muthuishere/klark@$VERSION is already published; nothing to do"
             echo "published=yes" >> "$GITHUB_OUTPUT"
           fi
       - name: Wait for the release binaries

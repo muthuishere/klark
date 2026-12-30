@@ -54,12 +54,12 @@ Prefer to read a script before you run it? It is plain text:
 macOS, Linux and Windows, with Node 16 or later:
 
 ```sh
-npm i -g klark       # or run it once: npx klark
+npm i -g @muthuishere/klark       # or run it once: npx @muthuishere/klark
 ```
 
-The `klark` package installs the native binary for your machine from an optional dependency
+The `@muthuishere/klark` package installs the native binary for your machine from an optional dependency
 (`@muthuishere/klark-<os>-<cpu>`), so do not install with `--no-optional`. On macOS and Linux a
-small Node launcher swaps itself for the native binary on its first run, so later calls skip Node's startup (only where that folder isn't writable does each call go through Node). The package has no install script, so npm shows no allow-scripts warning. Update with `npm i -g klark@latest`: `klark update` does not change an
+small Node launcher swaps itself for the native binary on its first run, so later calls skip Node's startup (only where that folder isn't writable does each call go through Node). The package has no install script, so npm shows no allow-scripts warning. Update with `npm i -g @muthuishere/klark@latest`: `klark update` does not change an
 npm install.
 
 On Windows the package `@muthuishere/klark-win32-x64` carries `klark.exe` with Microsoft's modern ConPTY folder

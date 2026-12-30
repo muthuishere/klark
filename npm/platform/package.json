@@ -1,7 +1,7 @@
 {
   "name": "@muthuishere/klark-__SUFFIX__",
   "version": "__VERSION__",
-  "description": "The klark binary for __OS__ __CPU__. Install `klark` instead of this package.",
+  "description": "The klark binary for __OS__ __CPU__. Install `@muthuishere/klark` instead of this package.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

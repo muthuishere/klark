@@ -59,10 +59,10 @@ curl -fsSL https://raw.githubusercontent.com/muthuishere/klark/master/install.sh
 Or with npm (installs the same binary through a per-platform package; macOS, Linux and Windows):
 
 ```bash
-npm i -g klark          # or try it once: npx klark
+npm i -g @muthuishere/klark          # or try it once: npx @muthuishere/klark
 ```
 
-Update an npm install with `npm i -g klark@latest`; `klark update` steps aside for it, as for Homebrew.
+Update an npm install with `npm i -g @muthuishere/klark@latest`; `klark update` steps aside for it, as for Homebrew.
 
 Or build from source:
 
@@ -82,7 +82,7 @@ klark update --check    # only report (exit 0 up to date, 10 update available)
 klark update --yes      # no prompts
 ```
 
-npm installs update with `npm i -g klark@latest` (`klark update` and the background installer leave them alone, as for Homebrew); there is no live handoff for those.
+npm installs update with `npm i -g @muthuishere/klark@latest` (`klark update` and the background installer leave them alone, as for Homebrew); there is no live handoff for those.
 
 Live handoff keeps every pane and agent running; reconnect clients with `klark` afterwards. A
 server too old to hand off is never stopped for you: `klark update` lists it with the command to
@@ -91,7 +91,7 @@ sessions off by itself (`[update] auto_install`).
 
 ## Run a hub in one command
 
-Install klark (the installer above, or `npm i -g klark`), then:
+Install klark (the installer above, or `npm i -g @muthuishere/klark`), then:
 
 ```bash
 klark hub serve

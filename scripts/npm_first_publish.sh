@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ONE TIME, by the owner in their own terminal: put "klark" and its five platform packages on npm
+# ONE TIME, by the owner in their own terminal: put @muthuishere/klark and its five platform packages on npm
 # and let .github/workflows/npm.yml publish every later version (npm accepts a trusted publisher
 # only for a package that exists). npm asks for the sign-in and the 2FA code itself.
 #
@@ -25,7 +25,7 @@ scripts/npm_pack_klark.sh "$V" --out "$OUT" >"$OUT/list"
 if [[ -n $ACT ]]; then npm whoami >/dev/null 2>&1 || npm login; fi
 name_of() { tar -xOf "$1" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name'; }
 
-# "klark" goes first: if npm refuses that name, nothing else has been published.
+# The main package goes first: if npm refuses it, nothing else has been published.
 failed=
 while read -r tarball <&3; do
   name="$(name_of "$tarball")"

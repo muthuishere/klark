@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Build the six npm tarballs for a klark release: the five platform packages
 # (@muthuishere/klark-<os>-<cpu>, each carrying the release binary; the Windows one carries
-# klark.exe plus the ConPTY folder from klark-windows-x86_64.zip) and "klark".
+# klark.exe plus the ConPTY folder from klark-windows-x86_64.zip) and the main one, @muthuishere/klark.
 #
 #   scripts/npm_pack_klark.sh <version> [--from-dir DIR] [--out DIR]
 #
 # Downloads klark-{macos,linux}-{aarch64,x86_64} and klark-windows-x86_64.zip (+ .sha256) of tag v<version> with gh, or
 # takes them from DIR; verifies every sha256; fills npm/ at that version; runs npm pack.
-# Prints the tarball paths, platform packages first ("klark" last: publish in that order).
+# Prints the tarball paths, platform packages first (the main one last: publish in that order).
 # Does not publish anything.
 set -euo pipefail
 

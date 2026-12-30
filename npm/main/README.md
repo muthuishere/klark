@@ -14,7 +14,7 @@ klark puts them all in one place. You see every agent in every project, they can
 working when you close the terminal.
 
 ```sh
-npm i -g klark
+npm i -g @muthuishere/klark
 ```
 
 [Documentation](https://muthuishere.github.io/klark/) · [Quick start](https://muthuishere.github.io/klark/start/quickstart/) · [Source](https://github.com/muthuishere/klark) · [Changelog](https://github.com/muthuishere/klark/blob/master/CHANGELOG.md)
@@ -187,9 +187,9 @@ From 0.15.2, the Linux build runs on Ubuntu 22.04, Debian 12 and newer. Alpine (
 There is no install script. Installing needs Node 16 or later; on macOS and Linux the first run replaces the small Node
 launcher with the native program, so later starts don't go through Node. On Windows each start does.
 
-**Update:** `npm i -g klark@latest`. (`klark update` is for installs made without npm.)
+**Update:** `npm i -g @muthuishere/klark@latest`. (`klark update` is for installs made without npm.)
 
-**Uninstall:** `npm rm -g klark`. Your settings stay in `~/.config/klark`.
+**Uninstall:** `npm rm -g @muthuishere/klark`. Your settings stay in `~/.config/klark`.
 
 **Without npm**, on macOS and Linux:
 
@@ -209,7 +209,7 @@ the hub you run.
 | you see | do |
 |---|---|
 | `@muthuishere/klark-… is not installed` | npm skipped optional packages: install again without `--no-optional` or `--omit=optional` |
-| `GLIBC_2.39 not found` | an older Linux build: `npm i -g klark@latest` |
+| `GLIBC_2.39 not found` | an older Linux build: `npm i -g @muthuishere/klark@latest` |
 | `klark: command not found` | npm's global folder is not on your PATH: `npm prefix -g` shows it; programs are in its `bin` folder (on Windows, the folder itself) |
 | an agent does not know klark | restart the agent, so it loads the klark skill |
 
