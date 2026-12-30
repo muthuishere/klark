@@ -7,7 +7,7 @@ description: What the hub trusts, what crosses the network, and what a machine r
 
 The hub listens on plain HTTP. **Passwords, tokens, messages and pane output
 cross the network in clear text.** Run the hub on a trusted LAN or VPN. For
-anything else, put a TLS proxy in front and use `https://`; machines verify
+anything else, put a TLS proxy or a [tunnel](/hub/anywhere/) in front and use `https://`; machines verify
 certificates with rustls (`KLARK_HUB_CA_FILE` for a private CA).
 
 ## One hub is one trust domain

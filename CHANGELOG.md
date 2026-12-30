@@ -5,6 +5,9 @@
 ### Fixed
 - npm: the package is @muthuishere/klark (`npm i -g @muthuishere/klark`), because npm refuses the name `klark`. The command stays `klark`. klark recognises this install and leaves updating it to npm.
 
+### Docs
+- New page: reach the hub from anywhere with a Cloudflare Tunnel, and install it as an app on your phone.
+
 ## 0.15.2
 
 ### Fixed

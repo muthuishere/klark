@@ -106,6 +106,7 @@ export default defineConfig({
 					items: [
 						{ slug: 'hub/start' },
 						{ slug: 'hub/run' },
+						{ slug: 'hub/anywhere' },
 						{ slug: 'hub/kubernetes' },
 						{ slug: 'hub/sign-in' },
 						{ slug: 'hub/ldap' },

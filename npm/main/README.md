@@ -134,6 +134,8 @@ on Cloudflare, no port on your machine is opened:
 4. **Install it on your phone.** Open `https://klark.example.com`, sign in, and choose **Add to Home Screen** (iPhone)
    or **Install app** (Android). It then opens full screen, like any other app.
 
+More on this, and how to stop it: [Reach it from anywhere](https://muthuishere.github.io/klark/hub/anywhere/).
+
 Use a named tunnel as above, not a temporary `trycloudflare.com` one: those don't carry the hub's live updates.
 
 For a team, run one hub on a server, with sign-in through LDAP, Active Directory or OpenID Connect, and connect every

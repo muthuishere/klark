@@ -38,22 +38,24 @@ on every push to `master`. It uses the hub's Paper theme and has the one-line in
 
 ## Releasing (the recipe that works)
 
-Release version comes from the git **tag** (`build.rs`: `v0.9.5.5` becomes `0.9.5+5`), so build
-the desktop binaries **after** tagging. `klark --version` prints the Cargo version (`0.10.0` from the 0.10 series on; klark's own version line, no longer herdr's `0.9.5.N`; see `vendor/upstream.json` for the herdr base);
-the release number is recorded in `~/.config/klark/versions.txt`.
+One number for everything: klark, the hub image, the Go module and the npm packages.
 
-1. Put a `## [x.y.z.w] - date` section at the top of `CHANGELOG.md` (below `## Unreleased`).
-   It is compiled into the binary and shown in the terminal's "what's new".
-2. Run `cargo nextest run --workspace`, the hub tests and the site build.
-3. Commit, `git tag -a vx.y.z.w -m "klark vx.y.z.w"`.
-4. Build the macOS and Windows binaries (below), each with a `.sha256`
-   (`shasum -a 256 <file> > <name>.sha256`; the `.exe` checksum file is `klark-windows-x86_64.sha256`).
-5. `git push origin HEAD:master` and `git push origin vx.y.z.w`. CI (`.github/workflows/klark.yml`)
-   tests, builds the Linux x86_64 and aarch64 binaries, pushes the `ghcr.io/muthuishere/klarkhub` image
-   and creates the release with the Linux files. The master run deploys the docs.
-6. **Immediately** `gh release upload vx.y.z.w <macos/windows files> --clobber`, then
-   `gh release edit vx.y.z.w --title ... --notes-file ...`. The installers use `releases/latest`, so
-   until the macOS and Windows files are uploaded the one-liners 404 on those platforms.
+1. In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z` and commit. It is compiled into the binary ("what's new").
+2. From a clean clone of `master`, after `npm ci` in `hub-go/ui`: `scripts/release.sh X.Y.Z`. It sets the version, tags
+   and pushes.
+3. The tag starts two workflows:
+   - `klark.yml` tests, builds all platforms, signs and notarizes the macOS binaries, pushes the hub image and publishes
+     the GitHub release with `latest.json` (what `klark update` reads).
+   - `npm.yml` publishes `@muthuishere/klark-hub-ui`, waits for that release, then publishes `@muthuishere/klark` and
+     its five platform packages.
+4. Install the result once: `npm i -g @muthuishere/klark@X.Y.Z` in a scratch prefix, and `klark update --check`.
+
+**npm** uses trusted publishing (OIDC): no token anywhere. Each package trusts repository `muthuishere/klark`, workflow
+`npm.yml`, environment `npm`; renaming any of these breaks publishing. A new package needs one publish by the owner first
+(`scripts/npm_first_publish.sh`; all six were done with 0.15.2). To publish a version again after a failed run:
+`gh workflow run npm.yml -f tag=vX.Y.Z`. npm refuses the unscoped name `klark`.
+
+The steps below are for building by hand.
 
 **Windows zip with the modern ConPTY (also upload this):** Windows' own ConPTY drops the answers agents send
 back to the terminal; klark's loader uses an app-local `conpty\` folder when it sits beside `klark.exe`. After the
@@ -129,7 +131,7 @@ Deviations since the 2026-11-06 version of this file:
 - The hub listens on **7470** (not 8080).
 - The updater and the agent-detection catalog now point at GitHub (`releases/latest/download/latest.json`,
   `preview.json`, and `raw.githubusercontent.com/.../agent-detection/index.toml`), not at `klark.dev`,
-  a domain nobody owns. Those files are **not published yet**, so `klark update` finds nothing.
+  a domain nobody owns. `latest.json` is published with every release.
 - Hub sign-in default is `local` (`ldap` when `HUB_LDAP_HOST` is set; the mock directory is opt-in); the built-in
   `admin` account (`adminadmin`, or `HUB_ADMIN_PASSWORD`) works in every mode.
 
@@ -159,8 +161,7 @@ Deviations since the 2026-11-06 version of this file:
    discovery. The Claude built-in list was written from memory and is unverified; Devin's and the other
    agents' lists come from their docs.
 7. **`/` and windowing on touch devices / iOS Safari** are untested.
-8. **Updater:** publish `latest.json` / `preview.json` with each release (check the manifest format in
-   `src/update.rs`) or remove the in-app update command.
+8. **Updater:** `latest.json` is published with each release; `preview.json` (the preview channel) is not.
 9. **`klark --version`** should print the release version (`0.9.5+5`), not `0.9.5`.
 10. **Docs gaps:** no terminal (TUI) screenshot; the older viewer/search/shell screenshots in the docs still
    show the old sans-serif UI.

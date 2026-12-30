@@ -99,6 +99,8 @@ klark hub serve
 
 No Docker. It works on macOS, Linux and Windows. The first run downloads the matching `klarkhub` (checked against its sha256), creates an account named after your OS user with a password and a machine token, starts the hub in the background as a klark hook, links this machine, and opens your browser signed in. It prints the address and your username; the password is kept in a file, not printed. The second run prints one line and changes nothing.
 
+From your phone, over HTTPS, as an installed app: [Reach it from anywhere](https://muthuishere.github.io/klark/hub/anywhere/).
+
 ```bash
 klark hub open          # the browser again, signed in
 klark hub creds         # your username; copies the first-run password (--show prints it)
