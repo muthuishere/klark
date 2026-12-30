@@ -19,10 +19,20 @@ func (a *App) adminUsers(w http.ResponseWriter, _ *http.Request) {
 		jsonErr(w, 500, err.Error())
 		return
 	}
-	if rows == nil {
-		rows = []store.User{}
+	type row struct {
+		store.User
+		// PasswordVar names the variable that sets this row's password on every start.
+		PasswordVar string `json:"passwordVar,omitempty"`
 	}
-	jsonOut(w, 200, rows)
+	out := []row{}
+	for _, u := range rows {
+		r := row{User: u}
+		if a.Auth.PasswordLock(u) != "" {
+			r.PasswordVar = a.Auth.PasswordVar()
+		}
+		out = append(out, r)
+	}
+	jsonOut(w, 200, out)
 }
 
 // adminSaveUser creates a user or updates it (password, display name, role). Users from HUB_USERS are reset to
@@ -62,12 +72,22 @@ func (a *App) adminSaveUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !exists && a.Auth.Reserved(name) {
+		jsonErr(w, 409, "that username is reserved for the built-in account")
+		return
+	}
+	if exists && b.Password != "" {
+		if lock := a.Auth.PasswordLock(cur); lock != "" {
+			jsonErr(w, http.StatusConflict, lock)
+			return
+		}
+	}
 	u := store.User{Name: name, DisplayName: b.DisplayName, Admin: b.Admin, Source: "local", Groups: b.Groups}
 	if b.Source != "" {
 		u.Source = b.Source
 	}
 	if exists {
-		u.Hash, u.Source = cur.Hash, cur.Source
+		u.Name, u.Hash, u.Source = cur.Name, cur.Hash, cur.Source
 		if b.Groups == nil {
 			u.Groups = cur.Groups
 		}
@@ -89,6 +109,17 @@ func (a *App) adminSaveUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved, _ := a.Store.User(name)
+	if exists && b.Password != "" { // a new password ends the account's sessions, but not the caller's own
+		if err := a.Store.BumpSessions(name); err != nil {
+			jsonErr(w, 500, err.Error())
+			return
+		}
+		saved, _ = a.Store.User(name)
+		if me, _ := auth.FromContext(r.Context()); strings.EqualFold(me.Name, saved.Name) {
+			_ = a.Auth.StartDBSession(w, r, saved)
+		}
+		defer a.Auth.NotifyRevoked()
+	}
 	jsonOut(w, http.StatusOK, saved)
 }
 
@@ -109,6 +140,7 @@ func (a *App) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 500, err.Error())
 		return
 	}
+	a.Auth.NotifyRevoked()
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -30,14 +30,16 @@ export function AdminUsers() {
   const [err, setErr] = useState<string | null>(null);
   const [f, setF] = useState({ username: '', displayName: '', password: '', admin: false, source: 'local', groups: '' });
   const act = async (p: Promise<unknown>, msg: string) => { setOk(null); setErr(null); try { await p; setOk(msg); reload(); } catch (e) { setErr((e as Error).message); } };
-  const add = async (e: FormEvent) => { e.preventDefault(); await act(api('api/admin/users', { method: 'POST', json: { ...f, groups: f.source === 'mockldap' ? f.groups.split(',').map((g) => g.trim()).filter(Boolean) : undefined } }), `Saved ${f.username}.`); setF({ username: '', displayName: '', password: '', admin: false, source: 'local', groups: '' }); };
+  const add = async (e: FormEvent) => { e.preventDefault(); await act(api('api/admin/users', { method: 'POST', json: { ...f, password: lock ? '' : f.password, groups: f.source === 'mockldap' ? f.groups.split(',').map((g) => g.trim()).filter(Boolean) : undefined } }), `Saved ${f.username}.`); setF({ username: '', displayName: '', password: '', admin: false, source: 'local', groups: '' }); };
+  // the hub refuses a password here while an environment variable sets it
+  const lock = (data ?? []).find((u) => u.passwordVar && u.username.toLowerCase() === f.username.trim().toLowerCase())?.passwordVar;
   return (
     <AdminFrame title="Users">
       <Notice ok={ok} err={err ?? error} />
       <ul className="rows">
         {(data ?? []).map((u) => (
           <li className="row" key={u.username}>
-            <div><b>{u.username}</b> <span className="muted">{u.displayName} {u.admin ? '· admin' : ''} {u.source ? '· ' + u.source : ''}{u.groups?.length ? ' · groups: ' + u.groups.join(', ') : ''}</span></div>
+            <div><b>{u.username}</b> <span className="muted">{u.displayName} {u.admin ? '· admin' : ''} {u.source ? '· ' + u.source : ''}{u.groups?.length ? ' · groups: ' + u.groups.join(', ') : ''}{u.passwordVar ? <> · password set by <code>{u.passwordVar}</code></> : null}</span></div>
             <button type="button" className="danger" aria-label={'Delete ' + u.username} onClick={() => { if (confirm(`Delete ${u.username}?`)) void act(api(`api/admin/users/${encodeURIComponent(u.username)}`, { method: 'DELETE' }), `Deleted ${u.username}.`); }}>Delete</button>
           </li>
         ))}
@@ -48,7 +50,9 @@ export function AdminUsers() {
         <label>Display name<input autoComplete="off" value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} /></label>
         <label>Source<select value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })}><option value="local">local</option><option value="mockldap">mockldap (test directory user)</option></select></label>
         {f.source === 'mockldap' && <label>Groups (comma separated)<input autoComplete="off" value={f.groups} onChange={(e) => setF({ ...f, groups: e.target.value })} /></label>}
-        <label>Password<input type="password" autoComplete="new-password" minLength={f.source === 'mockldap' ? undefined : 8} required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>
+        {lock
+          ? <p className="muted"><code>{lock}</code> sets this password on every start of the hub. Change it there.</p>
+          : <label>Password<input type="password" autoComplete="new-password" minLength={f.source === 'mockldap' ? undefined : 8} required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>}
         <label className="check"><input type="checkbox" checked={f.admin} onChange={(e) => setF({ ...f, admin: e.target.checked })} /> Administrator</label>
         <button type="submit">Save user</button>
       </form>

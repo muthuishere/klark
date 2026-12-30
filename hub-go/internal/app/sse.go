@@ -12,6 +12,10 @@ import (
 	"github.com/muthuishere/klark/hub-go/internal/hub"
 )
 
+// sessionRecheck bounds how long a stream outlives a sign-in ended by another process
+// (`klarkhub reset-password`); inside this process Revoked() is immediate.
+var sessionRecheck = 5 * time.Second
+
 type sse struct {
 	w  http.ResponseWriter
 	rc *http.ResponseController
@@ -66,6 +70,9 @@ func (a *App) machineEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	tw := a.Runtime.WatchTree(id)
 	defer tw.Close()
+	revoked := a.Auth.Revoked()
+	recheck := time.NewTicker(sessionRecheck)
+	defer recheck.Stop()
 	s := newSSE(w)
 	_ = s.event("status", map[string]bool{"online": a.Runtime.Online(id)})
 	keep := time.NewTicker(15 * time.Second)
@@ -74,6 +81,15 @@ func (a *App) machineEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-recheck.C:
+			if _, ok := a.Auth.Current(r); !ok {
+				return
+			}
+		case <-revoked: // a password or username changed: is this stream's sign-in still good?
+			revoked = a.Auth.Revoked()
+			if _, ok := a.Auth.Current(r); !ok {
+				return
+			}
 		case ev := <-tw.C:
 			if ev.Online != nil {
 				_ = s.event("status", map[string]bool{"online": *ev.Online})
@@ -124,6 +140,9 @@ func (a *App) paneEvents(w http.ResponseWriter, r *http.Request) {
 		pf.PollOnce(ctx)
 		cancel()
 	}
+	revoked := a.Auth.Revoked()
+	recheck := time.NewTicker(sessionRecheck)
+	defer recheck.Stop()
 	s := newSSE(w)
 	_ = s.event("status", map[string]bool{"online": a.Runtime.Online(id)})
 	repaint := func() {
@@ -152,6 +171,15 @@ func (a *App) paneEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-recheck.C:
+			if _, ok := a.Auth.Current(r); !ok {
+				return
+			}
+		case <-revoked:
+			revoked = a.Auth.Revoked()
+			if _, ok := a.Auth.Current(r); !ok {
+				return
+			}
 		case <-fw.C:
 			if !sendChat() {
 				return

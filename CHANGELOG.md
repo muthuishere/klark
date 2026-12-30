@@ -10,9 +10,21 @@
 - `klark workspace create --new-folder <path>` makes a new empty folder and opens a workspace in it. It fails when the folder exists.
 - `klark agent get` shows `startup_task` (`held`, `sent`, `failed`), `trust_pending` and `trust_answered`.
 - `klark feed add … --shell cmd|powershell|pwsh|<path>` runs a feed's command, `--diff` and `--filter` through that shell. PowerShell runs with UTF-8 output and keeps the command's exit code. It is shown in `klark feed show` and is part of what makes two feeds the same. Without it feeds run as before.
+- Hub: an **Account settings** page (`/settings/account`, in the account menu) to change your username, display name and password. A password change signs out your other sessions. `GET/PUT /api/account`.
+- `klark hub creds [<name>] --show` prints the password (on a terminal only).
+- `klark hub creds [<name>] --reset [--yes]` sets a new password on a hub `klark hub serve` installed, for a forgotten one, and copies it. The hub can stay running. `klarkhub reset-password` does the same for the password read from stdin.
+- `KLARKHUB_ADMIN_USER` and `KLARKHUB_ADMIN_PASSWORD` set the built-in account, for klarkhub and for a new `klark hub serve` hub, which also takes them from `sec`. `HUB_ADMIN_PASSWORD` still works.
+- `klarkhub seed` creates the built-in account and exits.
 - Hub keyboard shortcuts: Cmd/Ctrl+K jumps to any agent by name, machine or folder (the ones that need you first); `j`/`k` or Alt+Down/Up go to the next or previous agent in the list; `n` to the next one that needs you; `/` to the message box and Esc out of it; `t` switches chat and terminal; `?` lists the keys (also in the account menu), where single-letter keys can be switched off. The live terminal keeps its keys, and typing in a box is left alone.
 
 ### Changed
+- **Before you upgrade a hub:** `KLARKHUB_ADMIN_PASSWORD` must be 8 to 72 characters, or the hub does not start. That includes an existing Kubernetes secret, which the example manifest now passes as that variable.
+- **If you go back to an older hub** after renaming the account (or from a hub whose account is not `admin`), it makes a second `admin` with the default password `adminadmin`: change that password at once.
+- With a directory, ADFS or an OIDC provider configured, only an administrator account can change its own username.
+- `/admin/users` refuses a password for the built-in account while an environment variable sets it.
+- Hub sign-in limits: a password change starts the count for that account again, and a change to the built-in account's password or name starts it again for every address.
+- A new `klark hub serve` hub signs you in with your OS username instead of `admin`. Existing hubs keep their account.
+- `klark hub serve` no longer prints the password, and `klark hub creds` copies it to the clipboard instead of printing it.
 - Starting an agent goes on as soon as the shell and the agent are ready instead of after fixed waits: Claude from about 6.9 s to 1.7 s, Codex from about 7.4 s to 2 s (E-14).
 - Input for an agent that is still starting (typing, `agent prompt`, `klark msg`) is kept and delivered in order when it is ready, instead of being refused as busy or lost.
 - The klark agent skill is shorter (900 words) and creates an agent with its task in one command.

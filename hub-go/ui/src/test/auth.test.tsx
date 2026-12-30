@@ -55,7 +55,7 @@ describe('login page', () => {
   it('hides the ADFS button when it is not enabled', async () => {
     mockFetch((u) => (u.endsWith('api/auth/me') ? { status: 401, body: {} } : { body: { static: true, adfs: { enabled: false } } }));
     render(app('/login'));
-    await screen.findByLabelText('User name');
+    await screen.findByLabelText('Username');
     expect(screen.queryByRole('link', { name: /adfs/i })).toBeNull();
   });
   it('signs in and goes back to where the user was headed', async () => {
@@ -66,7 +66,7 @@ describe('login page', () => {
       return { body: { static: true } };
     });
     render(app('/secret'));
-    await userEvent.type(await screen.findByLabelText('User name'), 'alice');
+    await userEvent.type(await screen.findByLabelText('Username'), 'alice');
     await userEvent.type(screen.getByLabelText('Password'), 'pw');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('top secret')).toBeInTheDocument();
@@ -74,9 +74,9 @@ describe('login page', () => {
   it('says so when the password is wrong', async () => {
     mockFetch((u) => (u.endsWith('api/auth/login') ? { status: 401, body: { error: 'bad' } } : u.endsWith('api/auth/me') ? { status: 401, body: {} } : { body: { static: true } }));
     render(app('/login'));
-    await userEvent.type(await screen.findByLabelText('User name'), 'a');
+    await userEvent.type(await screen.findByLabelText('Username'), 'a');
     await userEvent.type(screen.getByLabelText('Password'), 'x');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Wrong user name or password');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Wrong username or password');
   });
 });

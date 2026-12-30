@@ -1,35 +1,52 @@
 ---
 title: First sign-in and users
-description: The built-in admin, the mock directory, groups, and who may see and type.
+description: The built-in account, your settings, the mock directory, groups, and who may see and type.
 ---
 
-## Sign in as admin
+## Sign in
 
-1. Open the hub and sign in as **`admin`** / **`adminadmin`**, or the value of
-   `HUB_ADMIN_PASSWORD`.
-2. The current hub has no change-password page yet: set the password with
-   `HUB_ADMIN_PASSWORD` and restart.
-3. Pick how everyone else signs in at **`/admin/directory`**.
+- **A hub made by `klark hub serve`:** `klark hub open` signs you in. The username is your OS username (or
+  what you set, see [Run the hub](/hub/run/)); `klark hub creds` copies the password.
+- **A container or binary hub:** sign in with `KLARKHUB_ADMIN_USER` / `KLARKHUB_ADMIN_PASSWORD`; with neither set
+  it is `admin` / `adminadmin`. `HUB_ADMIN_PASSWORD` is the older name of `KLARKHUB_ADMIN_PASSWORD`.
 
-The `admin` account always exists, works in every sign-in mode, and sees and
-drives every machine. The name `admin` is reserved and never sent to the directory.
+Then pick how everyone else signs in at **`/admin/directory`**.
+
+The built-in account always exists, works in every sign-in mode, and sees and drives every machine. Its
+username and `admin` are reserved and never sent to the directory.
+
+## Account settings
+
+Open **Account settings** in the account menu (`/settings/account`) to change your username, display name
+and password.
+
+- A new username or password needs your current password. A password is at least 8 characters.
+- A password change signs out every other session of your account. This one stays signed in.
+- With a directory, ADFS or an OIDC provider configured, only an administrator account can change its own
+  username.
+- Forgot the password of a `klark hub serve` hub? Run `klark hub creds --reset` on its machine.
+- Past messages keep the name they were sent under.
+- When `KLARKHUB_ADMIN_PASSWORD` is set for the hub it wins on every start, so the page does not change that
+  password: change the variable and restart.
+- Accounts from `HUB_USERS`, LDAP or an identity provider are read-only here; the page says where they are
+  managed.
 
 ## Sign-in modes
 
 | mode | who checks passwords | when it is used |
 |---|---|---|
-| `local` | the built-in `admin`, `HUB_USERS`, and accounts an admin creates at `/admin/users` | the default when no LDAP host is set |
+| `local` | the built-in account, `HUB_USERS`, and accounts an admin creates at `/admin/users` | the default when no LDAP host is set |
 | `ldap` | your LDAP or Active Directory, by binding as the user | the default when `HUB_LDAP_HOST` is set |
 | `mockldap` | demo users kept in `hub.db`, hashed | only if you set `HUB_AUTH_MODE=mockldap` |
 
-Local accounts sign in in every mode. The admin can switch the mode at
+Local accounts sign in in every mode. An admin can switch the mode at
 `/admin/directory`; it takes effect on the next sign-in, with no restart.
 ADFS or another OpenID Connect provider can be added as a sign-in button
 (`HUB_OIDC_*`, see `hub-go/API.md`).
 
 ## Users
 
-The admin manages accounts at **`/admin/users`**: add a user, reset a password,
+An admin manages accounts at **`/admin/users`**: add a user, reset a password,
 delete a user. `HUB_USERS` adds accounts from configuration:
 `alice=<bcrypt or sha256:hex>[:admin]`, hashed with `klarkhub hash-password`.
 

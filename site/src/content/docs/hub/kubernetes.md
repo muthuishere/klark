@@ -22,7 +22,24 @@ kubectl create secret generic klarkhub \
   --from-literal=admin-password="$(openssl rand -base64 18)"
 ```
 
-`admin-password` is the built-in admin's password (`HUB_ADMIN_PASSWORD`).
+Or with the password from sec, never on the command line:
+
+```sh
+sec run KLARKHUB_ADMIN_PASSWORD -- sh -c 'printf %s "$KLARKHUB_ADMIN_PASSWORD" |
+  kubectl create secret generic klarkhub --from-file=admin-password=/dev/stdin'
+```
+
+`admin-password` becomes `KLARKHUB_ADMIN_PASSWORD`, the built-in account's password (8 to 72 characters). It wins on
+every start. The account is `admin` unless you add `KLARKHUB_ADMIN_USER` to the manifest before the first start.
+The image must be built from a klark newer than 0.14.0; an older one ignores the variable.
+
+:::caution
+An existing secret whose `admin-password` is shorter than 8 characters stops the hub from starting with the new
+variable: make it longer before you apply the manifest.
+
+Going back to an older hub after renaming the account makes a second `admin` with the default password
+`adminadmin`: change it at once.
+:::
 
 ## 3. Apply
 

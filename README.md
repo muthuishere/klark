@@ -97,11 +97,12 @@ Install klark (the installer above, or `npm i -g klark`), then:
 klark hub serve
 ```
 
-No Docker. It works on macOS, Linux and Windows. The first run downloads the matching `klarkhub` (checked against its sha256), creates an admin password and a machine token, starts the hub in the background as a klark hook, links this machine, and opens your browser signed in as admin. It prints the address, `admin` and the password (only on a terminal). The second run prints one line and changes nothing.
+No Docker. It works on macOS, Linux and Windows. The first run downloads the matching `klarkhub` (checked against its sha256), creates an account named after your OS user with a password and a machine token, starts the hub in the background as a klark hook, links this machine, and opens your browser signed in. It prints the address and your username; the password is kept in a file, not printed. The second run prints one line and changes nothing.
 
 ```bash
-klark hub open          # the browser again, signed in as admin
-klark hub creds         # the first-run admin password (on a terminal)
+klark hub open          # the browser again, signed in
+klark hub creds         # your username; copies the first-run password (--show prints it)
+klark hub creds --reset # forgotten password: a new one, saved and copied
 klark hub stop-server   # stop the hub; its data is kept
 klark hub rm local      # forget the hub: removes its hook, keeps ~/.klark/hubs/local/ and says so
 klark hub serve --lan   # reachable from other machines (plain HTTP: put TLS in front)
