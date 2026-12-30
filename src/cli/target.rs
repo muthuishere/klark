@@ -79,6 +79,16 @@ pub(super) fn is_remote() -> bool {
     TARGET.with(|target| target.borrow().is_some())
 }
 
+/// The label of the machine this command is aimed at, if it is not this one.
+pub(super) fn machine_label() -> Option<String> {
+    TARGET.with(|target| {
+        target
+            .borrow()
+            .as_ref()
+            .map(|target| target.profile.label.clone())
+    })
+}
+
 pub(super) fn api_client() -> io::Result<ApiClient> {
     TARGET.with(|target| {
         let mut target = target.borrow_mut();

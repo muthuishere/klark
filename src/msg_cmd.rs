@@ -1909,7 +1909,8 @@ pub(crate) fn prompt_agent(
         let r = call_detailed(
             &socket,
             "agent.prompt",
-            json!({"target": agent, "text": prompt}),
+            // An agent still starting takes it when ready.
+            json!({"target": agent, "text": prompt, "hold_until_ready": true}),
         )
         .map_err(prompt_error_text);
         match &r {
@@ -1938,7 +1939,9 @@ pub(crate) fn prompt_agent(
             .map(str::to_string)
     });
     let pane = pane.unwrap_or_else(|| agent.to_string());
-    if let Ok(r) = &result {
+    // A held prompt is the server's to submit: nothing is in the input yet, and
+    // Enter now could answer a startup dialog.
+    if let Some(r) = result.as_ref().ok().filter(|r| r["held"] != true) {
         confirm_submitted(&socket, &pane);
         // The person's unsent draft was lifted out for this message: put it back, unsent.
         if let Some(draft) = r

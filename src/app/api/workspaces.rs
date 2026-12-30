@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use crate::api::schema::{
-    EventData, EventEnvelope, EventKind, ResponseResult, WorkspaceCloseParams,
-    WorkspaceCreateParams, WorkspaceMoveBlockParams, WorkspaceMoveParams, WorkspaceRenameParams,
-    WorkspaceReportMetadataParams, WorkspaceTarget,
+    EventData, EventEnvelope, EventKind, ResponseResult, SuccessResponse, WorkspaceCloseParams,
+    WorkspaceCreateParams, WorkspaceMoveBlockParams, WorkspaceMoveParams, WorkspaceNewFolderParams,
+    WorkspaceRenameParams, WorkspaceReportMetadataParams, WorkspaceTarget,
 };
 use crate::app::App;
 
@@ -82,6 +82,60 @@ impl App {
             }
             Err(err) => encode_error(id, "workspace_create_failed", err.to_string()),
         }
+    }
+
+    /// `workspace.create` in a folder klark makes now, which the first agent
+    /// started there may trust.
+    pub(super) fn handle_workspace_create_in_new_folder(
+        &mut self,
+        id: String,
+        params: WorkspaceNewFolderParams,
+    ) -> String {
+        let path = PathBuf::from(&params.path);
+        if !path.is_absolute() {
+            return encode_error(id, "invalid_new_folder", "path must be absolute");
+        }
+        // `create_dir` fails when the path exists, so the folder is klark's own.
+        let folder = match std::fs::create_dir(&path).and_then(|()| path.canonicalize()) {
+            Ok(folder) => folder,
+            Err(err) => {
+                return encode_error(
+                    id,
+                    "new_folder_failed",
+                    format!("could not create {}: {err}", path.display()),
+                )
+            }
+        };
+        let response = self.handle_workspace_create(
+            id,
+            WorkspaceCreateParams {
+                source_workspace_id: None,
+                cwd: Some(folder.to_string_lossy().into_owned()),
+                focus: params.focus,
+                label: params.label,
+                env: params.env,
+            },
+        );
+        let created = serde_json::from_str::<SuccessResponse>(&response)
+            .ok()
+            .and_then(|success| match success.result {
+                ResponseResult::WorkspaceCreated { workspace, .. } => Some(workspace.workspace_id),
+                _ => None,
+            });
+        match created {
+            Some(workspace_id) => {
+                if let Some(index) = self.parse_workspace_id(&workspace_id) {
+                    if let Some(workspace) = self.state.workspaces.get(index) {
+                        self.new_folders.insert(workspace.id.clone(), folder);
+                    }
+                }
+            }
+            // Only the empty folder made above.
+            None => {
+                let _ = std::fs::remove_dir(&folder);
+            }
+        }
+        response
     }
 
     pub(super) fn handle_workspace_focus(&mut self, id: String, target: WorkspaceTarget) -> String {

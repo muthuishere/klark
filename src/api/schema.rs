@@ -72,6 +72,7 @@ operations::define_operations! {
     WorkspaceClose(WorkspaceCloseParams) => "workspace.close", true, true;
     WorktreeList(WorktreeListParams) => "worktree.list", false, true;
     WorktreeCreate(WorktreeCreateParams) => "worktree.create", true, true;
+    WorktreeEnsure(WorktreeEnsureParams) => "worktree.ensure", true, false;
     WorktreeOpen(WorktreeOpenParams) => "worktree.open", true, true;
     WorktreeRemove(WorktreeRemoveParams) => "worktree.remove", true, true;
     TabCreate(TabCreateParams) => "tab.create", true, true;
@@ -154,6 +155,7 @@ operations::define_operations! {
     PluginPaneOpen(PluginPaneOpenParams) => "plugin.pane.open", true, false;
     PluginPaneFocus(PluginPaneFocusParams) => "plugin.pane.focus", true, false;
     PluginPaneClose(PluginPaneCloseParams) => "plugin.pane.close", true, false;
+    WorkspaceCreateInNewFolder(WorkspaceNewFolderParams) => "workspace.create_in_new_folder", true, false;
 }
 
 #[cfg(test)]

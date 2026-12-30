@@ -30,7 +30,7 @@ fn serve(
     let address = listener.local_addr().unwrap();
     std::thread::scope(|scope| {
         scope.spawn(move || client(address));
-        FixServer {
+        let served = FixServer {
             token: "secret".into(),
             binary: Path::new("/x/<klark>"),
             grants: NONE,
@@ -38,7 +38,10 @@ fn serve(
             check,
             open,
         }
-        .serve(&listener)
+        .serve(&listener);
+        // A client still asking must see a closed port, not wait for an answer.
+        drop(listener);
+        served
     })
 }
 
@@ -165,14 +168,22 @@ fn a_check_that_keeps_failing_ends_the_server() {
 
 #[test]
 fn only_the_page_itself_reaches_the_buttons() {
+    // Refused requests are no activity, so the client says when it is done.
     let timing = Timing {
-        idle: Duration::from_millis(500),
+        farewell: Duration::ZERO,
         ..QUICK
     };
+    let done = std::sync::atomic::AtomicBool::new(false);
     let mut opened = 0;
     serve(
         timing,
-        || Ok(NONE),
+        || {
+            Ok(if done.load(std::sync::atomic::Ordering::Relaxed) {
+                ALL
+            } else {
+                NONE
+            })
+        },
         |_| {
             opened += 1;
             Ok(())
@@ -188,6 +199,7 @@ fn only_the_page_itself_reaches_the_buttons() {
             ] {
                 assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
             }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
         },
     );
     assert_eq!(opened, 0);
