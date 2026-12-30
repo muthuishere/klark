@@ -18,6 +18,7 @@
 - Hub keyboard shortcuts: Cmd/Ctrl+K jumps to any agent by name, machine or folder (the ones that need you first); `j`/`k` or Alt+Down/Up go to the next or previous agent in the list; `n` to the next one that needs you; `/` to the message box and Esc out of it; `t` switches chat and terminal; `?` lists the keys (also in the account menu), where single-letter keys can be switched off. The live terminal keeps its keys, and typing in a box is left alone.
 
 ### Changed
+- klark has its own icon (a k and a terminal cursor) in the hub's browser tab, the installed web app and the docs site, instead of the one of the project it was forked from. An app already on a home screen may keep the old icon until it is added again.
 - **Before you upgrade a hub:** `KLARKHUB_ADMIN_PASSWORD` must be 8 to 72 characters, or the hub does not start. That includes an existing Kubernetes secret, which the example manifest now passes as that variable.
 - **If you go back to an older hub** after renaming the account (or from a hub whose account is not `admin`), it makes a second `admin` with the default password `adminadmin`: change that password at once.
 - With a directory, ADFS or an OIDC provider configured, only an administrator account can change its own username.
