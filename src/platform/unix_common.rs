@@ -68,6 +68,16 @@ pub(crate) fn read_fd(fd: std::os::fd::RawFd, data: &mut [u8]) -> std::io::Resul
     }
 }
 
+/// Whether the tty behind `fd` is in canonical (line) input mode. On a PTY
+/// master this reads the settings the child applied to its side.
+pub(crate) fn tty_canonical_input(fd: std::os::fd::RawFd) -> Option<bool> {
+    let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(fd, &mut termios) } != 0 {
+        return None;
+    }
+    Some(termios.c_lflag & libc::ICANON != 0)
+}
+
 /// The tty's erase character (VERASE) on stdin, when one is set.
 pub(super) fn terminal_erase_byte() -> Option<u8> {
     let mut termios: libc::termios = unsafe { std::mem::zeroed() };

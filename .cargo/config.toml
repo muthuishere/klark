@@ -5,6 +5,9 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # which send many; this lets the test runs lower it (see MSG_MIN_GAP_ENV in src/config/model.rs).
 [env]
 KLARK_MSG_MIN_GAP_SECS = "0"
+# A starting klark server installs its bundled skill into the real home folder. The integration
+# tests start servers, and a test or `cargo run` build must not replace the released skill.
+KLARK_NO_SKILL_INSTALL = "1"
 
 # Every macOS build is signed as com.muthuishere.klark, so macOS keeps one set of
 # permissions for all of them (scripts/macos_link.sh). strip=none: cargo's own strip of

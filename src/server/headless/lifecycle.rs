@@ -69,6 +69,7 @@ impl HeadlessServer {
             }
         }
 
+        self.app.release_startup_callers();
         let snapshot = crate::persist::capture(
             &self.app.state.workspaces,
             &self.app.state.terminals,
@@ -89,6 +90,7 @@ impl HeadlessServer {
                 .terminals
                 .get(terminal_id)
                 .and_then(|terminal| terminal.handoff_agent_state());
+            handoff_runtime.startup = self.app.handoff_startup(terminal_id);
             let has_agent_session = self
                 .app
                 .state

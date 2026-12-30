@@ -785,6 +785,23 @@ pub fn process_cwd(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
+/// The values of `names` in a process's own environment; `None` when it cannot
+/// be read.
+pub(crate) fn process_env_values(
+    pid: u32,
+    names: &[&str],
+) -> Option<Vec<Option<std::ffi::OsString>>> {
+    if pid == 0 {
+        return None;
+    }
+    let (_, comm, state) = process_pgrp_comm_and_state(pid)?;
+    if !process_allows_remote_memory_read(state, &comm, running_inside_wsl()) {
+        return None;
+    }
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    super::env_values(&environ, names)
+}
+
 /// Read a Klark agent identity hint from a process environment.
 pub fn process_agent_hint(pid: u32) -> Option<crate::detect::Agent> {
     if pid == 0 {

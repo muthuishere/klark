@@ -202,7 +202,66 @@ cli_params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
             .help("Wait for interactive readiness (default: 30000; max: 300000)")),
+        /// Accept a pane whose shell is still starting; the server types the
+        /// command once the shell is at its prompt.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub wait_for_shell: bool => Field::new(false),
+        /// A task for the agent, held by the server and submitted when it is ready.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub prompt: Option<String> => Field::new(None::<String>),
+        /// For a pane in a worktree checkout: answer with the checkout's live agent
+        /// instead of starting a second one, and send `prompt` to it only once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub checkout: Option<AgentCheckoutStart> => Field::new(None::<AgentCheckoutStart>),
+        /// Answer the agent's folder trust prompt for this launch.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub trust: bool => Field::new(false).input(bindings::trust()),
     }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+pub struct AgentCheckoutStart {
+    /// The name was not chosen by the caller: any live agent of this kind will do.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub any_name: bool,
+}
+
+/// What happened to the task of a checkout start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTaskStatus {
+    /// Queued; it is submitted when the agent is ready.
+    Held,
+    Sent,
+    Failed,
+    /// Recorded, but the server stopped before it knew the outcome. Not sent again.
+    Unknown,
+    /// The checkout's agent already has another task. This one was not sent.
+    Different,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentTaskReport {
+    pub status: AgentTaskStatus,
+    /// Unix seconds when the task was submitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<u64>,
+}
+
+/// Why klark answered an agent's folder trust prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTrustAnswer {
+    /// A worktree of a repository the agent already trusted.
+    KnownWorktree,
+    /// A new empty folder klark created for the launch.
+    NewFolder,
+    /// `[agents] auto_trust = "all"`.
+    All,
+    /// The launch had `--trust`.
+    Flag,
 }
 
 cli_params! {
@@ -212,7 +271,19 @@ cli_params! {
         pub text: String => Field::new(String::new()).input(bindings::text_position("text", "TEXT", 1).verbatim()),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub wait: Option<AgentPromptWaitOptions> => Field::new(None).input(bindings::wait_presence()),
+        /// For an agent stopped at a startup dialog: hold the prompt until the
+        /// agent is ready and answer at once, instead of `agent_blocked`.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub hold_until_ready: bool => Field::new(false),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStartupTask {
+    Held,
+    Sent,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -248,6 +319,15 @@ pub struct AgentInfo {
     pub launch_pending: bool,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub interactive_ready: bool,
+    /// The task held while the agent was starting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_task: Option<AgentStartupTask>,
+    /// The folder trust prompt is up and klark is about to answer it.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub trust_pending: bool,
+    /// Klark answered the folder trust prompt of this launch, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_answered: Option<AgentTrustAnswer>,
     #[serde(default)]
     pub state_change_seq: u64,
     /// Unix seconds when `agent_status` last changed.

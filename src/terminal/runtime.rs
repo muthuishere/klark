@@ -245,6 +245,14 @@ impl TerminalRuntime {
         self.0.agent_detection_reset_notify_for_test()
     }
 
+    pub(crate) fn set_managed_launch_deadline(&self, deadline: Option<std::time::Instant>) {
+        self.0.set_managed_launch_deadline(deadline);
+    }
+
+    pub(crate) fn pty_canonical_input(&self) -> Option<bool> {
+        self.0.pty_canonical_input()
+    }
+
     pub fn set_full_lifecycle_authority_active(&self, active: bool) {
         self.0.set_full_lifecycle_authority_active(active);
     }
@@ -507,6 +515,29 @@ impl TerminalRuntime {
         self.0.input_draft_handle()
     }
 
+    pub(crate) fn set_managed_startup_observing(&self, observing: bool) {
+        self.0.set_managed_startup_observing(observing);
+    }
+
+    pub(crate) fn user_writes(&self) -> u64 {
+        self.0.user_writes()
+    }
+
+    pub(crate) fn startup_hold(&self) -> std::sync::MutexGuard<'_, crate::pane::StartupHold> {
+        self.0.startup_hold()
+    }
+
+    pub(crate) fn hold_input(
+        &self,
+        input: impl FnOnce() -> crate::pane::HeldInput,
+    ) -> Result<bool, mpsc::error::TrySendError<Bytes>> {
+        self.0.hold_input(input)
+    }
+
+    pub(crate) fn screen_shows_startup(&self, agent: crate::detect::Agent) -> bool {
+        self.0.screen_shows_startup(agent)
+    }
+
     pub(crate) fn screen_shows_agent_blocked(&self, agent: crate::detect::Agent) -> bool {
         self.0.screen_shows_agent_blocked(agent)
     }
@@ -517,6 +548,10 @@ impl TerminalRuntime {
         app_blocked: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> crate::pty::enter_guard::EnterGuard {
         self.0.agent_prompt_enter_guard(agent, app_blocked)
+    }
+
+    pub(crate) fn paste_payload(&self, text: String) -> Bytes {
+        self.0.paste_payload(text)
     }
 
     pub fn try_send_paste(&self, text: String) -> Result<(), mpsc::error::TrySendError<Bytes>> {

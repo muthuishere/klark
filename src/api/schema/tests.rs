@@ -95,11 +95,15 @@ fn agent_start_and_prompt_requests_round_trip() {
     let start = Request {
         id: "start".into(),
         method: Method::AgentStart(AgentStartParams {
+            trust: false,
             name: "reviewer".into(),
             kind: "pi".into(),
             pane_id: "w1:p2".into(),
             args: vec!["--no-session".into()],
             timeout_ms: Some(30_000),
+            wait_for_shell: false,
+            prompt: None,
+            checkout: None,
         }),
     };
     let start_json = serde_json::to_value(&start).unwrap();
@@ -116,6 +120,7 @@ fn agent_start_and_prompt_requests_round_trip() {
             target: "reviewer".into(),
             text: "review this".into(),
             wait: None,
+            hold_until_ready: false,
         }),
     };
     let prompt_json = serde_json::to_value(&prompt).unwrap();
@@ -135,6 +140,7 @@ fn agent_start_and_prompt_requests_round_trip() {
                 timeout_ms: Some(120_000),
                 submission_deadline: None,
             }),
+            hold_until_ready: false,
         }),
     };
     let prompt_and_wait_json = serde_json::to_value(&prompt_and_wait).unwrap();
@@ -765,6 +771,7 @@ fn success_response_round_trips() {
                 endpoint_protocol_generation: Some(1),
                 surface_interest: true,
                 health_check: true,
+                checkout_tasks: false,
                 ssh_agent_registration: false,
             }),
         },
@@ -892,6 +899,8 @@ fn worktree_request_and_response_round_trip() {
                 open_workspace_id: Some("w_1".into()),
                 label: "klark".into(),
             },
+            already_open: false,
+            new_workspace: false,
         },
     };
     let json = serde_json::to_string(&response).unwrap();

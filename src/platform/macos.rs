@@ -1012,6 +1012,19 @@ fn process_argv(pid: u32) -> Option<Vec<String>> {
     procargs2_argv(&buf)
 }
 
+/// The values of `names` in a process's own environment; `None` when it cannot
+/// be read.
+pub(crate) fn process_env_values(
+    pid: u32,
+    names: &[&str],
+) -> Option<Vec<Option<std::ffi::OsString>>> {
+    if pid == 0 {
+        return None;
+    }
+    let buf = kern_procargs2(pid)?;
+    super::env_values(procargs2_env(&buf)?, names)
+}
+
 /// Read a Klark agent identity hint from a process environment.
 pub fn process_agent_hint(pid: u32) -> Option<crate::detect::Agent> {
     if pid == 0 {

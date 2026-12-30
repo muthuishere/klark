@@ -33,6 +33,38 @@ pub(crate) struct HandoffAgentState {
     acquisition_pending: bool,
 }
 
+/// A managed launch still pending when a live handoff takes the pane.
+#[cfg(unix)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct HandoffLaunch {
+    name: String,
+    kind: String,
+    phase: HandoffLaunchPhase,
+    #[serde(default)]
+    remaining_ms: u64,
+    #[serde(default)]
+    startup_evidence: bool,
+    /// The agent's process has been in the foreground.
+    #[serde(default)]
+    agent_ran: bool,
+}
+
+#[cfg(unix)]
+impl HandoffLaunch {
+    pub(crate) fn agent_ran(&self) -> bool {
+        self.agent_ran
+    }
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum HandoffLaunchPhase {
+    AwaitingShell,
+    Pending,
+    Blocked,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SuppressedFullLifecycleHookReport {
     agent_label: String,
@@ -76,7 +108,16 @@ enum ManagedAgentPhase {
     },
     Blocked,
     Active,
+    /// Registered, but the command is not typed yet: the shell is starting.
+    AwaitingShell {
+        deadline: Instant,
+    },
 }
+
+/// How long a launch that needs startup evidence waits for it once a startup
+/// dialog is gone, before an idle screen is taken at its word: without a bound
+/// a manifest that drifted would hold the person's input for ever.
+const STARTUP_EVIDENCE_GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ManagedAgent {
@@ -151,6 +192,15 @@ pub struct TerminalState {
     agent_name_auto_suppressed: bool,
     agent_name_owner: Option<AgentNameOwner>,
     managed_agent: Option<ManagedAgent>,
+    /// `Some` when the launch waits for the manifest's `[startup]` evidence
+    /// rather than the settle delay; the value says whether it was seen.
+    managed_startup_evidence: Option<bool>,
+    /// Since when a blocked launch has looked idle without startup evidence.
+    managed_unblocked_at: Option<Instant>,
+    /// The task held for a launch, if any: see `AgentInfo::startup_task`.
+    pub startup_task: Option<crate::api::schema::AgentStartupTask>,
+    /// Why klark answered the launch's folder trust prompt, if it did.
+    pub trust_answered: Option<crate::api::schema::AgentTrustAnswer>,
     codex_prompt_ready: bool,
     managed_agent_launch_session: Option<crate::agent_resume::PersistedAgentSession>,
     hook_report_sequences: HashMap<String, u64>,
@@ -199,6 +249,10 @@ impl TerminalState {
             agent_name_auto_suppressed: false,
             agent_name_owner: None,
             managed_agent: None,
+            managed_startup_evidence: None,
+            managed_unblocked_at: None,
+            startup_task: None,
+            trust_answered: None,
             codex_prompt_ready: false,
             managed_agent_launch_session: None,
             hook_report_sequences: HashMap::new(),
@@ -257,6 +311,83 @@ impl TerminalState {
             sequence: self.hook_report_sequences.get(&authority.source).copied(),
             acquisition_pending: self.agent_process_acquisition_pending,
         })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn handoff_launch(&self, now: Instant) -> Option<HandoffLaunch> {
+        let managed = self.managed_agent?;
+        let (phase, deadline) = match managed.phase {
+            ManagedAgentPhase::AwaitingShell { deadline } => {
+                (HandoffLaunchPhase::AwaitingShell, Some(deadline))
+            }
+            ManagedAgentPhase::Pending { deadline, .. } => {
+                (HandoffLaunchPhase::Pending, Some(deadline))
+            }
+            ManagedAgentPhase::Blocked => (HandoffLaunchPhase::Blocked, None),
+            ManagedAgentPhase::Active => return None,
+        };
+        let remaining = deadline.map_or(Duration::ZERO, |deadline| {
+            deadline.saturating_duration_since(now)
+        });
+        let agent_ran = matches!(
+            managed.phase,
+            ManagedAgentPhase::Pending {
+                observed_expected: true,
+                ..
+            } | ManagedAgentPhase::Blocked
+        );
+        Some(HandoffLaunch {
+            agent_ran,
+            name: self.agent_name.clone()?,
+            kind: crate::detect::agent_label(managed.kind).to_owned(),
+            phase,
+            remaining_ms: u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX),
+            startup_evidence: self.managed_startup_evidence.is_some(),
+        })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn restore_handoff_launch(
+        &mut self,
+        launch: HandoffLaunch,
+        now: Instant,
+        settle_delay: Duration,
+    ) {
+        let Some(kind) = crate::detect::parse_agent_label(&launch.kind) else {
+            return;
+        };
+        self.begin_managed_agent(
+            launch.name,
+            kind,
+            now,
+            settle_delay,
+            Duration::from_millis(launch.remaining_ms),
+        );
+        if launch.startup_evidence {
+            self.require_managed_startup_evidence();
+        }
+        match launch.phase {
+            HandoffLaunchPhase::AwaitingShell => self.await_managed_shell(),
+            HandoffLaunchPhase::Pending => {}
+            HandoffLaunchPhase::Blocked => {
+                if let Some(managed) = &mut self.managed_agent {
+                    managed.phase = ManagedAgentPhase::Blocked;
+                }
+                // The dialog is taken to be up until the detector says otherwise.
+                self.detected_agent = Some(kind);
+                self.fallback_state = AgentState::Blocked;
+                self.set_effective_state(AgentState::Blocked);
+            }
+        }
+    }
+
+    /// Ends a carried launch whose agent left the shell before this server's
+    /// detector could see it, so no exit will be reported.
+    pub(crate) fn end_departed_launch(&mut self) {
+        self.clear_agent_name();
+        self.detected_agent = None;
+        self.fallback_state = AgentState::Unknown;
+        self.set_effective_state(AgentState::Unknown);
     }
 
     #[cfg(unix)]
@@ -2197,6 +2328,10 @@ impl TerminalState {
         timeout: Duration,
     ) {
         self.codex_prompt_ready = false;
+        self.managed_startup_evidence = None;
+        self.managed_unblocked_at = None;
+        self.startup_task = None;
+        self.trust_answered = None;
         self.set_agent_name(name);
         self.agent_process_acquisition_pending = true;
         self.agent_name_owner = Some(AgentNameOwner {
@@ -2213,11 +2348,86 @@ impl TerminalState {
         });
     }
 
+    /// Makes the pending launch ready on startup evidence instead of after the
+    /// settle delay. Until the evidence arrives it stays pending to its deadline.
+    pub fn require_managed_startup_evidence(&mut self) {
+        if let Some(ManagedAgent {
+            phase: ManagedAgentPhase::Pending { ready_after, .. },
+            ..
+        }) = &mut self.managed_agent
+        {
+            *ready_after = None;
+            self.managed_startup_evidence = Some(false);
+        }
+    }
+
+    /// The deadline of a pending launch that is waiting for startup evidence.
+    pub fn managed_startup_deadline(&self) -> Option<Instant> {
+        self.managed_startup_evidence?;
+        match self.managed_agent?.phase {
+            ManagedAgentPhase::Pending { deadline, .. } => Some(deadline),
+            ManagedAgentPhase::Blocked
+            | ManagedAgentPhase::Active
+            | ManagedAgentPhase::AwaitingShell { .. } => None,
+        }
+    }
+
+    /// Whether a launch stopped at a startup dialog still needs startup evidence.
+    pub fn managed_startup_blocked_observing(&self) -> bool {
+        self.managed_startup_evidence.is_some()
+            && self
+                .managed_agent
+                .is_some_and(|managed| managed.phase == ManagedAgentPhase::Blocked)
+    }
+
+    /// Makes a launch just begun wait for its shell before its command is typed.
+    /// The launch deadline covers the wait.
+    pub fn await_managed_shell(&mut self) {
+        if let Some(ManagedAgent { phase, .. }) = &mut self.managed_agent {
+            if let ManagedAgentPhase::Pending { deadline, .. } = *phase {
+                *phase = ManagedAgentPhase::AwaitingShell { deadline };
+            }
+        }
+    }
+
+    pub fn managed_agent_awaiting_shell(&self) -> bool {
+        self.managed_agent
+            .is_some_and(|managed| matches!(managed.phase, ManagedAgentPhase::AwaitingShell { .. }))
+    }
+
+    /// The command of a launch that waited for its shell is being typed now.
+    pub fn managed_shell_ready(&mut self, now: Instant, settle_delay: Duration) {
+        if let Some(ManagedAgent { phase, .. }) = &mut self.managed_agent {
+            if let ManagedAgentPhase::AwaitingShell { deadline } = *phase {
+                *phase = ManagedAgentPhase::Pending {
+                    ready_after: Some(now.checked_add(settle_delay).unwrap_or(now)),
+                    deadline,
+                    observed_expected: false,
+                };
+            }
+        }
+    }
+
+    pub fn observe_managed_startup(&mut self, ready: bool) -> Option<TerminalStateMutation> {
+        let managed = self.managed_agent?;
+        if (self.managed_startup_deadline().is_none() && !self.managed_startup_blocked_observing())
+            || self.detected_agent != Some(managed.kind)
+            || self.recent_agent_process_exit.is_some()
+            || self.managed_startup_evidence == Some(ready)
+        {
+            return None;
+        }
+        self.managed_startup_evidence = Some(ready);
+        Some(TerminalStateMutation::default())
+    }
+
     pub fn managed_agent_launch_pending(&self) -> bool {
         self.managed_agent.is_some_and(|managed| {
             matches!(
                 managed.phase,
-                ManagedAgentPhase::Pending { .. } | ManagedAgentPhase::Blocked
+                ManagedAgentPhase::Pending { .. }
+                    | ManagedAgentPhase::Blocked
+                    | ManagedAgentPhase::AwaitingShell { .. }
             )
         })
     }
@@ -2246,15 +2456,18 @@ impl TerminalState {
     }
 
     pub fn next_managed_agent_deadline(&self) -> Option<Instant> {
-        let ManagedAgentPhase::Pending {
-            ready_after,
-            deadline,
-            ..
-        } = self.managed_agent?.phase
-        else {
-            return None;
-        };
-        Some(ready_after.unwrap_or(deadline).min(deadline))
+        match self.managed_agent?.phase {
+            ManagedAgentPhase::Pending {
+                ready_after,
+                deadline,
+                ..
+            } => Some(ready_after.unwrap_or(deadline).min(deadline)),
+            ManagedAgentPhase::AwaitingShell { deadline } => Some(deadline),
+            ManagedAgentPhase::Blocked => self
+                .managed_unblocked_at
+                .map(|since| since + STARTUP_EVIDENCE_GRACE),
+            ManagedAgentPhase::Active => None,
+        }
     }
 
     pub fn reconcile_managed_agent_at(&mut self, now: Instant, process_exited: bool) -> bool {
@@ -2266,7 +2479,9 @@ impl TerminalState {
             ManagedAgentPhase::Pending {
                 observed_expected, ..
             } => observed_expected || known_agent == Some(managed.kind),
-            ManagedAgentPhase::Blocked | ManagedAgentPhase::Active => false,
+            ManagedAgentPhase::Blocked
+            | ManagedAgentPhase::Active
+            | ManagedAgentPhase::AwaitingShell { .. } => false,
         };
         let clear = process_exited
             || known_agent.is_some_and(|agent| agent != managed.kind)
@@ -2277,13 +2492,32 @@ impl TerminalState {
             self.clear_agent_name();
             return true;
         }
+        if let ManagedAgentPhase::AwaitingShell { deadline } = managed.phase {
+            if now >= deadline {
+                self.clear_agent_name();
+                return true;
+            }
+            return false;
+        }
         if managed.phase == ManagedAgentPhase::Blocked {
-            if known_agent == Some(managed.kind)
-                && (self.state == AgentState::Idle
-                    || managed.kind == Agent::Codex
-                        && self.state == AgentState::Unknown
-                        && self.codex_prompt_ready)
-            {
+            let idle = self.state == AgentState::Idle
+                || managed.kind == Agent::Codex
+                    && self.state == AgentState::Unknown
+                    && self.codex_prompt_ready;
+            let ready = match self.managed_startup_evidence {
+                // An agent redraws its input screen before it takes input.
+                Some(true) => !matches!(self.state, AgentState::Blocked | AgentState::Working),
+                Some(false) if idle && known_agent == Some(managed.kind) => {
+                    let since = *self.managed_unblocked_at.get_or_insert(now);
+                    now >= since + STARTUP_EVIDENCE_GRACE
+                }
+                Some(false) => {
+                    self.managed_unblocked_at = None;
+                    false
+                }
+                None => idle,
+            };
+            if known_agent == Some(managed.kind) && ready {
                 self.managed_agent = Some(ManagedAgent {
                     kind: managed.kind,
                     phase: ManagedAgentPhase::Active,
@@ -2304,6 +2538,11 @@ impl TerminalState {
                     kind: managed.kind,
                     phase: ManagedAgentPhase::Blocked,
                 });
+                // Evidence seen before the dialog says nothing about what follows it.
+                if let Some(evidence) = &mut self.managed_startup_evidence {
+                    *evidence = false;
+                }
+                self.managed_unblocked_at = None;
                 return true;
             }
             if now >= deadline {
@@ -2311,12 +2550,17 @@ impl TerminalState {
                 return true;
             }
             if ready_after.is_none_or(|ready_after| now >= ready_after) {
-                if known_agent == Some(managed.kind)
-                    && (self.state == AgentState::Idle
-                        || managed.kind == Agent::Codex
-                            && self.state == AgentState::Unknown
-                            && self.codex_prompt_ready)
-                {
+                // A blocked state has already left this branch above.
+                let ready = match self.managed_startup_evidence {
+                    Some(seen) => seen && self.state != AgentState::Working,
+                    None => {
+                        self.state == AgentState::Idle
+                            || managed.kind == Agent::Codex
+                                && self.state == AgentState::Unknown
+                                && self.codex_prompt_ready
+                    }
+                };
+                if known_agent == Some(managed.kind) && ready {
                     self.managed_agent = Some(ManagedAgent {
                         kind: managed.kind,
                         phase: ManagedAgentPhase::Active,
@@ -2664,6 +2908,127 @@ mod tests {
         terminal.observe_codex_prompt_ready(true);
         assert!(terminal.reconcile_managed_agent_at(now, false));
         assert!(terminal.managed_agent_interactive_ready());
+    }
+
+    fn evidence_launch(kind: Agent, now: Instant) -> TerminalState {
+        let mut terminal = test_terminal();
+        terminal.begin_managed_agent(
+            "reviewer".into(),
+            kind,
+            now,
+            Duration::from_secs(3),
+            Duration::from_secs(10),
+        );
+        terminal.require_managed_startup_evidence();
+        terminal
+    }
+
+    #[test]
+    fn evidence_launch_ignores_idle_frames_and_reports_a_later_blocker() {
+        let now = Instant::now();
+        for kind in [Agent::Claude, Agent::Codex] {
+            let mut terminal = evidence_launch(kind, now);
+            let deadline = now + Duration::from_secs(10);
+            assert_eq!(terminal.managed_startup_deadline(), Some(deadline));
+            assert_eq!(terminal.next_managed_agent_deadline(), Some(deadline));
+
+            terminal.set_detected_state(Some(kind), AgentState::Idle);
+            terminal.observe_codex_prompt_ready(true);
+            terminal.reconcile_managed_agent_at(now + Duration::from_secs(5), false);
+            assert!(terminal.managed_agent_launch_pending());
+            assert!(!terminal.managed_agent_interactive_ready());
+
+            terminal.set_detected_state(Some(kind), AgentState::Blocked);
+            assert!(terminal.reconcile_managed_agent_at(now + Duration::from_secs(5), false));
+            assert!(terminal.managed_agent_launch_pending());
+            assert_eq!(terminal.managed_startup_deadline(), None);
+        }
+    }
+
+    #[test]
+    fn evidence_launch_is_ready_as_soon_as_startup_is_seen() {
+        let now = Instant::now();
+        let mut terminal = evidence_launch(Agent::Claude, now);
+        terminal.set_detected_state(Some(Agent::Claude), AgentState::Working);
+        assert!(terminal.observe_managed_startup(true).is_some());
+        terminal.reconcile_managed_agent_at(now, false);
+        assert!(!terminal.managed_agent_interactive_ready());
+
+        terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+        assert!(terminal.reconcile_managed_agent_at(now, false));
+        assert!(terminal.managed_agent_interactive_ready());
+        assert_eq!(terminal.managed_startup_deadline(), None);
+        assert!(terminal.observe_managed_startup(false).is_none());
+
+        // Later blockers are ordinary state changes.
+        terminal.set_detected_state(Some(Agent::Claude), AgentState::Blocked);
+        terminal.reconcile_managed_agent_at(now, false);
+        assert!(terminal.managed_agent_interactive_ready());
+    }
+
+    #[test]
+    fn a_blocked_evidence_launch_needs_evidence_to_become_active() {
+        let now = Instant::now();
+        let mut terminal = evidence_launch(Agent::Codex, now);
+        terminal.set_detected_state(Some(Agent::Codex), AgentState::Idle);
+        assert!(terminal.observe_managed_startup(true).is_some());
+        terminal.set_detected_state(Some(Agent::Codex), AgentState::Blocked);
+        terminal.reconcile_managed_agent_at(now, false);
+        assert!(terminal.managed_startup_blocked_observing());
+
+        // The dialog is answered; an idle frame and a composer are not enough.
+        terminal.set_detected_state(Some(Agent::Codex), AgentState::Idle);
+        terminal.observe_codex_prompt_ready(true);
+        assert!(!terminal.reconcile_managed_agent_at(now + Duration::from_secs(1), false));
+        assert!(terminal.managed_agent_launch_pending());
+
+        assert!(terminal.observe_managed_startup(true).is_some());
+        assert!(terminal.reconcile_managed_agent_at(now + Duration::from_secs(2), false));
+        assert!(terminal.managed_agent_interactive_ready());
+    }
+
+    #[test]
+    fn a_blocked_evidence_launch_gives_up_on_evidence_eventually() {
+        let now = Instant::now();
+        let mut terminal = evidence_launch(Agent::Claude, now);
+        terminal.set_detected_state(Some(Agent::Claude), AgentState::Blocked);
+        terminal.reconcile_managed_agent_at(now, false);
+        terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+        terminal.reconcile_managed_agent_at(now, false);
+        assert_eq!(
+            terminal.next_managed_agent_deadline(),
+            Some(now + STARTUP_EVIDENCE_GRACE)
+        );
+        assert!(terminal.reconcile_managed_agent_at(now + STARTUP_EVIDENCE_GRACE, false));
+        assert!(terminal.managed_agent_interactive_ready());
+    }
+
+    #[test]
+    fn a_launch_waiting_for_its_shell_is_pending_until_its_deadline() {
+        let now = Instant::now();
+        let mut terminal = evidence_launch(Agent::Claude, now);
+        terminal.await_managed_shell();
+        assert!(terminal.managed_agent_launch_pending());
+        assert!(terminal.managed_agent_awaiting_shell());
+        assert_eq!(
+            terminal.next_managed_agent_deadline(),
+            Some(now + Duration::from_secs(10))
+        );
+        assert!(!terminal.reconcile_managed_agent_at(now + Duration::from_secs(9), false));
+        assert!(terminal.reconcile_managed_agent_at(now + Duration::from_secs(10), false));
+        assert_eq!(terminal.agent_name, None);
+    }
+
+    #[test]
+    fn evidence_launch_stays_pending_until_its_deadline() {
+        let now = Instant::now();
+        let mut terminal = evidence_launch(Agent::Claude, now);
+        terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+        terminal.reconcile_managed_agent_at(now + Duration::from_secs(9), false);
+        assert!(terminal.managed_agent_launch_pending());
+        assert!(terminal.reconcile_managed_agent_at(now + Duration::from_secs(10), false));
+        assert_eq!(terminal.agent_name, None);
+        assert_eq!(terminal.managed_startup_deadline(), None);
     }
 
     #[test]

@@ -24,6 +24,7 @@ and the wire do. E-06 and E-10 are measured against the real hub image, with
 | [E-11](E-11-http-transport.md) | HTTP-only transport (ADR 0013) vs WebSocket: idle cost, active bytes, keystroke latency | done: idle below WS, active 1.25× WS bytes, echo p50 65 ms (1.2×) |
 | [E-12](E-12-ui-performance.md) | UI performance of the old Blazor chat and viewer | done |
 | [E-13](E-13-hub-speed.md) | Go hub: what is slow in the browser, locally and at 150 ms? | done: chat sent twice, no cache, no optimistic send |
+| [E-14](E-14-agent-start-and-ui-latency.md) | Where do the 7 s of an agent start go, and is the UI itself slow? | done: fixed waits, now about 2 s; UI level with herdr; cold start and attach lag tmux |
 
 ## How to rerun
 ```bash

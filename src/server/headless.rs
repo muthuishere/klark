@@ -1185,8 +1185,16 @@ impl HeadlessServer {
                     return false;
                 };
                 if let Some(runtime) = self.runtime_for_terminal_id_string(terminal_id) {
-                    let payload = paste_payload_for_runtime(runtime, &path);
-                    if let Err(err) = runtime.try_send_bytes(Bytes::from(payload)) {
+                    let held = runtime.hold_input(|| crate::pane::HeldInput::Paste(path.clone()));
+                    let sent = match held {
+                        Ok(true) => Ok(()),
+                        Ok(false) => {
+                            let payload = paste_payload_for_runtime(runtime, &path);
+                            runtime.try_send_bytes(Bytes::from(payload))
+                        }
+                        Err(err) => Err(err),
+                    };
+                    if let Err(err) = sent {
                         warn!(client_id, terminal_id = %terminal_id, err = %err, "terminal attach clipboard image paste failed");
                     }
                 }
@@ -3061,6 +3069,7 @@ impl HeadlessServer {
         if matches!(
             &msg.request.method,
             api::schema::Method::WorktreeCreate(_)
+                | api::schema::Method::WorktreeEnsure(_)
                 | api::schema::Method::WorktreeRemove(_)
                 | api::schema::Method::WorktreeList(_)
                 | api::schema::Method::WorktreeOpen(_)
@@ -3383,6 +3392,7 @@ impl HeadlessServer {
             changed = true;
         }
 
+        changed |= self.app.advance_startups(now);
         changed |= self.app.release_host_appearance_if_ready(now);
         changed |= self.app.handle_tab_bar_status_tasks(now);
 

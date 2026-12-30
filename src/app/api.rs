@@ -14,6 +14,12 @@ mod stats;
 mod tabs;
 mod workspaces;
 mod worktrees;
+pub(crate) use worktrees::WaitingWorktreeCreate;
+
+pub(super) use agents::{
+    agent_blocked_up_front, submit_delay, PromptSubmission, ValidatedAgentPrompt,
+};
+pub(super) use responses::{encode_error, encode_error_body, encode_success};
 
 use super::{api_helpers::pane_agent_status, App, Mode, OverlayPaneState, ToastKind};
 use crate::events::AppEvent;
@@ -206,6 +212,17 @@ impl App {
 
         if let AppEvent::WorktreeRemoveFinished(result) = ev {
             return self.handle_api_worktree_remove_finished(*result);
+        }
+
+        if let AppEvent::CheckoutTaskSubmitted {
+            terminal_id,
+            sha256,
+            sent,
+            in_doubt,
+        } = ev
+        {
+            self.finish_direct_checkout_task(&terminal_id, &sha256, sent, in_doubt);
+            return Vec::new();
         }
 
         let mut worktree_restore_updates = Vec::new();
@@ -500,6 +517,10 @@ impl App {
                         terminal.full_lifecycle_hook_authority_active(),
                     );
                     runtime.set_self_reported_agent_active(terminal.self_reported_agent_active());
+                    runtime.set_managed_launch_deadline(terminal.managed_startup_deadline());
+                    runtime.set_managed_startup_observing(
+                        terminal.managed_startup_blocked_observing(),
+                    );
                 }
             }
         }
@@ -1075,6 +1096,9 @@ impl App {
             Method::WorkspaceCreate(params) => {
                 return self.handle_workspace_create(request.id, params);
             }
+            Method::WorkspaceCreateInNewFolder(params) => {
+                return self.handle_workspace_create_in_new_folder(request.id, params);
+            }
             Method::WorkspaceFocus(target) => {
                 return self.handle_workspace_focus(request.id, target);
             }
@@ -1098,6 +1122,14 @@ impl App {
                     request.id,
                     "invalid_request",
                     "worktree discovery is handled asynchronously by the app runtime",
+                );
+            }
+            Method::WorktreeEnsure(params) => {
+                let _ = params;
+                return responses::encode_error(
+                    request.id,
+                    "invalid_request",
+                    "worktree.ensure is handled asynchronously by the app runtime",
                 );
             }
             Method::WorktreeCreate(params) => {

@@ -1260,6 +1260,15 @@
     },
     "request": {
       "$defs": {
+        "AgentCheckoutStart": {
+          "properties": {
+            "any_name": {
+              "description": "The name was not chosen by the caller: any live agent of this kind will do.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "AgentCloseParams": {
           "description": "Closes an agent's pane and records the agent as closed (resumable).",
           "properties": {
@@ -1281,6 +1290,10 @@
         },
         "AgentPromptParams": {
           "properties": {
+            "hold_until_ready": {
+              "description": "For an agent stopped at a startup dialog: hold the prompt until the\nagent is ready and answer at once, instead of `agent_blocked`.",
+              "type": "boolean"
+            },
             "target": {
               "type": "string"
             },
@@ -1397,6 +1410,17 @@
               },
               "type": "array"
             },
+            "checkout": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/AgentCheckoutStart"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a pane in a worktree checkout: answer with the checkout's live agent\ninstead of starting a second one, and send `prompt` to it only once."
+            },
             "kind": {
               "type": "string"
             },
@@ -1406,6 +1430,13 @@
             "pane_id": {
               "type": "string"
             },
+            "prompt": {
+              "description": "A task for the agent, held by the server and submitted when it is ready.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "timeout_ms": {
               "description": "Startup timeout in milliseconds. Values must be greater than 3000 and at most 300000.",
               "format": "uint64",
@@ -1414,6 +1445,14 @@
                 "integer",
                 "null"
               ]
+            },
+            "trust": {
+              "description": "Answer the agent's folder trust prompt for this launch.",
+              "type": "boolean"
+            },
+            "wait_for_shell": {
+              "description": "Accept a pane whose shell is still starting; the server types the\ncommand once the shell is at its prompt.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -4513,6 +4552,34 @@
           ],
           "type": "object"
         },
+        "WorkspaceNewFolderParams": {
+          "properties": {
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "focus": {
+              "default": false,
+              "type": "boolean"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "Absolute path of the folder to create; it must not exist.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
         "WorkspaceRenameParams": {
           "properties": {
             "label": {
@@ -4659,6 +4726,73 @@
             }
           },
           "type": "object"
+        },
+        "WorktreeEnsureParams": {
+          "description": "`worktree.ensure`: `worktree.create` that can be run again. A method of its\nown because the shape of `worktree.create` is frozen for client endpoints.",
+          "properties": {
+            "base": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "focus": {
+              "default": false,
+              "type": "boolean"
+            },
+            "if_exists": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/WorktreeIfExists"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What to do when the branch's checkout already exists. Absent means `error`."
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "trust_repository": {
+              "type": "boolean"
+            },
+            "workspace_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "WorktreeIfExists": {
+          "enum": [
+            "open",
+            "error"
+          ],
+          "type": "string"
         },
         "WorktreeListParams": {
           "properties": {
@@ -5167,6 +5301,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/WorktreeCreateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "worktree.ensure",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/WorktreeEnsureParams"
             }
           },
           "required": [
@@ -6454,6 +6604,22 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "workspace.create_in_new_folder",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/WorkspaceNewFolderParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -6756,6 +6922,17 @@
             "screen_detection_skipped": {
               "type": "boolean"
             },
+            "startup_task": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentStartupTask"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The task held while the agent was starting."
+            },
             "state_change_seq": {
               "default": 0,
               "format": "uint64",
@@ -6819,6 +6996,21 @@
                 "pattern": "^[A-Za-z0-9_-]{1,32}$"
               },
               "type": "object"
+            },
+            "trust_answered": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentTrustAnswer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Klark answered the folder trust prompt of this launch, and why."
+            },
+            "trust_pending": {
+              "description": "The folder trust prompt is up and klark is about to answer it.",
+              "type": "boolean"
             },
             "workspace_id": {
               "type": "string"
@@ -6926,6 +7118,14 @@
           ],
           "type": "string"
         },
+        "AgentStartupTask": {
+          "enum": [
+            "held",
+            "sent",
+            "failed"
+          ],
+          "type": "string"
+        },
         "AgentStatus": {
           "enum": [
             "idle",
@@ -6935,6 +7135,78 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "AgentTaskReport": {
+          "properties": {
+            "sent_at": {
+              "description": "Unix seconds when the task was submitted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/schemas/success_response/$defs/AgentTaskStatus"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "AgentTaskStatus": {
+          "description": "What happened to the task of a checkout start.",
+          "oneOf": [
+            {
+              "enum": [
+                "sent",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "held",
+              "description": "Queued; it is submitted when the agent is ready.",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "description": "Recorded, but the server stopped before it knew the outcome. Not sent again.",
+              "type": "string"
+            },
+            {
+              "const": "different",
+              "description": "The checkout's agent already has another task. This one was not sent.",
+              "type": "string"
+            }
+          ]
+        },
+        "AgentTrustAnswer": {
+          "description": "Why klark answered an agent's folder trust prompt.",
+          "oneOf": [
+            {
+              "const": "known_worktree",
+              "description": "A worktree of a repository the agent already trusted.",
+              "type": "string"
+            },
+            {
+              "const": "new_folder",
+              "description": "A new empty folder klark created for the launch.",
+              "type": "string"
+            },
+            {
+              "const": "all",
+              "description": "`[agents] auto_trust = \"all\"`.",
+              "type": "string"
+            },
+            {
+              "const": "flag",
+              "description": "The launch had `--trust`.",
+              "type": "string"
+            }
+          ]
         },
         "ClientWindowTitleReason": {
           "enum": [
@@ -8484,6 +8756,13 @@
             "pane_id": {
               "type": "string"
             },
+            "shell_at_prompt": {
+              "description": "The shell leads the foreground process group and the PTY is in\nnon-canonical mode, as a line editor at its prompt leaves it. Absent\nwhere that cannot be known.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "shell_pid": {
               "format": "uint32",
               "minimum": 0,
@@ -9543,6 +9822,14 @@
             },
             {
               "properties": {
+                "already_open": {
+                  "description": "The branch's checkout already existed and was reused.",
+                  "type": "boolean"
+                },
+                "new_workspace": {
+                  "description": "With `already_open`: a workspace was opened for it by this request.",
+                  "type": "boolean"
+                },
                 "root_pane": {
                   "$ref": "#/schemas/success_response/$defs/PaneInfo"
                 },
@@ -9707,6 +9994,20 @@
                   },
                   "type": "array"
                 },
+                "reused": {
+                  "description": "A live agent answered the request; nothing was started.",
+                  "type": "boolean"
+                },
+                "task": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/AgentTaskReport"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "type": {
                   "const": "agent_started",
                   "type": "string"
@@ -9730,6 +10031,10 @@
                     "string",
                     "null"
                   ]
+                },
+                "held": {
+                  "description": "The agent is still starting: the prompt is held and will be\nsubmitted when it is ready.",
+                  "type": "boolean"
                 },
                 "type": {
                   "const": "agent_prompted",
@@ -10725,6 +11030,11 @@
         },
         "ServerCapabilities": {
           "properties": {
+            "checkout_tasks": {
+              "default": false,
+              "description": "Supports `agent.start` `prompt` and `checkout`, and `worktree.ensure`.",
+              "type": "boolean"
+            },
             "detached_server_daemon": {
               "default": false,
               "type": "boolean"

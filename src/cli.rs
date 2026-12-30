@@ -812,6 +812,17 @@ pub(super) fn send_request(request: &Request) -> std::io::Result<serde_json::Val
         .map_err(|err| map_server_not_running_or_io(err, &request.id, &client))
 }
 
+/// The server's capabilities, with the same errors as `send_request` when there
+/// is no server to ask.
+pub(super) fn server_capabilities(
+    request_id: &str,
+) -> std::io::Result<Option<crate::api::schema::ServerCapabilities>> {
+    let client = target::api_client()?;
+    target::server_status(&client)
+        .map(|status| status.capabilities)
+        .map_err(|err| map_server_not_running_or_io(err, request_id, &client))
+}
+
 pub(super) fn send_request_unchecked(request: &Request) -> std::io::Result<serde_json::Value> {
     let client = target::api_client()?;
     client
