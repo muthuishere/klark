@@ -92,7 +92,9 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          # The binaries come from the release. A run by hand takes the package files (npm/) from its
+          # branch, so the README can be newer than the tag.
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
