@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.2
 
 ### Fixed
 - Linux: the binaries start on Ubuntu 22.04, Debian 12 and newer. They needed glibc 2.39 (Ubuntu 24.04).
