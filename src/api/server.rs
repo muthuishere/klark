@@ -74,6 +74,7 @@ fn default_capabilities() -> Option<ServerCapabilities> {
         endpoint_protocol_generation: Some(crate::protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION),
         surface_interest: true,
         health_check: true,
+        checkout_tasks: true,
         ssh_agent_registration: false,
     })
 }
@@ -1024,6 +1025,7 @@ fn caller_timeout_dispatch_uses_timeout_error() {
                 target: "reviewer".into(),
                 text: "review this".into(),
                 wait: None,
+                hold_until_ready: false,
             }),
         },
         &tx,
@@ -1399,6 +1401,7 @@ mod tests {
                 ),
                 surface_interest: true,
                 health_check: true,
+                checkout_tasks: false,
                 ssh_agent_registration: false,
             }),
             None,

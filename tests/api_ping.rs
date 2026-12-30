@@ -122,6 +122,24 @@ fn spawn_klark_with_options(
     path_override: Option<&Path>,
     shell: &str,
 ) -> SpawnedKlark {
+    spawn_klark_with_env(
+        config_home,
+        runtime_dir,
+        socket_path,
+        path_override,
+        shell,
+        &[],
+    )
+}
+
+fn spawn_klark_with_env(
+    config_home: &Path,
+    runtime_dir: &Path,
+    socket_path: &Path,
+    path_override: Option<&Path>,
+    shell: &str,
+    envs: &[(&str, &Path)],
+) -> SpawnedKlark {
     fs::create_dir_all(config_home.join("klark")).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -152,6 +170,10 @@ fn spawn_klark_with_options(
     cmd.env_remove("KLARK_ENV");
     if let Some(path) = path_override {
         cmd.env("PATH", path);
+    }
+
+    for (key, value) in envs {
+        cmd.env(key, value);
     }
 
     let child = pair.slave.spawn_command(cmd).unwrap();
@@ -2670,4 +2692,360 @@ fn metadata_status_subscription_filter_and_ttl_expiry_are_observable() {
     assert!(expiry_event["data"]["title"].is_null());
 
     cleanup_spawned_klark(child, base);
+}
+
+/// ADR 0017: a path printed in a pane is found and opened through a running server.
+#[test]
+fn pane_path_resolve_and_open_over_socket() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("klark.sock");
+    let project = base.join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("notes.md"), "one\ntwo\n").unwrap();
+    let spawned = spawn_klark(&config_home, &runtime_dir, &socket_path);
+    wait_for_socket(&socket_path, Duration::from_secs(10));
+
+    let request = |method: &str, params: serde_json::Value| {
+        send_request(
+            &socket_path,
+            &serde_json::json!({"id": method, "method": method, "params": params}).to_string(),
+        )
+    };
+    let created = request(
+        "workspace.create",
+        serde_json::json!({"cwd": project, "focus": true}),
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no pane in {created}"))
+        .to_string();
+    // The typed command holds "%s", so only the output holds the two names.
+    request(
+        "pane.send_input",
+        serde_json::json!({
+            "pane_id": pane_id,
+            "text": "clear; printf '%s.md:2\\nabsent%s\\n' notes .md",
+            "keys": ["Enter"],
+        }),
+    );
+    let waited = request(
+        "pane.wait_for_output",
+        serde_json::json!({
+            "pane_id": pane_id,
+            "source": "visible",
+            "match": {"type": "substring", "value": "absent.md"},
+            "timeout_ms": 5000,
+        }),
+    );
+    assert_eq!(waited["result"]["type"], "output_matched", "{waited}");
+    let read = request(
+        "pane.read",
+        serde_json::json!({"pane_id": pane_id, "source": "visible"}),
+    );
+    let text = read["result"]["read"]["text"].as_str().unwrap().to_string();
+    let row_of = |needle: &str| {
+        text.lines()
+            .position(|line| line.starts_with(needle))
+            .unwrap_or_else(|| panic!("{needle} not in {text:?}"))
+    };
+    let resolve = |row: usize| {
+        request(
+            "pane.path.resolve",
+            serde_json::json!({"pane_id": pane_id, "viewport_row": row, "col": 2}),
+        )
+    };
+
+    let found = resolve(row_of("notes.md:2"));
+    let target = &found["result"]["target"];
+    assert_eq!(target["kind"], "file", "{found}");
+    assert_eq!(target["line"], 2, "{found}");
+    let path = target["path"].as_str().unwrap().to_string();
+    assert!(path.ends_with("/project/notes.md"), "{found}");
+    let missing = resolve(row_of("absent.md"));
+    assert!(missing["result"]["target"].is_null(), "{missing}");
+
+    let opened = request(
+        "pane.path.open",
+        serde_json::json!({"path": path, "line": 2}),
+    );
+    assert!(opened["error"].is_null(), "{opened}");
+
+    cleanup_spawned_klark(spawned, base);
+}
+
+#[test]
+fn input_sent_while_the_shell_is_still_starting_reaches_the_agent_in_order() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("klark.sock");
+    let bin = base.join("bin");
+    let home = base.join("home");
+    let log = base.join("agent.log");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    // A copy of perl, so the process is named like the agent.
+    fs::copy("/usr/bin/perl", bin.join("opencode")).unwrap();
+    // A slow rc file; PATH is set after the system profile has had its say.
+    let rc = format!("sleep 2\nexport PATH='{}':$PATH\n", bin.display());
+    fs::write(home.join(".bash_profile"), &rc).unwrap();
+    fs::write(home.join(".bashrc"), &rc).unwrap();
+
+    let child = spawn_klark_with_env(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        None,
+        "/bin/bash",
+        &[("HOME", &home)],
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let call = |method: &str, params: serde_json::Value| {
+        let response = send_request(
+            &socket_path,
+            &serde_json::json!({"id": method, "method": method, "params": params}).to_string(),
+        );
+        assert!(response.get("error").is_none(), "{method}: {response}");
+        response
+    };
+    let workspace = call(
+        "workspace.create",
+        serde_json::json!({"cwd": base.display().to_string(), "focus": false}),
+    );
+    let pane_id = workspace["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let send_text = |text: &str| {
+        call(
+            "pane.send_text",
+            serde_json::json!({"pane_id": pane_id, "text": text}),
+        )
+    };
+
+    send_text("early");
+    // Echoes each line it reads into the log.
+    let script = format!(
+        "BEGIN {{ open L, q(>>), q({}); select((select(L), $| = 1)[0]) }} print L $_",
+        log.display()
+    );
+    let started = call(
+        "agent.start",
+        serde_json::json!({
+            "name": "reviewer",
+            "kind": "opencode",
+            "pane_id": pane_id,
+            "args": ["-ne", script],
+            "timeout_ms": 30_000,
+            "wait_for_shell": true,
+            "prompt": "the task"
+        }),
+    );
+    assert_eq!(started["result"]["agent"]["launch_pending"], true);
+    assert_eq!(started["result"]["agent"]["startup_task"], "held");
+    send_text(" and late");
+    call(
+        "pane.send_keys",
+        serde_json::json!({"pane_id": pane_id, "keys": ["Enter"]}),
+    );
+
+    let expected = "the task\nearly and late\n";
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut read = String::new();
+    while Instant::now() < deadline && read != expected {
+        thread::sleep(Duration::from_millis(100));
+        read = fs::read_to_string(&log).unwrap_or_default();
+    }
+    let screen = call(
+        "pane.read",
+        serde_json::json!({"pane_id": pane_id, "source": "recent"}),
+    );
+    assert_eq!(read, expected, "screen: {screen}");
+    let agent = call("agent.get", serde_json::json!({"target": "reviewer"}));
+    assert_eq!(agent["result"]["agent"]["startup_task"], "sent");
+
+    cleanup_spawned_klark(child, base);
+}
+
+#[test]
+fn worktree_create_with_a_prompt_run_twice_delivers_it_once() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("klark.sock");
+    let bin = base.join("bin");
+    let home = base.join("home");
+    let repo = base.join("repo");
+    let lib = base.join("lib");
+    let log = base.join("agent.log");
+    for dir in [&bin, &home, &repo, &lib] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    // A copy of perl, so the process is named like the agent. It takes no
+    // arguments here, so the module does the reading.
+    fs::copy("/usr/bin/perl", bin.join("opencode")).unwrap();
+    fs::write(
+        lib.join("fakeagent.pm"),
+        format!(
+            "package fakeagent; open L, q(>>), q({}); select((select(L), $| = 1)[0]); \
+             while (<STDIN>) {{ print L $_ }} 1;\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    let rc = format!(
+        "export PATH='{}':$PATH\nexport PERL5LIB='{}'\nexport PERL5OPT=-Mfakeagent\n",
+        bin.display(),
+        lib.display()
+    );
+    fs::write(home.join(".bash_profile"), &rc).unwrap();
+    fs::write(home.join(".bashrc"), &rc).unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args([
+                "-c",
+                "user.email=klark@example.invalid",
+                "-c",
+                "user.name=Klark",
+            ])
+            .args(args)
+            .env("HOME", &home)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "initial"]);
+
+    let child = spawn_klark_with_env(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        None,
+        "/bin/bash",
+        &[("HOME", &home)],
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+
+    let create = |prompt: &str| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_klark"));
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("KLARK_") && key != "KLARK_NO_SKILL_INSTALL" {
+                command.env_remove(key);
+            }
+        }
+        command
+            .args(["worktree", "create", "--cwd"])
+            .arg(&repo)
+            .args([
+                "--branch", "topic", "--agent", "opencode", "--prompt", prompt,
+            ])
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &config_home)
+            .env("XDG_STATE_HOME", &config_home)
+            .env("XDG_RUNTIME_DIR", &runtime_dir)
+            .env("KLARK_SOCKET_PATH", &socket_path);
+        command.output().unwrap()
+    };
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+
+    // Two at the same time, then once more.
+    let (first, second) = thread::scope(|scope| {
+        let first = scope.spawn(|| create("the task"));
+        let second = scope.spawn(|| create("the task"));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    let third = create("the task");
+    for output in [&first, &second, &third] {
+        assert!(
+            output.status.success(),
+            "stdout: {}\nstderr: {}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+    }
+    assert!(
+        text(&third.stderr).contains("already sent"),
+        "{}",
+        text(&third.stderr)
+    );
+    let other = create("another task");
+    assert!(!other.status.success());
+    assert!(
+        text(&other.stderr).contains("klark msg send"),
+        "{}",
+        text(&other.stderr)
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut read = String::new();
+    while Instant::now() < deadline && read != "the task\n" {
+        thread::sleep(Duration::from_millis(100));
+        read = fs::read_to_string(&log).unwrap_or_default();
+    }
+    // A late second delivery would arrive about now.
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(fs::read_to_string(&log).unwrap_or_default(), "the task\n");
+    let listed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["worktree", "list", "--porcelain"])
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    // The repository itself and one linked checkout.
+    assert_eq!(text(&listed.stdout).matches("worktree /").count(), 2);
+    let agents = send_request(
+        &socket_path,
+        r#"{"id":"agents","method":"agent.list","params":{}}"#,
+    );
+    assert_eq!(
+        agents["result"]["agents"].as_array().map(Vec::len),
+        Some(1),
+        "{agents}"
+    );
+    let workspaces = send_request(
+        &socket_path,
+        r#"{"id":"workspaces","method":"workspace.list","params":{}}"#,
+    );
+    // The repository's workspace and the worktree's.
+    assert_eq!(
+        workspaces["result"]["workspaces"].as_array().map(Vec::len),
+        Some(2),
+        "{workspaces}"
+    );
+
+    cleanup_spawned_klark(child, base);
+}
+
+#[test]
+fn worktree_create_without_a_server_says_so() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    fs::create_dir_all(&base).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_klark"));
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("KLARK_") && key != "KLARK_NO_SKILL_INSTALL" {
+            command.env_remove(key);
+        }
+    }
+    let output = command
+        .args(["worktree", "create", "--agent", "codex", "--prompt", "task"])
+        .env("HOME", &base)
+        .env("XDG_CONFIG_HOME", &base)
+        .env("XDG_STATE_HOME", &base)
+        .env("KLARK_SOCKET_PATH", base.join("absent.sock"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("server_not_running"), "{stderr}");
+    cleanup_test_base(&base);
 }

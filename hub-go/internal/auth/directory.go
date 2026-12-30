@@ -202,6 +202,9 @@ func (s *Service) SeedMock() error {
 		users = []config.MockLDAPUser{{Name: "user1", Password: "user1pass"}, {Name: "user2", Password: "user2pass"}}
 	}
 	for _, u := range users {
+		if s.Reserved(u.Name) {
+			continue
+		}
 		h, err := HashPassword(u.Password)
 		if err != nil {
 			return err

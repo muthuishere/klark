@@ -45,7 +45,8 @@ A transport with `resumes: true` (`httpTransport` is one) sends the current chat
 
 `Sidebar` lists `MachineTree[]` (from `transport.machines()` + `transport.tree(id)`), grouped by project folder with
 blocked agents first: props `items`, `current`, `hrefFor`, `onOpen`, `filter`/`onFilterChange`, `store`,
-`renderGroupExtra`, `header`, `footer`. `Terminal` (a `ref` with `write` / `reset` / `resize`) draws the pane at its own
+`renderGroupExtra`, `header`, `footer`, `notice` (a line on top of the list, e.g. that the hub is away). When a tree request
+fails, keep the machine's last `tree` and set `error`: the list stays and says it may be old (`loading`: the first tree is on its way). `Terminal` (a `ref` with `write` / `reset` / `resize`) draws the pane at its own
 geometry; pass it as the last argument of `useChat(hub, m, a, true, termRef)` to stream frames into it.
 
 ## Exports

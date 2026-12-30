@@ -68,6 +68,16 @@ pub(crate) fn read_fd(fd: std::os::fd::RawFd, data: &mut [u8]) -> std::io::Resul
     }
 }
 
+/// Whether the tty behind `fd` is in canonical (line) input mode. On a PTY
+/// master this reads the settings the child applied to its side.
+pub(crate) fn tty_canonical_input(fd: std::os::fd::RawFd) -> Option<bool> {
+    let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(fd, &mut termios) } != 0 {
+        return None;
+    }
+    Some(termios.c_lflag & libc::ICANON != 0)
+}
+
 /// The tty's erase character (VERASE) on stdin, when one is set.
 pub(super) fn terminal_erase_byte() -> Option<u8> {
     let mut termios: libc::termios = unsafe { std::mem::zeroed() };
@@ -549,6 +559,25 @@ fn fits_unix_socket_path(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 
     path.as_os_str().as_bytes().len() <= 103
+}
+
+/// Whether anyone may execute the file.
+pub(crate) fn has_execute_bit(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+/// Opens a regular file for reading. A FIFO or a device is refused without being waited on.
+pub(crate) fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    Ok(file)
 }
 
 /// The machine's node name, as shown by tmux's `#h`.

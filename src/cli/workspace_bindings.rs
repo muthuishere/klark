@@ -200,6 +200,16 @@ pub(crate) fn command() -> Command {
     Command::new("workspace")
         .about("Manage workspaces over the socket API")
         .subcommands(LEAVES.iter().map(Leaf::command))
+        // Split off by `workspace.rs`: it selects another method.
+        .mut_subcommand("create", |create| {
+            create.arg(
+                Arg::new("new_folder")
+                    .long("new-folder")
+                    .value_name("PATH")
+                    .value_hint(clap::ValueHint::AnyPath)
+                    .help("Create this folder (it must not exist) and open the workspace in it; the first agent started there may trust it"),
+            )
+        })
 }
 
 #[cfg(test)]

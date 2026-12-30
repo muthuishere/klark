@@ -35,7 +35,9 @@ spec:
           env:
             # - name: HUB_PUBLIC_URL # the address people open; used in klark hub connect links
             #   value: http://<node-ip>:30080
-            - name: HUB_ADMIN_PASSWORD # used only on first start
+            # - name: KLARKHUB_ADMIN_USER # the username, used when the account is first created
+            #   value: admin
+            - name: KLARKHUB_ADMIN_PASSWORD # 8-72 characters; wins on every start
               valueFrom:
                 secretKeyRef: { name: klarkhub, key: admin-password, optional: true }
             - name: HUB_SESSION_KEY

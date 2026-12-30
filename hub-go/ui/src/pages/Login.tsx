@@ -39,7 +39,7 @@ export function Login() {
       setMe(await login(user, pw));
       nav(from, { replace: true });
     } catch (x) {
-      setErr((x as Error).message === 'Error 401' || (x as { status?: number }).status === 401 ? 'Wrong user name or password.' : (x as Error).message);
+      setErr((x as Error).message === 'Error 401' || (x as { status?: number }).status === 401 ? 'Wrong username or password.' : (x as Error).message);
     } finally { setBusy(false); }
   };
   const adfs = prov?.adfs?.enabled ? prov.adfs : null;
@@ -54,9 +54,9 @@ export function Login() {
       {urlErr && <p className="error" role="alert">{urlErr}</p>}
       {showStatic && (
         <form onSubmit={submit}>
-          <label>User name<input name="username" autoComplete="username" autoCapitalize="none" required value={user} onChange={(e) => setUser(e.target.value)} /></label>
+          <label>Username<input name="username" autoComplete="username" autoCapitalize="none" required value={user} onChange={(e) => setUser(e.target.value)} /></label>
           <label>Password<input name="password" type="password" autoComplete="current-password" required value={pw} onChange={(e) => setPw(e.target.value)} /></label>
-          {dir?.name && <p className="muted">Signs in admin users and {dir.name} users.</p>}
+          {dir?.name && <p className="muted">Signs in this hub's own accounts and {dir.name} users.</p>}
           {mock && <p className="muted">{dir?.name || 'Mock LDAP'}: try user1 / user1pass</p>}
           {err && <p className="error" role="alert">{err}</p>}
           <button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>

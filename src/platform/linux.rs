@@ -15,11 +15,11 @@ mod clipboard;
 
 pub(crate) use super::unix_common::{
     configure_status_command, create_remote_private_dir, create_remote_ssh_config_dir,
-    create_remote_ssh_config_file, hostname, local_datetime, remote_bridge_endpoint_path,
-    remote_private_temp_base, remote_reattach_argument, remote_reattach_program,
-    remote_ssh_config_paths, set_default_plugin_pane_pwd, shutdown_client_stream,
-    status_commands_supported, wait_client_stream_readable, write_client_stream,
-    ClientStreamReader, PinnedSshControlSocket, StatusCommandGuard,
+    create_remote_ssh_config_file, has_execute_bit, hostname, local_datetime, open_regular_file,
+    remote_bridge_endpoint_path, remote_private_temp_base, remote_reattach_argument,
+    remote_reattach_program, remote_ssh_config_paths, set_default_plugin_pane_pwd,
+    shutdown_client_stream, status_commands_supported, wait_client_stream_readable,
+    write_client_stream, ClientStreamReader, PinnedSshControlSocket, StatusCommandGuard,
 };
 
 #[cfg(test)]
@@ -785,6 +785,23 @@ pub fn process_cwd(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
+/// The values of `names` in a process's own environment; `None` when it cannot
+/// be read.
+pub(crate) fn process_env_values(
+    pid: u32,
+    names: &[&str],
+) -> Option<Vec<Option<std::ffi::OsString>>> {
+    if pid == 0 {
+        return None;
+    }
+    let (_, comm, state) = process_pgrp_comm_and_state(pid)?;
+    if !process_allows_remote_memory_read(state, &comm, running_inside_wsl()) {
+        return None;
+    }
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    super::env_values(&environ, names)
+}
+
 /// Read a Klark agent identity hint from a process environment.
 pub fn process_agent_hint(pid: u32) -> Option<crate::detect::Agent> {
     if pid == 0 {
@@ -879,6 +896,17 @@ pub fn clipboard_text_matches(_bytes: &[u8]) -> Option<bool> {
 pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
     Command::new("xdg-open")
         .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Some)
+}
+
+/// Opens the folder that holds the file. Linux has no common way to select a file in it.
+pub(crate) fn reveal_path(path: &std::path::Path) -> std::io::Result<Option<std::process::Child>> {
+    Command::new("xdg-open")
+        .arg(path.parent().unwrap_or(path))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

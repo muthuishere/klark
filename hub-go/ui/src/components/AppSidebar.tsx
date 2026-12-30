@@ -15,7 +15,7 @@ const closeDrawer = () => document.documentElement.classList.remove('drawer-open
 
 /** The package Sidebar with klark's brand, routes, account menu and theme picker. */
 export function AppSidebar() {
-  const { items, loaded } = useMachines();
+  const { items, loaded, error } = useMachines();
   const { me, signOut } = useAuth();
   const params = useParams();
   const nav = useNavigate();
@@ -32,6 +32,7 @@ export function AppSidebar() {
         hrefFor={(m, p) => url(route(m, p).slice(1))}
         onOpen={(m, p) => { closeDrawer(); nav(route(m, p)); }}
         empty={<p className="empty pad">No machines are linked yet. On a machine, run <code>klark hub connect</code>.</p>}
+        notice={error && <p className="error pad" role="alert">{error} {items.length > 0 ? 'This list may be out of date.' : ''} Trying again…</p>}
         header={<>
           <Link className="brand" to="/" onClick={closeDrawer}><span className="brand-text">klark</span></Link>
           <button type="button" className="icon side-x" aria-label="Close sidebar" title="Close sidebar" onClick={() => { document.documentElement.classList.add('side-closed'); writeStore('side', 'closed'); }}><IconSidebar /></button>
@@ -47,6 +48,7 @@ export function AppSidebar() {
               ))}
             </div>
             <button type="button" className="menu-item" onClick={openShortcutHelp}>Keyboard shortcuts</button>
+            <Link to="/settings/account">Account settings</Link>
             <Link to="/messages">Messages</Link>
             {me?.admin && <><Link to="/admin/users">Users</Link><Link to="/admin/directory">Sign-in directory</Link><Link to="/admin/machines">Machines</Link></>}
             <button type="button" className="menu-item" onClick={() => void signOut()}>Sign out</button>

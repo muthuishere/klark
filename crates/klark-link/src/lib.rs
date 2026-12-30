@@ -293,6 +293,8 @@ pub struct Session {
     /// Upstreams of non-default sessions, resolved lazily and dropped on error.
     others: HashMap<String, Upstream>,
     default_down_logged: bool,
+    /// The last snapshot of each running session, sent while it is too busy to answer.
+    last_snapshots: HashMap<String, Value>,
     /// `--agents`; `None` exposes everything.
     pub agents: Option<AgentFilter>,
     /// Every agent with whether it is exposed, and when that was computed.
@@ -302,6 +304,10 @@ pub struct Session {
 /// How long an exposure decision is reused for input and reads. A miss always
 /// recomputes, so an agent that just started is never refused for long.
 const EXPOSURE_TTL: Duration = Duration::from_secs(2);
+
+/// How long one session may take over its snapshot. Less than the hub waits for
+/// the whole tree (5 s), so a busy session never costs the others their place.
+const SNAPSHOT_WAIT: Duration = Duration::from_secs(3);
 
 impl Session {
     pub fn new(upstream: Upstream) -> Self {
@@ -316,6 +322,7 @@ impl Session {
             sessions: None,
             others: HashMap::new(),
             default_down_logged: false,
+            last_snapshots: HashMap::new(),
             agents: None,
             exposure: None,
         }
@@ -876,64 +883,98 @@ impl Session {
 impl Session {
     /// The default session's snapshot merged with every other running
     /// session's (namespaced). Sessions that started or stopped since the last
-    /// pull simply appear or disappear. Without other sessions the default
+    /// pull simply appear or disappear; one that runs but does not answer in
+    /// time keeps its last snapshot. Without other sessions the default
     /// snapshot goes out unchanged, exactly as before.
     fn snapshot_all(&mut self) -> Value {
         self.refresh_exposure();
-        let default = self
-            .upstream
-            .snapshot()
-            .map(|s| self.filter_session_snapshot(DEFAULT_SESSION, &s));
-        let mut running: Vec<(String, PathBuf)> = self
+        let listed = self
             .sessions
             .as_ref()
             .map(SessionSource::running)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let default_runs = listed.iter().any(|(n, _)| n == DEFAULT_SESSION);
+        let mut running: Vec<(String, PathBuf)> = listed
             .into_iter()
             .filter(|(n, _)| n != DEFAULT_SESSION && sessions::valid_session(n))
             .collect();
         running.sort_by(|a, b| a.0.cmp(&b.0));
-        if running.is_empty() {
-            return default.unwrap_or_else(|e| {
-                report_once(format!("snapshot: {e}"));
-                json!({"error": e})
-            });
-        }
-        let mut parts = Vec::with_capacity(running.len() + 1);
-        match default {
-            Ok(s) => {
-                self.default_down_logged = false;
-                parts.push((DEFAULT_SESSION.to_string(), s))
-            }
-            // Other sessions run without the default one: say so once, not every refresh.
-            Err(e) if !self.default_down_logged => {
-                self.default_down_logged = true;
-                eprintln!("klark expose: snapshot {DEFAULT_SESSION}: {e} (not logged again until it is back)");
-            }
-            Err(_) => {}
-        }
         self.others
             .retain(|name, _| running.iter().any(|(n, _)| n == name));
+        self.last_snapshots.retain(|name, _| {
+            running.iter().any(|(n, _)| n == name) || (default_runs && name == DEFAULT_SESSION)
+        });
         let bin = self.upstream.bin().to_path_buf();
+        let mut asked = vec![(DEFAULT_SESSION.to_string(), self.upstream.clone())];
         for (name, socket) in running {
             let up = self
                 .others
                 .entry(name.clone())
                 .or_insert_with(|| Upstream::new(socket, bin.clone()).for_session(&name))
                 .clone();
-            match up.snapshot() {
+            asked.push((name, up));
+        }
+        let alone = asked.len() == 1;
+        let mut parts = Vec::with_capacity(asked.len());
+        let mut failed = None;
+        for (name, answer) in snapshots(asked) {
+            let is_default = name == DEFAULT_SESSION;
+            let snapshot = match answer {
                 Ok(s) => {
-                    let s = self.filter_session_snapshot(&name, &s);
-                    parts.push((name, s))
+                    if is_default {
+                        self.default_down_logged = false;
+                    }
+                    self.last_snapshots.insert(name.clone(), s.clone());
+                    s
                 }
                 Err(e) => {
-                    eprintln!("klark expose: snapshot {name}: {e}");
-                    self.others.remove(&name);
+                    if !is_default {
+                        eprintln!("klark expose: snapshot {name}: {e}");
+                        self.others.remove(&name);
+                    } else if alone {
+                        report_once(format!("snapshot: {e}"));
+                    } else if !self.default_down_logged {
+                        // Other sessions run without the default one: say so once, not every refresh.
+                        self.default_down_logged = true;
+                        eprintln!("klark expose: snapshot {name}: {e} (not logged again until it is back)");
+                    }
+                    failed = Some(e);
+                    match self.last_snapshots.get(&name) {
+                        Some(s) => s.clone(),
+                        None => continue,
+                    }
                 }
-            }
+            };
+            let kept = self.filter_session_snapshot(&name, &snapshot);
+            parts.push((name, kept));
         }
-        sessions::merge_snapshots(&parts)
+        match (parts.len(), failed) {
+            (0, Some(e)) => json!({ "error": e }),
+            (1, _) if alone => parts.remove(0).1,
+            _ => sessions::merge_snapshots(&parts),
+        }
     }
+}
+
+/// Every session's snapshot, asked at the same time and returned in the order given.
+fn snapshots(asked: Vec<(String, Upstream)>) -> Vec<(String, Result<Value, String>)> {
+    std::thread::scope(|scope| {
+        let asks: Vec<_> = asked
+            .into_iter()
+            .map(|(name, up)| {
+                (
+                    name,
+                    scope.spawn(move || up.within(SNAPSHOT_WAIT).snapshot()),
+                )
+            })
+            .collect();
+        asks.into_iter()
+            .map(|(name, ask)| {
+                let answer = ask.join().unwrap_or_else(|_| Err("snapshot failed".into()));
+                (name, answer)
+            })
+            .collect()
+    })
 }
 
 /// A `msg ls --local --json` answer cut down to the exposed agents.

@@ -109,6 +109,19 @@ impl ClientShellState {
     }
 }
 
+/// Whether opening something on this machine shows it to the person: false over SSH and for
+/// a `klark --remote` client, whose panes live elsewhere.
+fn client_on_this_machine(is_set: impl Fn(&str) -> bool) -> bool {
+    ![
+        "SSH_CONNECTION",
+        "SSH_TTY",
+        "SSH_CLIENT",
+        crate::remote::REMOTE_PREFERENCES_ENV_VAR,
+    ]
+    .into_iter()
+    .any(is_set)
+}
+
 impl ClientShellConfig {
     pub(crate) fn from_config(config: &Config) -> Self {
         let theme_runtime = crate::app::client_theme_runtime_from_config(config);
@@ -150,6 +163,8 @@ impl ClientShellConfig {
             confirm_close: config.ui.confirm_close,
             mouse_capture: config.ui.mouse_capture,
             mouse_scroll_lines: config.ui.mouse_scroll_lines(),
+            path_clicks: config.terminal.path_clicks,
+            client_on_this_machine: client_on_this_machine(|name| std::env::var_os(name).is_some()),
             right_click_passthrough_modifiers: config.ui.right_click_passthrough_modifiers(),
             redraw_on_focus_gained: config.ui.redraw_on_focus_gained,
             switch_ascii_input_source_in_prefix: config
@@ -371,6 +386,9 @@ impl ClientShellConfig {
             }
         }
 
+        if !invalid_section("terminal") {
+            self.path_clicks = config.terminal.path_clicks;
+        }
         if !invalid_section("theme") {
             self.theme_runtime = crate::app::client_theme_runtime_from_config(config);
             self.theme_name = self.theme_runtime.manual_name.clone();

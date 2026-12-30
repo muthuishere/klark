@@ -424,6 +424,7 @@ mod tests {
                 endpoint_protocol_generation: endpoint_generation,
                 surface_interest: true,
                 health_check: true,
+                checkout_tasks: false,
                 ssh_agent_registration: false,
             }),
         }

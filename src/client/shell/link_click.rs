@@ -14,13 +14,14 @@ const LINK_CLICK_PARK_LIMIT: std::time::Duration = std::time::Duration::from_sec
 pub(super) const LINK_ROWS_REACH: u16 = 8;
 
 /// A copy of some rows of one pane, to tell whether cells changed since.
+#[derive(Debug)]
 pub(super) struct PaneCells {
     width: u16,
     first_row: u16,
     cells: Vec<CellText>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct CellText {
     symbol: String,
     uri: Option<String>,

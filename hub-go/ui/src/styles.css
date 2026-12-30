@@ -170,6 +170,8 @@ html.side-closed .pane-bar .side-open { display: inline-flex; }
 .stack { display: grid; gap: 12px; }
 .admin label { display: grid; gap: 4px; }
 .admin input:not([type=checkbox]), .admin select { height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); font-size: 16px; }
+.admin form.account { max-width: 420px; }
+.admin form.account > p { margin: 0; }
 .admin label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .admin label.check input { width: 22px; height: 22px; }
 .rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

@@ -10,7 +10,7 @@ pub(crate) const MAX_AGENT_START_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const AGENT_START_SETTLE_DELAY: Duration = Duration::from_secs(3);
 const INVALID_AGENT_TIMEOUT_MESSAGE: &str =
     "agent start timeout must be greater than 3000ms and at most 300000ms";
-const INVALID_AGENT_NAME_MESSAGE: &str = "agent name must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
+pub(crate) const INVALID_AGENT_NAME_MESSAGE: &str = "agent name must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
 
 const MAX_AGENT_NAME_LEN: usize = 32;
 
@@ -84,7 +84,7 @@ pub(crate) fn normalize_agent_name(name: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn valid_agent_name(name: &str) -> bool {
+pub(crate) fn valid_agent_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some('a'..='z'))
         && name.len() <= 32
@@ -190,6 +190,7 @@ impl App {
             .get_mut(&terminal_id)
             .is_some_and(|terminal| terminal.reconcile_managed_agent_at(Instant::now(), false));
         if changed {
+            self.sync_managed_launch_signal(&terminal_id);
             self.state.mark_session_dirty();
             self.schedule_session_save();
             self.emit_pane_updated(resolved.ws_idx, resolved.pane_id);
@@ -328,14 +329,29 @@ impl App {
             .terminal_runtimes
             .get(&terminal_id)
             .ok_or_else(|| AgentStartError::TargetUnavailable(params.pane_id.clone()))?;
-        let shell_name = available_shell_name(runtime)
-            .ok_or_else(|| AgentStartError::TargetBusy(params.pane_id.clone()))?;
+        // With `wait_for_shell` the shell may still be starting: the command is
+        // encoded and typed once it is at its prompt.
+        let shell_name = if params.wait_for_shell {
+            None
+        } else {
+            Some(
+                available_shell_name(runtime)
+                    .ok_or_else(|| AgentStartError::TargetBusy(params.pane_id.clone()))?,
+            )
+        };
 
         let mut argv = vec![crate::detect::interactive_agent_executable(kind).to_string()];
         argv.extend(params.args);
-        let command = crate::platform::interactive_shell_command(&argv, &shell_name)
-            .ok_or(AgentStartError::InvalidArgument)?;
-        let bytes = crate::app::api_helpers::encode_api_submission(runtime, &command);
+        let bytes = match &shell_name {
+            Some(shell_name) => {
+                let command = crate::platform::interactive_shell_command(&argv, shell_name)
+                    .ok_or(AgentStartError::InvalidArgument)?;
+                Some(crate::app::api_helpers::encode_api_submission(
+                    runtime, &command,
+                ))
+            }
+            None => None,
+        };
         let timeout = Duration::from_millis(
             params
                 .timeout_ms
@@ -344,10 +360,19 @@ impl App {
         if timeout <= AGENT_START_SETTLE_DELAY || timeout > MAX_AGENT_START_TIMEOUT {
             return Err(AgentStartError::InvalidTimeout);
         }
+        if params
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.len() > crate::pane::MAX_HELD_BYTES)
+        {
+            return Err(AgentStartError::InputFailed("prompt is too long".into()));
+        }
 
-        runtime
-            .validate_input_submission(&bytes)
-            .map_err(|err| AgentStartError::InputFailed(err.to_string()))?;
+        if let Some(bytes) = &bytes {
+            runtime
+                .validate_input_submission(bytes)
+                .map_err(|err| AgentStartError::InputFailed(err.to_string()))?;
+        }
 
         let now = Instant::now();
         let terminal = self
@@ -356,12 +381,34 @@ impl App {
             .get_mut(&terminal_id)
             .ok_or_else(|| AgentStartError::TargetUnavailable(params.pane_id.clone()))?;
         terminal.begin_managed_agent(name.clone(), kind, now, AGENT_START_SETTLE_DELAY, timeout);
-        if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
-            terminal.clear_agent_name();
-            return Err(AgentStartError::InputFailed(err.to_string()));
-        }
+        let command = match bytes {
+            Some(bytes) => {
+                if crate::detect::manifest::has_startup(kind) {
+                    terminal.require_managed_startup_evidence();
+                }
+                // Set before the command is typed, so the detector sees the process start.
+                runtime.set_managed_launch_deadline(terminal.managed_startup_deadline());
+                if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
+                    runtime.set_managed_launch_deadline(None);
+                    terminal.clear_agent_name();
+                    return Err(AgentStartError::InputFailed(err.to_string()));
+                }
+                None
+            }
+            None => {
+                terminal.await_managed_shell();
+                Some(argv.clone())
+            }
+        };
         if let Some(session) = persisted_agent_session {
             terminal.set_managed_agent_launch_session(session);
+        }
+        let typed = command.is_none();
+        self.hold_startup_input(&terminal_id, command);
+        self.arm_trust(&terminal_id, ws_idx, kind, params.trust, typed);
+        // First in the queue, and the server's from here on.
+        if let Some(text) = params.prompt.filter(|prompt| !prompt.is_empty()) {
+            self.hold_startup_task(&terminal_id, crate::pane::HeldTask { text, reply: None });
         }
         self.state.mark_session_dirty();
         self.schedule_session_save();
@@ -550,6 +597,9 @@ impl App {
             focused: pane.focused,
             launch_pending: terminal.managed_agent_launch_pending(),
             interactive_ready: terminal.managed_agent_interactive_ready(),
+            startup_task: terminal.startup_task,
+            trust_pending: self.trust_pending(&terminal.id),
+            trust_answered: terminal.managed_agent_kind().and(terminal.trust_answered),
             state_change_seq: terminal.last_agent_state_change_seq.unwrap_or(0),
             status_since: Some(terminal.agent_state_since),
             status_seconds: Some(crate::agent_lifecycle::now_secs().saturating_sub(terminal.agent_state_since)),
@@ -574,7 +624,7 @@ impl App {
     }
 }
 
-fn available_shell_name(runtime: &crate::terminal::TerminalRuntime) -> Option<String> {
+pub(super) fn available_shell_name(runtime: &crate::terminal::TerminalRuntime) -> Option<String> {
     #[cfg(test)]
     if runtime.child_pid().is_none() {
         return Some("sh".into());

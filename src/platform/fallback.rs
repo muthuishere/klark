@@ -269,6 +269,27 @@ pub fn open_url(_url: &str) -> std::io::Result<Option<std::process::Child>> {
 }
 
 /// Unsupported platform stub.
+pub(crate) fn reveal_path(_path: &std::path::Path) -> std::io::Result<Option<std::process::Child>> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "showing files is not supported on this platform",
+    ))
+}
+
+/// Unsupported platform stub: nothing is taken to be safe to open.
+pub(crate) fn has_execute_bit(_metadata: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// Unsupported platform stub.
+pub(crate) fn open_regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    std::fs::File::open(path)
+}
+
+/// Unsupported platform stub.
 pub fn read_clipboard_image() -> Option<ClipboardImage> {
     None
 }

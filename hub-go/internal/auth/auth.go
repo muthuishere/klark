@@ -22,8 +22,10 @@ import (
 const (
 	CookieName = "klark_session"
 	oidcCookie = "klark_oidc"
-	AdminName  = "admin"
-	// DefaultAdminPassword is the built-in admin's password unless HUB_ADMIN_PASSWORD is set.
+	// AdminName is the built-in account's name unless KLARKHUB_ADMIN_USER chose one when it was
+	// created; it stays reserved either way.
+	AdminName = "admin"
+	// DefaultAdminPassword is the built-in account's password unless the environment sets one.
 	DefaultAdminPassword = "adminadmin"
 )
 
@@ -32,6 +34,8 @@ type User struct {
 	Name    string `json:"username"`
 	Display string `json:"displayName"`
 	Admin   bool   `json:"admin"`
+	// Source is where the account lives: builtin, local, env, mockldap, ldap or oidc.
+	Source string `json:"-"`
 }
 
 type ctxKey struct{}
@@ -60,6 +64,7 @@ type Service struct {
 	mu        sync.Mutex
 	providers map[string]*oidcProvider
 	dummy     string
+	revoked   chan struct{}
 }
 
 func New(st *store.Store, cfg config.Config, signer *Signer) *Service {
@@ -68,29 +73,24 @@ func New(st *store.Store, cfg config.Config, signer *Signer) *Service {
 		providers: map[string]*oidcProvider{}, dummy: d, Dial: DialLDAP}
 }
 
-// Seed makes the built-in admin and the HUB_USERS accounts in hub.db. HUB_ADMIN_PASSWORD, when set, always wins.
+// Seed makes the built-in account and the HUB_USERS accounts in hub.db. A password from the
+// environment always wins.
 func (s *Service) Seed() error {
-	pw, forced := s.Cfg.AdminPassword, s.Cfg.AdminPassword != ""
-	if !forced {
-		pw = DefaultAdminPassword
+	if err := s.seedBuiltin(); err != nil {
+		return err
 	}
-	if _, err := s.Store.User(AdminName); forced || errors.Is(err, store.ErrNotFound) {
-		h, err := HashPassword(pw)
-		if err != nil {
-			return err
-		}
-		if err := s.Store.UpsertUser(store.User{Name: AdminName, DisplayName: "Administrator", Hash: h, Admin: true, Source: "builtin"}); err != nil {
-			return err
-		}
-		if !forced {
-			log.Printf("auth: built-in admin has the default password; set HUB_ADMIN_PASSWORD or change it in /admin/users")
-		}
-	}
+	builtin, _ := s.Store.BuiltinUser()
 	for _, u := range s.Cfg.Users {
-		if err := s.Store.UpsertUser(store.User{Name: u.Name, Hash: u.Hash, Admin: u.Admin, Source: "env"}); err != nil {
+		row := store.User{Name: u.Name, Hash: u.Hash, Admin: u.Admin, Source: "env"}
+		if builtin.Name != "" && strings.EqualFold(u.Name, builtin.Name) {
+			// still the built-in account, so that no second one is ever made
+			row.Name, row.Source, row.DisplayName = builtin.Name, "builtin", builtin.DisplayName
+		}
+		if err := s.Store.UpsertUser(row); err != nil {
 			return err
 		}
 	}
+	s.NoteBuiltin()
 	if s.DirectoryMode() == "mockldap" {
 		return s.SeedMock()
 	}
@@ -167,6 +167,11 @@ func (s *Service) setCookie(w http.ResponseWriter, r *http.Request, name, value 
 		SameSite: http.SameSiteLaxMode, Secure: !s.Insecure && isHTTPS(r)})
 }
 
+// StartDBSession signs the browser in as an account of hub.db, with its current session version.
+func (s *Service) StartDBSession(w http.ResponseWriter, r *http.Request, u store.User) error {
+	return s.startSession(w, r, Session{User: u.Name, Source: "db", Version: u.SessionVer})
+}
+
 func (s *Service) startSession(w http.ResponseWriter, r *http.Request, sess Session) error {
 	sess.Expires = time.Now().Add(SessionTTL).Unix()
 	tok, err := s.Signer.Sign(sess)
@@ -189,12 +194,12 @@ func (s *Service) Current(r *http.Request) (User, bool) {
 	}
 	if sess.Source == "db" {
 		u, err := s.Store.User(sess.User)
-		if err != nil {
-			return User{}, false // deleted: the cookie is dead
+		if err != nil || u.SessionVer != sess.Version {
+			return User{}, false // deleted, renamed or password changed: the cookie is dead
 		}
-		return User{Name: u.Name, Display: u.DisplayName, Admin: u.Admin}, true
+		return User{Name: u.Name, Display: u.DisplayName, Admin: u.Admin, Source: u.Source}, true
 	}
-	return User{Name: sess.User, Display: sess.Display, Admin: sess.Admin}, true
+	return User{Name: sess.User, Display: sess.Display, Admin: sess.Admin, Source: sess.Source}, true
 }
 
 // CSRF refuses a state-changing browser request that did not come from this hub's own origin. Cookies are
@@ -289,6 +294,20 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// LimitKey is the sign-in limiter's key for a name. A stored account's session version is part of
+// it, so wrong guesses at an old password (before a change or a reset) do not lock out the new one.
+func LimitKey(name string, sessionVer int64) string {
+	return "u:" + strings.ToLower(name) + "@" + strconv.FormatInt(sessionVer, 10)
+}
+
+// IPLimitKey is the limiter's key for an address. It carries the built-in account's session
+// version, which only that account, an administrator, a password variable or a reset on the hub's
+// machine can change, so a password reset starts the count again.
+func (s *Service) IPLimitKey(ip string) string {
+	u, _ := s.Store.BuiltinUser()
+	return "ip:" + ip + "@" + strconv.FormatInt(u.SessionVer, 10)
+}
+
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Username, Password string }
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
@@ -296,7 +315,8 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(body.Username))
-	ukey, ipkey := "u:"+name, "ip:"+clientIP(r)
+	account, accountErr := s.Store.User(name)
+	ukey, ipkey := LimitKey(name, account.SessionVer), s.IPLimitKey(clientIP(r))
 	for _, k := range []string{ukey, ipkey} {
 		if blocked, wait := s.Limiter.Blocked(k); blocked {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
@@ -318,7 +338,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, u)
 	}
 	mode := s.DirectoryMode()
-	u, err := s.Store.User(name)
+	u, err := account, accountErr
 	if err == nil && u.Source == SourceMock && mode != "mockldap" {
 		err = store.ErrNotFound // mock users only exist while the mock directory is the directory
 	}
@@ -334,14 +354,14 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		ok(Session{User: u.Name, Source: "db"}, User{Name: u.Name, Display: u.DisplayName, Admin: u.Admin})
+		ok(Session{User: u.Name, Source: "db", Version: u.SessionVer}, User{Name: u.Name, Display: u.DisplayName, Admin: u.Admin})
 	case mode == "ldap":
 		du, err := s.directoryLogin(strings.TrimSpace(body.Username), body.Password)
 		if err != nil {
 			apiError(w, http.StatusServiceUnavailable, "the directory could not be reached; try again or ask an administrator")
 			return
 		}
-		if du == nil {
+		if du == nil || s.Reserved(du.Name) {
 			fail()
 			return
 		}
@@ -533,6 +553,10 @@ func (s *Service) idpCallback(w http.ResponseWriter, r *http.Request, id string)
 	ident, err := op.verifyIDToken(r.Context(), raw, p.clientID, st.Nonce, p.usernameClaim, p.groupsClaim)
 	if err != nil {
 		fail("id token", err)
+		return
+	}
+	if s.Reserved(ident.Name) {
+		fail("the name belongs to the built-in account", errors.New(ident.Name))
 		return
 	}
 	admin := false

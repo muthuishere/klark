@@ -688,6 +688,9 @@ impl ClientShellState {
         .then(|| self.link_click_candidate(point))
         .flatten();
         self.update_link_hover(mouse, outcome);
+        // A replayed press was already found not to be a web link: it may still be a path.
+        let on_web_link = !self.replaying_url_click && link_candidate.is_some();
+        self.observe_path_mouse(mouse, on_web_link, outcome);
         if self.mode == ClientShellMode::Navigate
             && self.workspace_preview_action_blocked()
             && self.overlay.is_none()
@@ -1893,6 +1896,7 @@ impl ClientShellState {
                     .map(|hit| hit.pane_id.clone());
                 if let Some(pane_id) = pane_id {
                     self.open_pane_context_menu(pane_id, mouse.column, mouse.row);
+                    self.request_menu_path((mouse.column, mouse.row), outcome);
                     outcome.repaint = true;
                 }
             }

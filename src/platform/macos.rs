@@ -16,11 +16,11 @@ use super::{
 
 pub(crate) use super::unix_common::{
     configure_status_command, create_remote_private_dir, create_remote_ssh_config_dir,
-    create_remote_ssh_config_file, hostname, local_datetime, remote_bridge_endpoint_path,
-    remote_private_temp_base, remote_reattach_argument, remote_reattach_program,
-    remote_ssh_config_paths, set_default_plugin_pane_pwd, shutdown_client_stream,
-    status_commands_supported, wait_client_stream_readable, write_client_stream,
-    ClientStreamReader, PinnedSshControlSocket, StatusCommandGuard,
+    create_remote_ssh_config_file, has_execute_bit, hostname, local_datetime, open_regular_file,
+    remote_bridge_endpoint_path, remote_private_temp_base, remote_reattach_argument,
+    remote_reattach_program, remote_ssh_config_paths, set_default_plugin_pane_pwd,
+    shutdown_client_stream, status_commands_supported, wait_client_stream_readable,
+    write_client_stream, ClientStreamReader, PinnedSshControlSocket, StatusCommandGuard,
 };
 
 mod bootstrap;
@@ -706,6 +706,18 @@ pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
         .map(Some)
 }
 
+/// Shows the file, selected, in Finder.
+pub(crate) fn reveal_path(path: &std::path::Path) -> std::io::Result<Option<std::process::Child>> {
+    Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Some)
+}
+
 pub fn read_clipboard_image() -> Option<ClipboardImage> {
     let path = std::env::temp_dir().join(format!(
         "klark-clipboard-image-{}-{}.png",
@@ -1010,6 +1022,19 @@ fn comm_from_bsdinfo(info: &libc::proc_bsdinfo) -> Option<String> {
 fn process_argv(pid: u32) -> Option<Vec<String>> {
     let buf = kern_procargs2(pid)?;
     procargs2_argv(&buf)
+}
+
+/// The values of `names` in a process's own environment; `None` when it cannot
+/// be read.
+pub(crate) fn process_env_values(
+    pid: u32,
+    names: &[&str],
+) -> Option<Vec<Option<std::ffi::OsString>>> {
+    if pid == 0 {
+        return None;
+    }
+    let buf = kern_procargs2(pid)?;
+    super::env_values(procargs2_env(&buf)?, names)
 }
 
 /// Read a Klark agent identity hint from a process environment.

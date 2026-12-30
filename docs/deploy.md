@@ -12,11 +12,11 @@ For this machine (macOS, Linux or Windows, no Docker), with klark installed:
 klark hub serve
 ```
 
-The first run downloads the `klarkhub` for klark's version into `~/.klark/hubs/bin/` (sha256 checked), makes a random admin password and a machine token, runs the hub as a klark start hook (a marked block in `config.toml`, restart on failure), links this machine and opens the browser signed in as admin. A later run prints one line.
+The first run downloads the `klarkhub` for klark's version into `~/.klark/hubs/bin/` (sha256 checked), makes an account named after your OS user (or `KLARKHUB_ADMIN_USER` / `KLARKHUB_ADMIN_PASSWORD`, from the environment or sec) with a random password, and a machine token, runs the hub as a klark start hook (a marked block in `config.toml`, restart on failure), links this machine and opens the browser signed in. A later run prints one line.
 
 ```sh
-klark hub open                  # browser, signed in as admin
-klark hub creds                 # the first-run password (terminal only)
+klark hub open                  # browser, signed in
+klark hub creds                 # copy the first-run password (--show prints it, --reset makes a new one)
 klark hub stop-server           # stop the hub, keep its data
 klark hub rm local              # remove its hook and saved entry; the folder ~/.klark/hubs/local/ stays
 klark hub serve --lan           # bind every interface (plain HTTP)
@@ -32,8 +32,8 @@ docker build -t klarkhub hub-go
 docker run -d --name klarkhub -p 7470:7470 -v klarkhub-data:/data klarkhub
 ```
 
-With nothing configured only the built-in `admin` (`adminadmin`, or
-`HUB_ADMIN_PASSWORD`) and `HUB_USERS` sign in. Add
+With nothing configured only the built-in account (`admin` / `adminadmin`, or
+`KLARKHUB_ADMIN_USER` / `KLARKHUB_ADMIN_PASSWORD`) and `HUB_USERS` sign in. Add
 `-e HUB_LDAP_HOST=ldap.corp.example.com` (and the other `HUB_LDAP_*` settings,
 see `hub-go/API.md`) to use LDAP, or switch later in the UI at `/admin/directory`.
 
@@ -46,7 +46,7 @@ kubectl create secret generic klarkhub \
 kubectl apply -f deploy/k8s/
 ```
 
-The manifest passes them as `HUB_ADMIN_PASSWORD` and `HUB_SESSION_KEY`.
+The manifest passes them as `KLARKHUB_ADMIN_PASSWORD` and `HUB_SESSION_KEY`.
 
 `deploy/k8s/` is a plain example: a Deployment (1 replica, `Recreate`), a
 NodePort Service (plain http on every node at `:30080`), a PVC for `/data`, and
@@ -64,9 +64,9 @@ public address from `X-Forwarded-*` unless `HUB_PUBLIC_URL` is set.
 
 ## First sign-in
 
-1. Sign in as `admin` with `adminadmin` (or `HUB_ADMIN_PASSWORD`).
-2. The current hub has no change-password page yet: set the password with
-   `HUB_ADMIN_PASSWORD`.
+1. Sign in with `KLARKHUB_ADMIN_USER` / `KLARKHUB_ADMIN_PASSWORD` (else `admin` / `adminadmin`).
+2. Without `KLARKHUB_ADMIN_PASSWORD`, change the password at `/settings/account`; with it,
+   the variable wins on every start.
 3. Pick the sign-in directory at `/admin/directory`:
    save LDAP settings, use Test connection, then switch the mode. Or manage the
    mock directory's users at `/admin/users`.

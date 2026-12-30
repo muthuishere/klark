@@ -343,7 +343,8 @@ fn should_prefer_osc52_for_env(
     ssh_connection.is_some() || ssh_tty.is_some() || vscode_ipc_hook_cli.is_some() || wsl
 }
 
-fn should_prefer_osc52() -> bool {
+/// Whether the system clipboard is out of reach (SSH, a remote editor, WSL), so only OSC 52 helps.
+pub(crate) fn should_prefer_osc52() -> bool {
     should_prefer_osc52_for_env(
         std::env::var_os("SSH_CONNECTION").as_deref(),
         std::env::var_os("SSH_TTY").as_deref(),

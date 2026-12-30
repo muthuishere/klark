@@ -4,8 +4,10 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"embed"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -130,6 +132,16 @@ type User struct {
 	Created     int64  `json:"created"`
 	// Groups are the directory groups of a mockldap user ("|" is not allowed in a name).
 	Groups []string `json:"groups"`
+	// SessionVer is what a sign-in cookie must carry: random for a new account, replaced by BumpSessions.
+	SessionVer int64 `json:"-"`
+}
+
+// newSessionVer is a random positive number, so a cookie of a removed or renamed account never
+// fits an account created later under the same name.
+func newSessionVer() int64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return int64(binary.LittleEndian.Uint64(b[:])>>1) | 1
 }
 
 func joinGroups(g []string) string { return strings.Join(g, "|") }
@@ -149,9 +161,9 @@ func (s *Store) UpsertUser(u User) error {
 	if u.DisplayName == "" {
 		u.DisplayName = u.Name
 	}
-	_, err := s.db.Exec(`INSERT INTO users (name, display_name, hash, admin, source, created, groups) VALUES (?,?,?,?,?,?,?)
+	_, err := s.db.Exec(`INSERT INTO users (name, display_name, hash, admin, source, created, groups, session_ver) VALUES (?,?,?,?,?,?,?,?)
 		ON CONFLICT(name) DO UPDATE SET display_name=excluded.display_name, hash=excluded.hash, admin=excluded.admin, source=excluded.source, groups=excluded.groups`,
-		u.Name, u.DisplayName, u.Hash, b2i(u.Admin), u.Source, time.Now().Unix(), joinGroups(u.Groups))
+		u.Name, u.DisplayName, u.Hash, b2i(u.Admin), u.Source, time.Now().Unix(), joinGroups(u.Groups), newSessionVer())
 	return err
 }
 
@@ -160,8 +172,8 @@ func (s *Store) InsertUser(u User) (bool, error) {
 	if u.DisplayName == "" {
 		u.DisplayName = u.Name
 	}
-	r, err := s.db.Exec(`INSERT OR IGNORE INTO users (name, display_name, hash, admin, source, created, groups) VALUES (?,?,?,?,?,?,?)`,
-		u.Name, u.DisplayName, u.Hash, b2i(u.Admin), u.Source, time.Now().Unix(), joinGroups(u.Groups))
+	r, err := s.db.Exec(`INSERT OR IGNORE INTO users (name, display_name, hash, admin, source, created, groups, session_ver) VALUES (?,?,?,?,?,?,?,?)`,
+		u.Name, u.DisplayName, u.Hash, b2i(u.Admin), u.Source, time.Now().Unix(), joinGroups(u.Groups), newSessionVer())
 	if err != nil {
 		return false, err
 	}
@@ -173,13 +185,13 @@ func scanUser(sc interface{ Scan(...any) error }) (User, error) {
 	var u User
 	var admin int
 	var groups string
-	err := sc.Scan(&u.Name, &u.DisplayName, &u.Hash, &admin, &u.Source, &u.Created, &groups)
+	err := sc.Scan(&u.Name, &u.DisplayName, &u.Hash, &admin, &u.Source, &u.Created, &groups, &u.SessionVer)
 	u.Admin = admin != 0
 	u.Groups = splitGroups(groups)
 	return u, err
 }
 
-const userCols = `name, display_name, hash, admin, source, created, groups`
+const userCols = `name, display_name, hash, admin, source, created, groups, session_ver`
 
 func (s *Store) User(name string) (User, error) {
 	u, err := scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE lower(name) = lower(?)`, name))
@@ -226,6 +238,74 @@ func (s *Store) SetPassword(name, hash string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// BuiltinUser is the hub's built-in account, whatever it is called.
+func (s *Store) BuiltinUser() (User, error) {
+	u, err := scanUser(s.db.QueryRow(`SELECT ` + userCols + ` FROM users WHERE source = 'builtin' ORDER BY created, rowid LIMIT 1`))
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, ErrNotFound
+	}
+	return u, err
+}
+
+// BumpSessions ends every sign-in of an account: cookies carry the old session_ver.
+func (s *Store) BumpSessions(name string) error {
+	_, err := s.db.Exec(`UPDATE users SET session_ver = ? WHERE lower(name) = lower(?)`, newSessionVer(), name)
+	return err
+}
+
+// ErrTaken is returned when a username belongs to someone else.
+var ErrTaken = errors.New("username taken")
+
+// UpdateAccount changes an account's name, display name and password hash in one transaction, and
+// ends its sessions when endSessions is set. A rename moves what gives rights (the machines it
+// approved, pending connect decisions); messages and assets keep the name they were written with.
+// An account that is not an admin may not take a name that machines are already recorded under.
+func (s *Store) UpdateAccount(old string, u User, endSessions bool) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	renamed := old != u.Name
+	if renamed && !strings.EqualFold(old, u.Name) {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE lower(name) = lower(?)`, u.Name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 && !u.Admin {
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM machines WHERE lower(created_by) = lower(?)`, u.Name).Scan(&n); err != nil {
+				return err
+			}
+		}
+		if n > 0 {
+			return ErrTaken
+		}
+	}
+	r, err := tx.Exec(`UPDATE users SET name = ?, display_name = ?, hash = ? WHERE lower(name) = lower(?)`, u.Name, u.DisplayName, u.Hash, old)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if endSessions {
+		if _, err := tx.Exec(`UPDATE users SET session_ver = ? WHERE lower(name) = lower(?)`, newSessionVer(), u.Name); err != nil {
+			return err
+		}
+	}
+	if renamed {
+		for _, q := range []string{
+			`UPDATE machines SET created_by = ? WHERE lower(created_by) = lower(?)`,
+			`UPDATE connect_requests SET decided_by = ? WHERE lower(decided_by) = lower(?)`,
+		} {
+			if _, err := tx.Exec(q, u.Name, old); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 // ---- machines ----------------------------------------------------------------
