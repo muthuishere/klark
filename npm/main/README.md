@@ -4,9 +4,14 @@
 
 # klark
 
-**A terminal workspace for coding agents.** Run Claude Code, Codex, Devin, Gemini, OpenCode and others side by side,
-see which one is waiting for you, and let them work together. Everything keeps running when you close the terminal, and
-you can watch and answer from a browser or your phone.
+**All your projects and all your coding agents, in one terminal. And on your phone.**
+
+You work on five projects. Each has a terminal for Claude, one for Codex, one for the dev server, one for the logs. Soon
+there are twenty windows, and you can't tell which agent finished, which one is stuck, and which one has been waiting for
+your "yes" for half an hour.
+
+klark puts them all in one place. You see every agent in every project, they can talk to each other, and they keep
+working when you close the terminal.
 
 ```sh
 npm i -g klark
@@ -16,71 +21,81 @@ npm i -g klark
 
 ![One agent started a second agent, fixer, in its own Git worktree, and reports the fix it made](https://raw.githubusercontent.com/muthuishere/klark/master/site/src/assets/terminal/agent-worktree.png)
 
-## What you get
+## What you can do with it
 
-- **Agents that keep running.** Panes, tabs and workspaces live in a background server. Detach, close the terminal, come
-  back later: nothing stopped.
-- **Every agent's state at a glance.** Each one is marked working, blocked, idle or done. The ones waiting for you come
-  first.
-- **Agents that work together.** An agent can start another one in its own Git worktree, hand it a task and get the
-  answer back.
-- **Feeds.** klark watches a log, a build, a folder or a page, and tells an agent when something changes.
-- **Hooks.** Dev servers and other programs start with klark and are restarted if they stop.
-- **A hub in your browser.** Read every agent as a chat, reply, and open the files it mentions, from any device.
-- **No telemetry.** Agents are recognised by rules built into klark. It goes online by itself only to look for a new
-  release.
+| you want to | with klark |
+|---|---|
+| stop juggling terminal windows | every project is a workspace in one window, with its agents, shells and servers |
+| know who needs you | each agent shows working, blocked, idle or done; the blocked ones come first |
+| get a second opinion | agents ask each other, across projects, and come back with a decision |
+| work on several things at once | each task gets its own Git worktree and its own agent |
+| stop watching logs and messages | klark watches them and wakes an agent, which looks into it and answers |
+| leave your desk | read and answer every agent from a browser, or install it as an app on your phone |
 
-## Start in a minute
+It works with the agents you already use: Claude Code, Codex, Devin, Gemini, Copilot, Cursor, OpenCode and others.
+
+## Start with your existing projects
+
+There is nothing to set up or import. Go to a project you already have and open klark there:
 
 ```sh
-npm i -g klark        # or try it once: npx klark
 cd ~/code/shop
-klark -s              # a session named after this folder; run it again to come back
+klark -s              # a session for this project; run it again to come back
 ```
 
-Start an agent in the pane the way you always do, for example `claude` or `codex`. klark recognises it; there is
-nothing to register. Detach with **`ctrl+b q`**.
+Start your agent the way you always do, for example `claude` or `codex`. klark recognises it. Open more panes for
+your dev server and shells, and press `ctrl+b shift+n` to add the next project beside it.
 
-## Tell your agent what you want
+Leave with **`ctrl+b q`**. Everything keeps running, and `klark -s` brings you back to the same agents.
 
-You don't need to learn klark's commands. klark installs a skill that teaches them to your agents, so say it in your
-own words:
+## Then just say what you want
+
+klark teaches your agents its commands, so you ask in your own words.
+
+### Let agents talk and decide
+
+> Ask the api agent and the reviewer agent how we should store sessions. Discuss it with them, then give me one recommendation and the reasons.
+
+> Ask the web agent if the login change is ready, and tell me what it says.
+
+An agent finds the others, asks, waits for the answers and reports back. It works across projects, and across machines
+that share a hub. Every question and answer shows up in the agents' own chats, so you can follow the discussion and step
+in at any time.
+
+### Give each task its own worktree
 
 > Use klark to start a Claude agent called fixer in a new worktree. Have it fix the login bug and message you when it is done.
 
-> Ask the api agent if the login change is ready, and tell me what it says.
+The new agent works on its own branch in its own folder, so nothing touches the code you have open.
 
-> Use a klark feed to watch api.log. When an error shows up, find the cause and tell me.
+### Watch a log, and act on it
+
+> Use a klark feed to watch api.log. When an error shows up, find the cause in the code and tell me.
+
+![A new error in api.log reaches the agent, and the agent answers with the cause](https://raw.githubusercontent.com/muthuishere/klark/master/site/src/assets/terminal/agent-feed.png)
+
+### Watch messages, and answer them
+
+> Use a klark feed to check the support channel in Teams every minute with our teams script. When someone asks a question, look it up in the code and answer it.
+
+A feed can run any command that prints something: a script or command-line tool for Teams, Slack or mail, `gh` for pull
+requests and failed builds, `curl` for a status page. You bring the tool and its sign-in; klark passes only what is new
+to the agent, and the agent answers with the same tool. Ask it to show you the answer first if you want to approve it.
+
+### Keep things running
 
 > Add a klark hook that runs npm run dev, and tell me if it stops.
 
-More: [Ask your agent](https://muthuishere.github.io/klark/agents/skill/), [feeds](https://muthuishere.github.io/klark/feeds/overview/), [hooks](https://muthuishere.github.io/klark/automate/hooks/).
+More to copy: [feeds](https://muthuishere.github.io/klark/feeds/scenarios/), [messages](https://muthuishere.github.io/klark/agents/messaging/), [worktrees](https://muthuishere.github.io/klark/start/worktrees/), [hooks](https://muthuishere.github.io/klark/automate/hooks/).
 
-## Find the agent that needs you
-
-![The Go to list: five terminals grouped by workspace, each with its agent and state](https://raw.githubusercontent.com/muthuishere/klark/master/site/src/assets/terminal/goto.png)
-
-| you want | press |
-|---|---|
-| go to any agent or terminal (then `b`: only the blocked ones) | `ctrl+b g` |
-| a second pane, side by side / below | `ctrl+b v` / `ctrl+b -` |
-| move between panes | `ctrl+b h` `j` `k` `l` |
-| a new tab / workspace | `ctrl+b c` / `ctrl+b shift+n` |
-| a new Git worktree | `ctrl+b shift+g` |
-| zoom a pane | `ctrl+b z` |
-| detach; everything keeps running | `ctrl+b q` |
-| every key | `ctrl+b ?` |
-
-Press `ctrl+b`, release it, then press the next key.
-
-## Watch and answer from a browser
+## See everything in your browser
 
 ```sh
 klark hub serve
 ```
 
-This runs a hub on your machine, with no Docker, and opens your browser signed in. The first time, it downloads the hub
-for your platform and checks its sha256.
+One command, no Docker. It starts a hub on your machine and opens it, signed in. Every agent becomes a chat: read it,
+reply, send it a picture, open the files it mentions, search across all of them.
 
 ![The klark hub: agents on the left, a Claude Code chat with clickable file paths on the right](https://raw.githubusercontent.com/muthuishere/klark/master/site/src/assets/hub/desktop-claude.webp)
 
@@ -90,7 +105,56 @@ klark hub creds         # your username; copies the password
 klark hub stop-server   # stop it; the data stays
 ```
 
-For your phone, a team or several machines, see the [hub guide](https://muthuishere.github.io/klark/hub/start/).
+## Reach it from anywhere, as an app on your phone
+
+<img src="https://raw.githubusercontent.com/muthuishere/klark/master/site/src/assets/hub/phone-claude.webp" alt="An agent's chat in the klark hub on a phone" width="280">
+
+The hub listens only on your own machine until you decide otherwise. To reach it from outside, put it behind HTTPS. With
+a free [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) and a domain
+on Cloudflare, no port on your machine is opened:
+
+1. **Set a strong password** on the hub's Account settings page. Whoever signs in can type to your agents, so treat it
+   like a login to your computer.
+2. **Create the tunnel**, once (use your own domain):
+
+   ```sh
+   cloudflared tunnel login
+   cloudflared tunnel create klark
+   cloudflared tunnel route dns klark klark.example.com
+   ```
+
+3. **Let klark keep it running.** Add this to `~/.config/klark/config.toml`, then run `klark hooks start tunnel`:
+
+   ```toml
+   [[hooks.start]]
+   name = "tunnel"
+   run  = "cloudflared tunnel run --url http://127.0.0.1:7470 klark"
+   ```
+
+4. **Install it on your phone.** Open `https://klark.example.com`, sign in, and choose **Add to Home Screen** (iPhone)
+   or **Install app** (Android). It then opens full screen, like any other app.
+
+Use a named tunnel as above, not a temporary `trycloudflare.com` one: those don't carry the hub's live updates.
+
+For a team, run one hub on a server, with sign-in through LDAP, Active Directory or OpenID Connect, and connect every
+machine to it: [hub guide](https://muthuishere.github.io/klark/hub/start/).
+
+## Find your way around
+
+![The Go to list: five terminals grouped by project, each with its agent and state](https://raw.githubusercontent.com/muthuishere/klark/master/site/src/assets/terminal/goto.png)
+
+| you want | press |
+|---|---|
+| go to any agent or terminal (then `b`: only the blocked ones) | `ctrl+b g` |
+| a second pane, side by side / below | `ctrl+b v` / `ctrl+b -` |
+| move between panes | `ctrl+b h` `j` `k` `l` |
+| a new tab / a new workspace for a project | `ctrl+b c` / `ctrl+b shift+n` |
+| a new Git worktree | `ctrl+b shift+g` |
+| zoom a pane | `ctrl+b z` |
+| leave; everything keeps running | `ctrl+b q` |
+| every key | `ctrl+b ?` |
+
+Press `ctrl+b`, release it, then press the next key.
 
 ## Commands worth knowing
 
@@ -135,6 +199,11 @@ curl -fsSL https://muthuishere.github.io/klark/install.sh | sh
 
 For Windows and manual downloads, see [Install](https://muthuishere.github.io/klark/start/install/).
 
+## Private by default
+
+No telemetry. klark goes online by itself only to look for a new release. Agents, chats and files stay on your machine and
+the hub you run.
+
 ## If something goes wrong
 
 | you see | do |
@@ -148,4 +217,4 @@ Still stuck? [Open an issue](https://github.com/muthuishere/klark/issues).
 
 ## License
 
-Apache-2.0. klark is a fork of [herdr](https://github.com/herdrdev/herdr).
+Apache-2.0
