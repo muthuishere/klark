@@ -14,6 +14,8 @@ export interface ChatItem {
     ok?: boolean;
     toolUseId?: string;
     lines?: number;
+    /** Set by the composer on a message it has sent and the transcript does not show yet. */
+    pending?: boolean | 'late';
     /** Structured view of a tool call, built by the hub from the call's input (all optional; an older hub sends none and the row is drawn plain). */
     op?: ToolOp | 'slash' | string;
     label?: string;
@@ -151,5 +153,10 @@ export interface FeedInfo {
 }
 export interface MachineTree {
     machine: MachineInfo;
+    /** The last tree the machine sent; a host keeps it while `error` is set. */
     tree?: Tree;
+    /** The first tree is still on its way. */
+    loading?: boolean;
+    /** Why the latest tree request failed. */
+    error?: string;
 }

@@ -85,3 +85,5 @@ export declare function buildHierarchy(items: MachineTree[], filter: string, sho
     machines: MachineNode[];
     flat: Row[];
 };
+/** Why an online machine shows no agents, or that its list may be old; undefined when there is nothing to say. */
+export declare function machineNote({ machine, tree, loading, error }: MachineTree, showAll?: boolean): string | undefined;

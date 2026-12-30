@@ -31,6 +31,10 @@ export interface SidebarProps {
     footer?: ReactNode;
     /** Shown when there are no machines. */
     empty?: ReactNode;
+    /** On top of the list, e.g. that the hub does not answer. Replaces the "Loading agents…" line. */
+    notice?: ReactNode;
+    /** Cmd/Ctrl+K focuses the search box. false: the host owns that key. Default true. */
+    searchKey?: boolean;
 }
 /** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. */
-export declare function Sidebar({ items, loaded, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty }: SidebarProps): import("react").JSX.Element;
+export declare function Sidebar({ items, loaded, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty, notice, searchKey }: SidebarProps): import("react").JSX.Element;

@@ -174,6 +174,8 @@
 :where(.khu) .td .box { flex: none; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); color: var(--muted, #656d76); }
 :where(.khu) .td.completed { color: var(--muted, #656d76); opacity: .7; } :where(.khu) .td.completed .txt { text-decoration: line-through; } :where(.khu) .td.completed .box { color: var(--ok, #15803d); }
 :where(.khu) .td.in_progress { color: var(--fg, #1f2328); font-weight: 600; } :where(.khu) .td.in_progress .box { color: var(--working, #2563eb); }
+:where(.khu) .msg.user.pending .bubble { opacity: .65; }
+:where(.khu) .msg.user .sending { display: block; text-align: right; font-size: .72rem; color: var(--muted, #656d76); padding: 2px 6px 0; }
 :where(.khu) .msg.user .bubble.slash { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: .88rem; }
 @media (max-width: 860px) { :where(.khu) .tool-list .tool > summary .t { min-width: 3.4rem; } :where(.khu) .tool > summary { gap: 6px; padding: 6px 8px; } }
 /* shell blocks (Warp-style): the command as a header, its output below, collapsible */

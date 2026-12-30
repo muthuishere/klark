@@ -27,7 +27,13 @@ export interface Transport {
     /** Opens the live stream; returns close. */
     events(m: string, a: string, opts: {
         frames?: boolean;
+        after?: () => string | undefined;
     }, h: EventHandlers): () => void;
+    /**
+     * True when events() sends the current chat on every (re)connect and honours `opts.after` (the id of the last row
+     * held; asked at each connect). useChat then shows a cached chat at once and fetches only what is new.
+     */
+    resumes?: boolean;
     /** Types text and presses enter. */
     send(m: string, a: string, text: string): Promise<void>;
     input(m: string, a: string, text: string): Promise<void>;

@@ -6,6 +6,7 @@ export { offsets, computeWindow, atBottom, type WindowResult } from './windowing
 export { agentIcon, agentKey, buildHierarchy, hasHierarchy, plainWorkspaceLabel, displayName, folderName, groupRows, highlight, isAgent, matches, matchScore, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, paneAgent, paneCwd, paneId, paneStatus, statusRank, workspaceLabel, type Group, type Row, type WsNode, type SessionNode, type MachineNode, } from './panes';
 export { defaultStorage, memoryStorage, webStorage, type Storage } from './storage';
 export { useChat, type ChatData } from './useChat';
+export { clearChatCache } from './chatCache';
 export { ChatRow, OpenCtx, FileHrefCtx, CwdCtx, stripTags } from './components/ChatRow';
 export { ChatView, type ChatViewHandle, type ChatViewProps } from './components/ChatView';
 export { ChoiceBar, choiceKeys } from './components/ChoiceBar';
