@@ -10,14 +10,9 @@
 # (@muthuishere/klark-darwin-arm64, -darwin-x64, -linux-arm64, -linux-x64, -win32-x64) and then the
 # main package "klark" (so `npm i -g klark` / `npx klark` work). It waits for the release
 # assets that klark.yml builds on the same tag, then runs scripts/npm_pack_klark.sh.
-# ONE-TIME owner setup for it: the SIX package names above each need the same Trusted
-# publishing config as hub-ui (GitHub Actions, repo muthuishere/klark, workflow npm.yml,
-# environment npm). Unsure whether npmjs.com lets you configure that before a package exists
-# (the setting lives on the package's settings page; the docs only say a new configuration
-# must complete its first publish within 2 days). Safe order: publish the first release once
-# by hand with your own login (scripts/npm_pack_klark.sh <version>, then `npm publish
-# --access public <tarball>` for the five platform tarballs, then klark), then add the
-# trusted publisher on each of the six packages; later tags publish from CI.
+# ONE-TIME owner setup for it: scripts/npm_first_publish.sh <older version> --yes publishes the
+# six packages by hand and gives each the same trusted publisher as hub-ui (npm accepts one only
+# for a package that exists). Later tags publish from here.
 name: npm
 on:
   push:
@@ -84,34 +79,7 @@ jobs:
           fi
           exit 1
 
-  # npm ships the release's macOS binaries byte for byte. Only a Mac can check their
-  # signature, so this job gates "klark": nothing unsigned reaches npm.
-  macos-signature:
-    runs-on: macos-latest
-    timeout-minutes: 75
-    env:
-      TAG: ${{ inputs.tag || github.ref_name }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with: { persist-credentials: false }
-      - name: Release macOS binaries are signed and notarized
-        if: ${{ !inputs.allow_unsigned_macos }}
-        run: |
-          deadline=$(( $(date +%s) + 3600 ))
-          until gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir macos --clobber \
-              --pattern klark-macos-aarch64 --pattern klark-macos-x86_64 2>/dev/null \
-              && [ -f macos/klark-macos-aarch64 ] && [ -f macos/klark-macos-x86_64 ]; do
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error title=npm::release $TAG has no macOS binaries after 60 minutes"
-              exit 1
-            fi
-            sleep 30
-          done
-          scripts/macos_verify.sh macos/klark-macos-aarch64 macos/klark-macos-x86_64
-
   klark:
-    needs: macos-signature
     runs-on: ubuntu-latest
     environment: npm
     timeout-minutes: 90
@@ -163,6 +131,19 @@ jobs:
             fi
             echo "waiting for release $TAG assets, missing:$missing"
             sleep 30
+          done
+      # Apple's tools checked the signature and the notarization before the release was made
+      # (scripts/macos_verify.sh, in klark.yml and release_from_mac.sh). This needs no macOS runner
+      # and only stops a release whose binaries were never signed.
+      - name: macOS binaries are signed
+        if: ${{ steps.check.outputs.published != 'yes' && !inputs.allow_unsigned_macos }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir macos \
+            --pattern klark-macos-aarch64 --pattern klark-macos-x86_64
+          for f in macos/klark-macos-aarch64 macos/klark-macos-x86_64; do
+            for want in "Developer ID Application: " "6PQ6534W2R"; do
+              LC_ALL=C grep -aqF "$want" "$f" || { echo "::error title=npm::$f is not signed ($want not found)"; exit 1; }
+            done
           done
       - name: Pack
         if: steps.check.outputs.published != 'yes'
