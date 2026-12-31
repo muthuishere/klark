@@ -2,9 +2,25 @@ package chat
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestQuestionsFromAskTools(t *testing.T) {
+	for _, in := range []any{
+		map[string]any{"questions": []any{map[string]any{"question": "Which one?", "header": "Pick", "is_multi_select": true, "options": []any{"A", "B"}}}},
+		map[string]any{"questions": []any{map[string]any{"question": "Which one?", "header": "Pick", "multiSelect": true,
+			"options": []any{map[string]any{"label": "A", "description": "first"}, map[string]any{"label": "B"}}}}},
+		`{"questions":"[{\"question\":\"Which one?\",\"header\":\"Pick\",\"multiple\":true,\"options\":[\"A\",\"B\"]}]"}`,
+	} {
+		it := ToItemFor("agy", map[string]any{"kind": "tool_use", "tool": "question", "input": in}, 0)
+		want := []Question{{Question: "Which one?", Header: "Pick", Options: []string{"A", "B"}, Multi: true}}
+		if !reflect.DeepEqual(it.Questions, want) {
+			t.Errorf("%v: %+v", in, it.Questions)
+		}
+	}
+}
 
 func use(agent, tool string, input any) *Item {
 	return ToItemFor(agent, map[string]any{"id": "u1", "role": "assistant", "kind": "tool_use", "tool": tool, "input": input}, 0)

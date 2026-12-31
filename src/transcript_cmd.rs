@@ -5,11 +5,12 @@
 //! this machine. The hub cannot read local files, so `klark expose` runs this.
 //!
 //! Structured logs: Claude Code JSONL (`~/.claude/projects/<cwd-slug>/
-//! <session-id>.jsonl`, `source:"jsonl"`) and Devin CLI's SQLite store
-//! (`~/.local/share/devin/cli/sessions.db`, `source:"db"`, see `devin.rs`;
-//! its cursors are node ids on the session's main chain). Every other agent,
-//! or no log found, falls back to the screen (`pane.read recent_unwrapped`)
-//! as one assistant text item.
+//! <session-id>.jsonl`, `source:"jsonl"`), Antigravity CLI JSONL (`source:"jsonl"`,
+//! see `agy.rs`), and the SQLite stores (`source:"db"`) of Devin CLI
+//! (`~/.local/share/devin/cli/sessions.db`, see `devin.rs`; its cursors are node
+//! ids on the session's main chain) and OpenCode (see `opencode.rs`). Every
+//! other agent, or no log found, falls back to the screen
+//! (`pane.read recent_unwrapped`) as one assistant text item.
 //!
 //! JSONL cursors are decimal byte offsets into the log: an item's `cursor` is the
 //! offset of the JSONL line it came from, the result's `cursor` is the end of
@@ -24,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+mod agy;
 mod devin;
 mod opencode;
 #[cfg(test)]
@@ -42,6 +44,7 @@ const USAGE: &str =
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LogFormat {
     ClaudeJsonl,
+    AgyJsonl,
 }
 
 /// One JSONL line's items, with the line's byte offset.
@@ -200,6 +203,7 @@ pub fn claude_items(line: &str, offset: u64) -> Vec<Value> {
 fn parse_line(format: LogFormat, line: &str, offset: u64) -> Vec<Value> {
     match format {
         LogFormat::ClaudeJsonl => claude_items(line, offset),
+        LogFormat::AgyJsonl => agy::agy_items(line, offset),
     }
 }
 
@@ -294,6 +298,11 @@ fn page_before(
     }
 }
 
+/// Whether `c` is where a line starts (a cursor from another log may not be).
+fn line_start(f: &mut File, c: u64) -> std::io::Result<bool> {
+    Ok(c == 0 || read_range(f, c - 1, c)? == b"\n")
+}
+
 pub fn read_page(
     path: &Path,
     format: LogFormat,
@@ -305,15 +314,15 @@ pub fn read_page(
     let len = f.metadata()?.len();
     let end = complete_end(&mut f, len)?;
     let (items, has_more) = match query {
-        Query::After(c) if c <= end && end - c <= MAX_FORWARD => {
+        Query::After(c) if c <= end && end - c <= MAX_FORWARD && line_start(&mut f, c)? => {
             let buf = read_range(&mut f, c, end)?;
-            // A cursor is always a line start, so nothing is skipped.
+            // `c` is a line start, so nothing is skipped.
             let groups = groups_in(format, &buf, c, false);
             let (items, more) = take_newest(groups, limit, false);
             (items, more)
         }
         Query::Before(c) => page_before(&mut f, format, c.min(end), limit)?,
-        // Tail, or an `after` past the end (log replaced) or too far back.
+        // Tail, or an `after` past the end or mid-line (log replaced) or too far back.
         _ => page_before(&mut f, format, end, limit)?,
     };
     Ok(Page {
@@ -326,7 +335,10 @@ pub fn read_page(
 // ------------------------------------------------------------------ locating logs
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
+        .map(PathBuf::from)
 }
 
 /// Claude Code's projects dir (honours CLAUDE_CONFIG_DIR).
@@ -402,6 +414,8 @@ pub fn claude_log(
 /// Where a pane's structured transcript lives.
 enum Log {
     File(PathBuf, LogFormat),
+    /// Antigravity CLI's step log and the conversation id.
+    Agy(PathBuf, String),
     /// Devin's SQLite store and the session id in it.
     Devin(PathBuf, String),
     /// OpenCode's SQLite store and the session id in it.
@@ -441,6 +455,12 @@ fn structured_log(pane: &Value) -> (Option<String>, Option<Log>) {
             opencode::db_path().and_then(|db| {
                 let sid = opencode::find_session(&db, id.as_deref(), cwd.as_deref())?;
                 Some(Log::OpenCode(db, sid))
+            })
+        }
+        Some("agy") | Some("antigravity") | Some("antigravity-cli") | Some("antigravity_cli") => {
+            session.and_then(|x| s(x, "value")).and_then(|id| {
+                let log = agy::find_log(&agy::brain_root()?, &id)?;
+                Some(Log::Agy(log, id))
             })
         }
         // Extension point: add other agents' log readers here.
@@ -505,6 +525,13 @@ fn transcript(o: Opts) -> Result<Value, String> {
                 .map(|p| (p, "jsonl"))
                 .map_err(|e| format!("{}: {e}", path.display()))?,
         ),
+        // As below: an unreadable or empty log falls back to the screen.
+        Some(Log::Agy(path, id)) => agy::read_page(&path, &id, query, o.limit)
+            .ok()
+            .filter(|p| {
+                !p.items.is_empty() || cursor(&o.after).is_some() || cursor(&o.before).is_some()
+            })
+            .map(|p| (p, "jsonl")),
         // A locked or unreadable store falls back to the screen.
         Some(Log::Devin(db, sid)) => devin::read_page(&db, &sid, query, o.limit)
             .ok()
@@ -678,6 +705,21 @@ mod tests {
         let oldest_page = read_page(&p, LogFormat::ClaudeJsonl, Query::Before(c), 2).unwrap();
         assert_eq!(ids(&oldest_page.items), ["u1"]);
         assert!(!oldest_page.has_more);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn transcript_after_mid_line_gives_the_tail() {
+        let p = fixture("midline", FIXTURE);
+        let tail = read_page(&p, LogFormat::ClaudeJsonl, Query::Tail, 200).unwrap();
+        let mid = read_page(
+            &p,
+            LogFormat::ClaudeJsonl,
+            Query::After(tail.cursor - 5),
+            200,
+        )
+        .unwrap();
+        assert_eq!(mid, tail);
         let _ = std::fs::remove_file(p);
     }
 

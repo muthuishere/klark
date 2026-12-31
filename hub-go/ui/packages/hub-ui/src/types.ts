@@ -9,7 +9,7 @@ export interface ChatItem {
   pending?: boolean | 'late';
   /** Structured view of a tool call, built by the hub from the call's input (all optional; an older hub sends none and the row is drawn plain). */
   op?: ToolOp | 'slash' | string; label?: string; command?: string; path?: string; lang?: string;
-  diff?: Diff; todos?: Todo[]; args?: Arg[]; truncated?: boolean;
+  diff?: Diff; todos?: Todo[]; args?: Arg[]; questions?: Question[]; truncated?: boolean;
 }
 /** The canonical operation of a tool call, from the hub's per-agent tool table ("slash" marks a slash-command line of the user). */
 export type ToolOp = 'run' | 'read' | 'edit' | 'write' | 'search' | 'fetch' | 'todo' | 'agent' | 'other';
@@ -20,9 +20,14 @@ export interface Todo { content: string; status: 'pending' | 'in_progress' | 'co
 export interface Arg { k: string; v: string }
 /** A file the agent offered for download. */
 export interface Offer { id: string; name: string; size?: number; mime?: string; url: string }
-export interface Choice { key: string; label: string }
+export interface Choice { key: string; label: string; checked?: boolean; writeIn?: boolean; recommended?: boolean }
+/** A question the agent asked with its ask tool (on the tool_use row). */
+export interface Question { question: string; header?: string; options: string[]; multi?: boolean }
 /** A question the agent waits on: a numbered menu (choices, selected = the highlighted key) or quick replies. */
-export interface Blocked { question: string; options?: { label: string; send: string; enter: boolean }[]; choices?: Choice[]; selected?: string }
+export interface Blocked { question: string; options?: { label: string; send: string; enter: boolean }[]; choices?: Choice[]; selected?: string;
+  /** Question menus: "1/3", options toggle, the write-in field is open, footer actions, digits answer directly. */
+  step?: string; multi?: boolean; writing?: boolean; nav?: ('back' | 'next' | 'skip' | 'submit' | string)[]; direct?: boolean;
+}
 /** GET .../chat and the `chat` SSE event (`replace` = the rows are the whole chat). */
 export interface ChatPayload {
   rows: ChatItem[]; replace?: boolean; rev?: string | number; agent?: string; status?: string; source?: string; error?: string;

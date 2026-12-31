@@ -1,7 +1,7 @@
 id = "agy"
-version = "2026.12.29.2"
+version = "2026.12.31.1"
 min_engine_version = 1
-updated_at = "2026-12-29T00:00:00Z"
+updated_at = "2026-12-31T00:00:00Z"
 aliases = ["antigravity", "antigravity-cli"]
 
 # Evidence: Antigravity CLI 1.2.17 live pane reads, plus reporter captures
@@ -12,6 +12,7 @@ aliases = ["antigravity", "antigravity-cli"]
 #   permission: "↑/↓ Navigate · tab Amend · ctrl+g edit/expand command"
 #               "↑/↓ Navigate · tab Amend · f full diff"
 #   question:   "↑/↓ Navigate · enter Select · esc Skip"
+#   write-in:   "enter Submit · esc Back" (typing an own answer to a question)
 #   trust:      "↑/↓ Navigate · enter Confirm"
 #   slash menu: "↑/↓ Navigate · enter Select · tab Complete" (idle)
 # Some captures hold only the two footer rows, so dialog rules must not
@@ -41,6 +42,14 @@ priority = 290
 region = "bottom_non_empty_lines(2)"
 visible_blocker = true
 contains = ["navigate", "esc skip"]
+
+[[rules]]
+id = "question_write_in"
+state = "blocked"
+priority = 285
+region = "bottom_non_empty_lines(2)"
+visible_blocker = true
+contains = ["enter submit", "esc back"]
 
 [[rules]]
 id = "trust_prompt"

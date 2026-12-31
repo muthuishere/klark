@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Hub: agy (Antigravity) chats are read from agy's own log instead of its screen. Markdown, tables, code, thinking, commands, edits, plans, subagents and background tasks look like they do for Claude Code, and the whole conversation is there. Needs this klark on the machine; with an older klark the hub still reads the screen, now also for agy 1.6.
+- Hub: an agent's question shows "Question 1 of 3", tick boxes when several answers are allowed, a field for your own answer, and Back, Next, Skip and Submit. Answered questions stay in the chat with your answers. A long menu scrolls in its own box.
+
+### Fixed
+- Hub: tapping an option of an agy question with several answers sent the question with nothing ticked. Questions with long options, or with the own-answer field open, did not show at all.
+- agy counts as blocked while you type your own answer to its question.
+- Hub: `file://` links in replies open in the file viewer.
+- Hub: code blocks no longer draw a faint line around every row.
+- Hub: when an agent's log appears after its first message, the rows read off the screen go away instead of showing twice.
+- Hub: agy panes are named after the conversation, without "1 needs you · Antigravity CLI".
+
 ## 0.15.3
 
 ### Fixed

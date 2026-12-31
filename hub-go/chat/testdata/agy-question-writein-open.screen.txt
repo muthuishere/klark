@@ -1,0 +1,40 @@
+➜  user/notes agy
+
+      ▄▀▀▄        Antigravity CLI 1.6.6
+     ▀▀▀▀▀▀       user@example.com
+    ▀▀▀▀▀▀▀▀      Gemini Neon (Medium)
+   ▄▀▀    ▀▀▄     /home/user/notes
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Use your ask_question tool once, with exactly these three questions. 1) single choice: "Which storage should the
+  notes app use? It must work offline and sync later." options: "(Recommended) SQLite with a write-ahead log, because
+  it is one file and survives crashes", "Plain Markdown files in a folder", "Postgres". 2) multi select: "Which
+  platforms do we ship first?" options "macOS", "Linux", "Windows", "Web". 3) single choice: "Dark mode?" options
+  "Yes", "No". After my answers reply with a heading, a bold line, a bullet list, a table and a go code block that
+  summarise them.
+
+▸ Thought for 4s, 203 tokens
+  Initial hypothesis favored separate queries for each preference, but the structured input requirements dictate co...
+
+? Which storage should the notes app use? It must work offline and sync later.
+? Which platforms do we ship first?
+? Dark mode?
+
+Question
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/3: Which storage should the notes app use? It must work offline and sync later.
+
+  1. (Recommended) SQLite with a write-ahead log, because it is one file and survives crashes
+  2. Plain Markdown files in a folder
+  3. Postgres
+> 4. Write-in...
+
+  Your answer:
+
+
+
+
+  enter Submit · esc Back
+esc to cancel                                                auto · Gemini Neon · medium · ⚑ 1 needs you · alt+[ agents

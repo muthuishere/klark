@@ -381,6 +381,12 @@ type Blocked struct {
 	// Choices is set for a numbered, arrow-selected menu (see ChoicePrompt); Selected is the highlighted key.
 	Choices  []Choice `json:"choices,omitempty"`
 	Selected string   `json:"selected,omitempty"`
+	// The rest describes a question menu (see findQuestion).
+	Step    string   `json:"step,omitempty"`    // "1/3"
+	Multi   bool     `json:"multi,omitempty"`   // options toggle; submit sends them
+	Writing bool     `json:"writing,omitempty"` // the write-in field is open
+	Nav     []string `json:"nav,omitempty"`     // of back, next, skip, submit: what the footer offers
+	Direct  bool     `json:"direct,omitempty"`  // an option's digit answers on its own
 }
 
 var (

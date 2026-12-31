@@ -171,9 +171,9 @@ Run on 2026-11-27, against 11 live panes covering all six agents on this machine
 **UI fix found by the browser test.** The UI knew only `claude`, `devin` and `codex`. OpenCode panes got the "other" badge and the `reader-generic` page class, which sets **monospace** on assistant messages (`packages/hub-ui/style.css`). So even structured OpenCode markdown looked like terminal text, which is what the original screenshot showed. Now:
 - `agentKey` knows `opencode` (badge `◇`);
 - `PanePage` gives OpenCode its own `reader-opencode` class (proportional, like Claude);
-- `reader-generic` stays for agents still read from the screen (Grok, Agy, other).
+- `reader-generic` stays for agents still read from the screen (Grok, other). Antigravity (`agy`) has been read from its own log since 2026-12-31.
 
-Test: `ui/test/agent-key.test.ts`.
+Test: `ui/packages/hub-ui/test/agent-key.test.ts`.
 
 ## Not done
 

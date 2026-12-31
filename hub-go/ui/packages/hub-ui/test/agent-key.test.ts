@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { agentIcon, agentKey } from '../packages/hub-ui/src/panes';
-import { readerClass } from '../packages/hub-ui/src/components/HubPane';
+import { agentIcon, agentKey, displayName } from '../src/panes';
+import { readerClass } from '../src/components/HubPane';
 
 describe('agentKey', () => {
   it('knows every agent the hub reads from its own log', () => {
@@ -9,6 +9,12 @@ describe('agentKey', () => {
     expect(agentKey('codex')).toBe('codex');
     expect(agentKey('opencode')).toBe('opencode');
     expect(agentIcon('opencode')).toBe('◇');
+  });
+  it('shows an agy conversation by its own name', () => {
+    const name = (title: string) => displayName({ pane_id: 'w1:p1', agent: 'agy', cwd: '/w/app', title });
+    expect(name('⚑ 1 needs you · Antigravity CLI · Pick a storage')).toBe('Pick a storage');
+    expect(name('Antigravity CLI')).toBe('agy · app');
+    expect(name('⚑ 2 need you')).toBe('agy · app');
   });
   it('knows Antigravity (agy) by either name, with its own icon and a proportional, non-generic reader', () => {
     expect(agentKey('agy')).toBe('agy');

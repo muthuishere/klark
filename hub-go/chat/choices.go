@@ -12,15 +12,128 @@ import (
 
 // Choice is one numbered option of a choice prompt.
 type Choice struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Checked     *bool  `json:"checked,omitempty"` // set when the option has a box (or is a given write-in)
+	WriteIn     bool   `json:"writeIn,omitempty"` // picking it opens a text field
+	Recommended bool   `json:"recommended,omitempty"`
 }
 
 var (
-	choiceLine = rx(`^\s*([❯›>▶➜→●]\s*)?(?:[·•]\s*)?(\d{1,2})(?:[.)]\s+|\s+)(\S.{0,119}?)\s*$`)
+	choiceLine = rx(`^\s*([❯›>▶➜→●]\s*)?(?:[·•]\s*)?(\d{1,2})(?:[.)]\s+|\s+)(\S.*?)\s*$`)
 	choiceHint = ri(`↑\s*/?\s*↓|esc to cancel|enter to (?:select|confirm)|⏎\s*select|\bnavigate\b|tab to amend`)
 	choiceRule = rx(`^[\s─━═╌┄\-_╭╮╰╯┌┐└┘├┤]*$`)
+	choiceBox  = rx(`^\[([ xX✓✔*])\]\s*`)
+	choiceRec  = ri(`^\(recommended\)\s*|\s*\(recommended\)$`)
+	// agy's question menu: "Question 1/3: ...", "1. ..." options, a key footer.
+	agyHeader = rx(`^Question (\d{1,2})/(\d{1,2}):\s*(.*)$`)
+	agyOption = rx(`^([❯›>]\s*)?(\d{1,2})\.\s+(\S.*)$`)
+	agyFooter = rx(`↑/↓ Navigate|enter Submit|esc Back|esc Skip`)
 )
+
+// newChoice reads the box and the "(Recommended)" mark off an option's label.
+func newChoice(key, label string) Choice {
+	c := Choice{Key: key}
+	label = strings.TrimSpace(label)
+	if m := choiceBox.FindStringSubmatch(label); m != nil {
+		on := m[1] != " "
+		c.Checked, label = &on, label[len(m[0]):]
+	}
+	if choiceRec.MatchString(label) {
+		c.Recommended, label = true, choiceRec.ReplaceAllString(label, "")
+	}
+	c.Label = label
+	return c
+}
+
+// findQuestion reads agy's question menu: the line index where it starts (its title and rule included), or -1.
+func findQuestion(plain []string) (int, *Blocked) {
+	head := -1
+	var h []string
+	for i := len(plain) - 1; i >= 0 && i >= len(plain)-60; i-- {
+		if h = agyHeader.FindStringSubmatch(plain[i]); h != nil {
+			head = i
+			break
+		}
+	}
+	if head < 0 {
+		return -1, nil
+	}
+	b := &Blocked{Step: h[1] + "/" + h[2], Direct: true}
+	question := []string{h[3]}
+	var keys, labels []string
+	i := head + 1
+	for ; i < len(plain); i++ {
+		p := plain[i]
+		if agyFooter.MatchString(p) || p == "Your answer:" {
+			break
+		}
+		if m := agyOption.FindStringSubmatch(p); m != nil && m[2] == itoa(len(keys)+1) {
+			keys, labels = append(keys, m[2]), append(labels, m[3])
+			if m[1] != "" {
+				b.Selected = m[2]
+			}
+			continue
+		}
+		if p == "" {
+			if len(keys) > 0 {
+				break // the options end at a blank line
+			}
+		} else if len(keys) == 0 {
+			question = append(question, p)
+		} else { // a wrapped option goes on, possibly at column 0
+			labels[len(labels)-1] += " " + p
+		}
+	}
+	footer, after := "", 0
+	for ; i < len(plain); i++ {
+		p := plain[i]
+		switch {
+		case p == "Your answer:":
+			b.Writing = true
+		case footer == "" && agyFooter.MatchString(p):
+			footer = p
+		case footer != "" && p != "":
+			footer, after = footer+" "+p, after+1
+		}
+	}
+	// Only the status line may follow the footer (either may wrap); more means the menu scrolled away.
+	if len(keys) < 2 || footer == "" || after > 3 {
+		return -1, nil
+	}
+	for n, key := range keys {
+		c := newChoice(key, labels[n])
+		rest, given := strings.CutPrefix(c.Label, "✓ ")
+		// The write-in row comes last: "Write-in..." or "✓ what was typed".
+		c.WriteIn = n == len(keys)-1 && (given || c.Label == "Write-in...")
+		if c.WriteIn && given {
+			on := true
+			c.Label, c.Checked = rest, &on
+		} else if c.Checked != nil {
+			b.Multi = true
+		}
+		b.Choices = append(b.Choices, c)
+		b.Options = append(b.Options, Option{Label: key + ". " + c.Label, Send: key})
+	}
+	for _, n := range [][2]string{{"← Back", "back"}, {"esc Back", "back"}, {"→ Next", "next"}, {"esc Skip", "skip"}, {"enter Submit", "submit"}} {
+		if strings.Contains(footer, n[0]) {
+			b.Nav = append(b.Nav, n[1])
+		}
+	}
+	b.Question = strings.TrimSpace(strings.Join(question, " "))
+	start := head
+	for i := head - 1; i >= 0; i-- {
+		p := plain[i]
+		if p != "Question" && !choiceRule.MatchString(p) {
+			break
+		}
+		start = i
+		if p == "Question" {
+			break
+		}
+	}
+	return start, b
+}
 
 // plainChoiceLine strips ANSI and a surrounding box border.
 func plainChoiceLine(s string) string {
@@ -40,6 +153,9 @@ func findChoice(lines []string) (int, *Blocked) {
 	plain := make([]string, len(lines))
 	for i, l := range lines {
 		plain[i] = plainChoiceLine(l)
+	}
+	if at, b := findQuestion(plain); b != nil {
+		return at, b
 	}
 	from := len(plain) - 30
 	if from < 0 {
@@ -66,8 +182,10 @@ func findChoice(lines []string) (int, *Blocked) {
 		}
 		if m := choiceLine.FindStringSubmatch(p); m != nil && m[2] == itoa(next) {
 			key := m[2]
-			b.Choices = append(b.Choices, Choice{Key: key, Label: strings.TrimSpace(m[3])})
-			b.Options = append(b.Options, Option{Label: key + ". " + strings.TrimSpace(m[3]), Send: key})
+			c := newChoice(key, m[3])
+			b.Multi = b.Multi || c.Checked != nil
+			b.Choices = append(b.Choices, c)
+			b.Options = append(b.Options, Option{Label: key + ". " + c.Label, Send: key})
 			if m[1] != "" && b.Selected == "" {
 				b.Selected, marked = key, true
 			}

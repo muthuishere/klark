@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"html"
 	"os"
 	"strings"
 	"testing"
@@ -128,7 +129,7 @@ func TestPickReader(t *testing.T) {
 		{"claude", "claude-code.screen.txt", readerClaude}, {"", "claude-code.screen.txt", readerClaude},
 		{"devin", "devin.screen.txt", readerDevin}, {"", "devin.screen.txt", readerDevin},
 		{"codex", "codex.screen.txt", readerCodex}, {"", "codex-idle.screen.txt", readerCodex},
-		{"agy", "agy.screen.txt", readerAgy}, {"Antigravity", "agy.screen.txt", readerAgy}, {"", "agy.screen.txt", readerAgy},
+		{"agy", "agy.screen.txt", readerAgy}, {"", "agy-1.6.screen.txt", readerAgy}, {"Antigravity", "agy.screen.txt", readerAgy}, {"", "agy.screen.txt", readerAgy},
 		{"", "generic-shell.screen.txt", readerGeneric}, {"aider", "generic-agent.screen.txt", readerGeneric},
 	}
 	for _, c := range cases {
@@ -184,6 +185,44 @@ func TestAgyTurns(t *testing.T) {
 		if !strings.Contains(reply, w) {
 			t.Errorf("reply lacks %q:\n%s", w, reply)
 		}
+	}
+}
+
+func TestAgy16CutOffFailure(t *testing.T) {
+	turns := flat(Transform("agy", "● Ran (echo $(date…) failed (ctrl+o to expand)\n"))
+	if len(turns) != 2 || turns[0].summary != "echo $(date…" || turns[1].kind != "tool_result" {
+		t.Errorf("%q", turns)
+	}
+}
+
+func TestAgy16StatusLines(t *testing.T) {
+	raw := fixture(t, "agy-1.6.screen.txt")
+	want := []tr{
+		{"user", "text", "check the probe", "", ""},
+		{"assistant", "tool_use", "", "shell", "go test ./... -run TestProbe"},
+		{"assistant", "text", "Checking the probe result now.", "", ""},
+		{"assistant", "tool_use", "", "shell", "set -e; echo $(date)"},
+		{"assistant", "tool_result", "error: failed", "", ""},
+		{"assistant", "tool_use", "", "shell", "2 commands, checked 1 task"},
+		{"assistant", "tool_use", "", "read", "src/x.go"},
+		{"assistant", "tool_use", "", "edit", "x.go"},
+		{"assistant", "text", "The probe passes. The change:\n\n```\nfunc probe() {\n    return\n}\n```\n\n\nSettings compared:\n\n| Option | Cost |\n|---|---|\n| files | none |\n| db | a\\|b |", "", ""},
+		{"assistant", "text", "**Which storage should we use?** Plain files, one per project, so that a backup is a copy and nothing has to run\n\n**Dark mode?** (skipped)", "", ""},
+	}
+	// the banner may have scrolled off
+	for _, screen := range []string{raw, raw[strings.Index(raw, "> check"):]} {
+		turns := flat(Transform("agy", screen))
+		if len(turns) != len(want) {
+			t.Fatalf("%q", turns)
+		}
+		for i := range want {
+			if turns[i] != want[i] {
+				t.Errorf("turn %d: %q want %q", i, turns[i], want[i])
+			}
+		}
+	}
+	if items := ScreenItems(Transform("agy", raw)); items[4].OK == nil || *items[4].OK {
+		t.Errorf("failed result not an error: %+v", items[4])
 	}
 }
 
@@ -418,6 +457,44 @@ func TestMarkdownIsSafe(t *testing.T) {
 	}
 	if !strings.Contains(h, `href="https://a.b/c"`) || !strings.Contains(h, `href="https://auto.link"`) {
 		t.Errorf("safe links lost: %s", h)
+	}
+}
+
+func TestMarkdownFileLinks(t *testing.T) {
+	href := KlarkHref("m", "p")
+	render := func(md string) string { return Linkify(SegmentsHTML(RenderMarkdown(md, false)), href) }
+	link := func(path string, line int, label string) string {
+		return `<a class="fpath" href="` + html.EscapeString(href(path, line)) + `" data-path="` + html.EscapeString(path) + `">` + label + `</a>`
+	}
+	cases := []struct {
+		md, path string
+		line     int
+		label    string
+	}{
+		{"[`x.go`](file:///work/demo/x.go)", "/work/demo/x.go", 0, "<code>x.go</code>"},
+		{"[src/x.go](file:///work/demo/x.go#L12-L20)", "/work/demo/x.go", 12, "src/x.go"},
+		{"[a](file://localhost/work/my%20dir/%C3%A9.go#L3)", "/work/my dir/é.go", 3, "a"},
+		{"[w](file:///C:/work/x.go)", "C:/work/x.go", 0, "w"},
+		{"[](file:///work/demo/x.go)", "/work/demo/x.go", 0, "x.go"},
+		{"<file:///work/demo/x.go#L2>", "/work/demo/x.go", 2, "/work/demo/x.go"},
+		{"[q](file:///work/%22%3E%3Cscript%3E.go)", `/work/"><script>.go`, 0, "q"},
+		{"| f |\n|---|\n| [t](file:///work/t.go) |", "/work/t.go", 0, "t"},
+		{"- [l](file:///work/l.go)", "/work/l.go", 0, "l"},
+	}
+	for _, c := range cases {
+		h := render(c.md)
+		if !strings.Contains(h, link(c.path, c.line, c.label)) || strings.Count(h, "<a ") != 1 || strings.Contains(h, "<span") || strings.Contains(h, "<script") {
+			t.Errorf("%q: %s", c.md, h)
+		}
+	}
+	for _, md := range []string{"[x](javascript:alert(1))", "[x](data:text/html,a)", "[x](../x.go)", "[x](file://host.example/x)", "![x](file:///work/x.png)"} {
+		if h := render(md); strings.Contains(h, "<a ") || strings.Contains(h, "fref") || strings.Contains(h, "javascript:") {
+			t.Errorf("%q: %s", md, h)
+		}
+	}
+	inert := Linkify(SegmentsHTML(RenderMarkdown("[x](file:///work/x.go#L4)", false)), nil)
+	if !strings.Contains(inert, `<span class="fref" data-path="/work/x.go" data-line="4">x</span>`) || strings.Contains(inert, "<a ") {
+		t.Errorf("nil href: %s", inert)
 	}
 }
 

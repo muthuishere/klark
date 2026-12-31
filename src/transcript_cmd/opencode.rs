@@ -79,7 +79,7 @@ fn ts_of(ms: Option<i64>) -> Option<Value> {
 
 /// A long input keeps its shape with each long string cut, so the hub can still
 /// summarise the call by its path or command (a write's content is what is long).
-fn short_input(v: &Value) -> Value {
+pub(super) fn short_input(v: &Value) -> Value {
     if v.to_string().len() <= INPUT_CAP {
         return v.clone();
     }

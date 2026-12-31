@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -77,6 +78,87 @@ func TestChoicePromptIgnoresOrdinaryLists(t *testing.T) {
 func TestChoicePromptSelectedNotFirst(t *testing.T) {
 	b := ChoicePrompt("Pick one\n  1. Alpha\n› 2. Beta\n  3. Gamma\n")
 	if b == nil || b.Selected != "2" || b.Question != "Pick one" {
+		t.Fatalf("%+v", b)
+	}
+}
+
+func TestAgyQuestionMenu(t *testing.T) {
+	const (
+		q1   = "Which storage should the notes app use? It must work offline and sync later."
+		q2   = "Which platforms do we ship first?"
+		long = "SQLite with a write-ahead log, because it is one file, survives crashes, and can be copied to another machine while the app is running without locking"
+	)
+	cases := []struct {
+		file, step, question, selected string
+		multi, writing                 bool
+		nav                            []string
+		labels                         []string // "[x] " and "[ ] " show the box
+	}{
+		{"single", "1/3", q1, "1", false, false, []string{"next", "skip"},
+			[]string{"SQLite with a write-ahead log, because it is one file and survives crashes", "Plain Markdown files in a folder", "Postgres", "Write-in..."}},
+		{"writein-open", "1/3", q1, "4", false, true, []string{"back", "submit"},
+			[]string{"SQLite with a write-ahead log, because it is one file and survives crashes", "Plain Markdown files in a folder", "Postgres", "Write-in..."}},
+		{"writein-given", "1/3", q1, "4", false, false, []string{"next", "skip"},
+			[]string{"SQLite with a write-ahead log, because it is one file and survives crashes", "Plain Markdown files in a folder", "Postgres", "[x] a plain folder of files"}},
+		{"multi", "2/3", q2, "3", true, false, []string{"back", "next", "skip", "submit"},
+			[]string{"[x] macOS", "[ ] Linux", "[x] Windows", "[ ] Web", "Write-in..."}},
+		{"last", "3/3", "Dark mode?", "1", false, false, []string{"back", "skip", "submit"}, []string{"Yes", "No", "Write-in..."}},
+		{"long", "1/2", q1, "1", false, false, []string{"next", "skip"}, []string{long, "Plain Markdown files in a folder", "Write-in..."}},
+		{"narrow-multi", "2/2", "Which platforms do we ship first, given that the team is two people and the release is in March?", "3", true, true,
+			[]string{"back", "submit"}, []string{"[x] macOS, because the team uses it every day and can test it", "[ ] Linux", "Write-in..."}},
+	}
+	for _, c := range cases {
+		raw := fixture(t, "agy-question-"+c.file+".screen.txt")
+		b := ChoicePrompt(raw)
+		if b == nil {
+			t.Fatalf("%s: no menu", c.file)
+		}
+		if b.Step != c.step || b.Question != c.question || b.Selected != c.selected || b.Multi != c.multi || b.Writing != c.writing || !b.Direct || !slices.Equal(b.Nav, c.nav) {
+			t.Errorf("%s: %+v", c.file, b)
+		}
+		var labels []string
+		for i, ch := range b.Choices {
+			l := ch.Label
+			if ch.Checked != nil {
+				l = map[bool]string{true: "[x] ", false: "[ ] "}[*ch.Checked] + l
+			}
+			labels = append(labels, l)
+			if ch.WriteIn != (i == len(b.Choices)-1) || ch.Recommended != (i == 0 && strings.HasPrefix(c.question, "Which storage")) {
+				t.Errorf("%s choice %d: %+v", c.file, i, ch)
+			}
+		}
+		if !slices.Equal(labels, c.labels) {
+			t.Errorf("%s labels %q", c.file, labels)
+		}
+		cut := CutChoice(raw)
+		if strings.Contains(cut, "Question") || strings.HasSuffix(strings.TrimSpace(cut), "─") || !strings.HasSuffix(strings.TrimSpace(cut), "?") {
+			t.Errorf("%s cut tail %q", c.file, cut[max(0, len(cut)-200):])
+		}
+	}
+	if b := ChoicePrompt(fixture(t, "agy-question-answered.screen.txt")); b != nil {
+		t.Errorf("answered: %+v", b)
+	}
+	scrolled := fixture(t, "agy-question-last.screen.txt") + strings.Repeat("text line\n", 6)
+	if b := ChoicePrompt(scrolled); b != nil {
+		t.Errorf("scrolled away: %+v", b)
+	}
+}
+
+func TestChoiceLongLabel(t *testing.T) {
+	long := strings.Repeat("very long option ", 12) + "end"
+	for _, s := range []string{
+		"Question 1/1: Which?\n\n> 1. " + long + "\n  2. Short\n\n  ↑/↓ Navigate · enter Submit All · esc Skip",
+		"Which?\n❯ 1. " + long + "\n  2. Short\nEnter to select",
+	} {
+		if b := ChoicePrompt(s); b == nil || len(b.Choices) != 2 || b.Choices[0].Label != long || b.Choices[1].WriteIn {
+			t.Errorf("%+v", b)
+		}
+	}
+}
+
+func TestChoiceMarks(t *testing.T) {
+	b := ChoicePrompt("Which?\n❯ 1. [ ] Alpha (Recommended)\n  2. [✔] Beta\nEnter to select")
+	if b == nil || !b.Multi || b.Direct || b.Choices[0].Label != "Alpha" || !b.Choices[0].Recommended || !*b.Choices[1].Checked {
 		t.Fatalf("%+v", b)
 	}
 }

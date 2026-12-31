@@ -1102,3 +1102,15 @@ fn trust_dialogs_are_blocked_and_not_past_startup() {
         }
     }
 }
+
+#[test]
+fn agy_question_screens_need_the_person() {
+    with_manifest_dirs("agy-question", || {
+        let menu = "Question 1/2: Pick a colour\n\n> 1. Red\n  2. Blue\n  3. Write-in...\n\n  ↑/↓ Navigate · → Next · enter Select · esc Skip\nesc to cancel   auto · Gemini Neon · medium";
+        let write_in = "Question 1/2: Pick a colour\n\n  1. Red\n  2. Blue\n> 3. Write-in...\n\n  Your answer:\n\n  enter Submit · esc Back\nesc to cancel   auto · Gemini Neon · medium";
+        for (screen, rule) in [(menu, "question_prompt"), (write_in, "question_write_in")] {
+            let result = explain(Agent::Antigravity, screen);
+            assert_eq!(result.state, AgentState::Blocked, "{rule}");
+        }
+    });
+}

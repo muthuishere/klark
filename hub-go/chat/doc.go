@@ -8,5 +8,5 @@
 // (MergeLocal writes only the firstSeen map its caller passes).
 //
 // Rows serialise as klark hub's API.md "Chat rows": {id, role, kind, html?, text?, time?, tool?, summary?,
-// input?, ok?, toolUseId?, lines?}; Blocked as {question, options:[{label,send,enter}], choices?, selected?}.
+// input?, ok?, toolUseId?, lines?}; Blocked as API.md "Blocked".
 package chat

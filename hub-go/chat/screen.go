@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -21,7 +22,6 @@ var (
 )
 
 // PickReader chooses the transformer for a pane: by the agent the machine names, else by the screen's markers.
-// (Antigravity "agy" panes are read as generic: that transformer is not ported.)
 func PickReader(agent, raw string) string {
 	a := strings.ToLower(agent)
 	switch {
@@ -666,6 +666,8 @@ var (
 	agyAccount = rx(`^\s*\S+@\S+\s+\([^)]*\)\s*$`)
 	// "Gemini 4 Neon (Medium)": the model line of the banner, once its logo row has scrolled out of the capture.
 	agyModel = rx(`^\s*Gemini [^()]*\((Minimal|Low|Medium|High)\)\s*$`)
+	// "auto · Gemini Neon · medium": what is left of the 1.6 footer once its key hint is gone.
+	agyFootModel = rx(`^\s*(\S+ · )?Gemini [^·()]+ · (minimal|low|medium|high)\s*$`)
 	// A wrapped prompt's continuation: "  text" right under "> text", two columns in.
 	agyContinuation = rx(`^  \S`)
 	// What an in-pane restart leaves between two banners: "Resume with -c (or command below):", "agy --conversation=<id>"
@@ -674,10 +676,149 @@ var (
 	listMarker = rx(`^([-*+]|\d+[.)])\s+\S`)
 	pythonLine = rx(`^\s*(def \w|class \w+.*:\s*$|import \w|from \w+ import )`)
 	jsLine     = rx(`^\s*(function |const |let |var |export |=>)`)
+	// agy 1.6 status lines at column 0: "○ Thought for 2.0s (…)" and "● Ran (cmd) failed", "● Read (file) …".
+	agyThought = rx(`^○ Thought for \d`)
+	agyStep    = rx(`^● ([A-Z][a-z]+)\b([^(]*)(\(.*)$`)
+	agyVersion = rx(`Antigravity CLI (\d+)\.(\d+)`)
+	// The other 1.6 thought style: "▸ Thought for 4s, 203 tokens" over one indented summary line.
+	agyFold    = rx(`^▸ Thought for \d`)
+	agySpinner = rx(`^\s{0,2}[⠁-⣿]\s+\S.*(\.\.\.|…)\s*$`)
+	// The idle composer's placeholder, which looks like a prompt.
+	agyPlaceholder = rx(`^>\s.*\(shift\+tab to cycle\)\s*$`)
+	agyTableRule   = rx(`^\s*─+(┼─+)+\s*$`)
 )
 
+// agyTables turns agy's borderless tables ("a │ b" rows around "──┼──" rules) into pipe tables. With rules between
+// the body rows, the lines of one group are one wrapped row.
+func agyTables(lines []string) []string {
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		n := strings.Count(lines[i], "┼")
+		if !agyTableRule.MatchString(lines[i]) || len(out) == 0 || strings.Count(out[len(out)-1], "│") != n {
+			out = append(out, lines[i])
+			continue
+		}
+		head := out[len(out)-1]
+		out = out[:len(out)-1]
+		indent := indentOf(head)
+		row := func(cs []string) string {
+			for k := range cs {
+				cs[k] = strings.ReplaceAll(cs[k], "|", `\|`)
+			}
+			return indent + "| " + strings.Join(cs, " | ") + " |"
+		}
+		split := func(l string) []string {
+			cs := strings.Split(l, "│")
+			for k := range cs {
+				cs[k] = strings.TrimSpace(cs[k])
+			}
+			return cs
+		}
+		groups := [][][]string{nil}
+		for ; i+1 < len(lines); i++ {
+			if agyTableRule.MatchString(lines[i+1]) {
+				groups = append(groups, nil)
+			} else if strings.Count(lines[i+1], "│") == n {
+				groups[len(groups)-1] = append(groups[len(groups)-1], split(lines[i+1]))
+			} else {
+				break
+			}
+		}
+		out = append(out, "", row(split(head)), indent+"|"+strings.Repeat("---|", n+1))
+		for _, g := range groups {
+			if len(groups) > 1 && len(g) > 0 {
+				out = append(out, row(mergeRows(g)))
+				continue
+			}
+			for _, r := range g {
+				out = append(out, row(r))
+			}
+		}
+		out = append(out, "")
+	}
+	return out
+}
+
+// agyAnswer reads a finished question at rows[i] ("? q", then "> answer" or "(skipped)"). A long answer wraps at
+// column 0. next is the last row used.
+func agyAnswer(rows []string, i int) (md string, next int, ok bool) {
+	q, ok := strings.CutPrefix(rows[i], "? ")
+	if !ok || i+1 >= len(rows) {
+		return "", i, false
+	}
+	i++
+	a := rows[i]
+	if a != "(skipped)" {
+		if a, ok = strings.CutPrefix(a, "> "); !ok {
+			return "", i, false
+		}
+		for i+1 < len(rows) {
+			l := rows[i+1]
+			if l == "" || l == "(skipped)" || isRule(l) || strings.HasPrefix(l, "? ") || strings.ContainsRune(" \t>●○▸", first(l)) {
+				break
+			}
+			a += " " + l
+			i++
+		}
+	}
+	return "**" + strings.TrimSpace(q) + "** " + strings.TrimSpace(a), i, true
+}
+
+// agyHasSteps is false only under a banner older than 1.6, whose ○/● lines stay reply text. No banner (scrolled
+// off) counts as new.
+func agyHasSteps(plain string) bool {
+	all := agyVersion.FindAllStringSubmatch(plain, -1)
+	if len(all) == 0 {
+		return true
+	}
+	v := all[len(all)-1]
+	major, _ := strconv.Atoi(v[1])
+	minor, _ := strconv.Atoi(v[2])
+	return major > 1 || (major == 1 && minor >= 6)
+}
+
+// agyToolTurns reads a "● …" status line as a tool call, plus its result when it says it failed.
+func agyToolTurns(line string) []ScreenTurn {
+	line, failed := strings.CutSuffix(line, " failed") // first: the pane may cut the parentheses
+	m := agyStep.FindStringSubmatch(line)
+	if m == nil {
+		return nil
+	}
+	verb, words, rest := m[1], strings.TrimSpace(m[2]), m[3]
+	// the first parentheses, which may hold more of them; cut off by the pane, take the rest
+	arg, depth := rest[1:], 0
+	if end := strings.LastIndexByte(rest, ')'); end > 0 {
+		arg = rest[1:end]
+	}
+	for i, c := range rest {
+		if c == '(' {
+			depth++
+		} else if c == ')' {
+			if depth--; depth == 0 {
+				arg = rest[1:i]
+				break
+			}
+		}
+	}
+	tool, summary := strings.ToLower(verb), arg
+	switch verb {
+	case "Ran":
+		tool = "shell"
+		if words != "" { // "2 commands, checked 1 task"
+			summary = words
+		}
+	case "Edited":
+		tool = "edit"
+	}
+	turns := []ScreenTurn{{Role: "assistant", Kind: "tool_use", Tool: tool, Summary: strings.TrimSpace(summary)}}
+	if failed {
+		turns = append(turns, ScreenTurn{Role: "assistant", Kind: "tool_result", Text: "error: failed"})
+	}
+	return turns
+}
+
 // agy reads Antigravity: "> text" is the person; everything after it up to the next prompt is the reply (it has no
-// marker), "⎿" results are plain reply text. The logo, the account line, rules, the empty composer and the footer
+// marker), "⎿" results are plain reply text. From 1.6 "●" lines are tool calls and "○ Thought" lines are dropped. The logo, the account line, rules, the empty composer and the footer
 // are dropped.
 func agy(raw string) []ScreenTurn {
 	lines := strings.Split(strings.ReplaceAll(StripAnsi(raw), "\r\n", "\n"), "\n")
@@ -690,10 +831,13 @@ func agy(raw string) []ScreenTurn {
 	if banner {
 		idx := -1
 		for i, l := range lines {
-			if agyPrompt.MatchString(l) {
+			if agyPrompt.MatchString(l) && !agyPlaceholder.MatchString(l) {
 				idx = i
 				break
 			}
+		}
+		if idx > 0 && strings.HasPrefix(lines[idx-1], "? ") {
+			idx-- // that "> " is an answer: keep its question
 		}
 		if idx < 0 {
 			lines = nil
@@ -701,16 +845,31 @@ func agy(raw string) []ScreenTurn {
 			lines = lines[idx:]
 		}
 	}
+	steps := agyHasSteps(StripAnsi(raw))
 	var keep []string
-	for _, l := range lines {
-		if !agyLogo.MatchString(l) && !agyAccount.MatchString(l) && !agyModel.MatchString(l) && !agyRestart.MatchString(l) {
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		if steps && agyFold.MatchString(l) { // here: Clean drops the "▸" line, not its summary
+			if i+1 < len(lines) && strings.HasPrefix(lines[i+1], "  ") && strings.TrimSpace(lines[i+1]) != "" {
+				i++
+			}
+			continue
+		}
+		if agySpinner.MatchString(l) || agyPlaceholder.MatchString(l) {
+			continue
+		}
+		if !agyLogo.MatchString(l) && !agyAccount.MatchString(l) && !agyModel.MatchString(l) && !agyFootModel.MatchString(l) && !agyRestart.MatchString(l) {
 			keep = append(keep, l)
 		}
 	}
-	cleaned := Clean(strings.Join(keep, "\n"))
+	cleaned := Clean(strings.Join(agyTables(keep), "\n"))
 	var turns []ScreenTurn
-	var buf []string
+	var buf, answers []string
 	flush := func() {
+		if len(answers) > 0 {
+			turns = append(turns, ScreenTurn{Role: "assistant", Kind: "text", Text: strings.Join(answers, "\n\n")})
+			answers = nil
+		}
 		for len(buf) > 0 && buf[len(buf)-1] == "" {
 			buf = buf[:len(buf)-1]
 		}
@@ -725,6 +884,19 @@ func agy(raw string) []ScreenTurn {
 	rows := strings.Split(cleaned, "\n")
 	for i := 0; i < len(rows); i++ {
 		line := rows[i]
+		if md, next, ok := agyAnswer(rows, i); ok {
+			if len(answers) == 0 {
+				flush()
+			}
+			answers, i = append(answers, md), next
+			continue
+		}
+		if len(answers) > 0 {
+			if line == "" {
+				continue
+			}
+			flush()
+		}
 		if m := agyPrompt.FindStringSubmatch(line); m != nil {
 			flush()
 			text := strings.TrimSpace(m[1])
@@ -735,6 +907,16 @@ func agy(raw string) []ScreenTurn {
 			}
 			turns = append(turns, ScreenTurn{Role: "user", Kind: "text", Text: text})
 			continue
+		}
+		if steps {
+			if agyThought.MatchString(line) {
+				continue
+			}
+			if tt := agyToolTurns(line); tt != nil {
+				flush()
+				turns = append(turns, tt...)
+				continue
+			}
 		}
 		t := strings.TrimLeft(line, " \t")
 		if strings.HasPrefix(t, "⎿ ") {

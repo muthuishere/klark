@@ -16,6 +16,8 @@ export interface ChatViewProps {
   offline?: boolean;
   /** Answer a choice menu (key names). */
   onKeys?: (keys: string[]) => Promise<unknown> | void;
+  /** Type text into the pane, for a menu's write-in. */
+  onText?: (text: string) => Promise<unknown>;
   /** Links of file paths in tool rows (server-rendered paths come linked already). */
   fileHref?: (path: string, line?: number) => string;
   /** The pane's folder: file paths under it are shown relative in tool rows. */
@@ -39,9 +41,11 @@ const keyOf = (r: ChatRowModel) => r.key;
 
 /** A windowed chat: rows, tool groups, a choice bar, search, "jump to latest". */
 export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatView(
-  { items, loading, error, blocked, status, offline, onKeys, fileHref, cwd, onNavigate, searchOpen, onSearchClose, footer, className = '' }, ref) {
+  { items, loading, error, blocked, status, offline, onKeys, onText, fileHref, cwd, onNavigate, searchOpen, onSearchClose, footer, className = '' }, ref) {
   const list = useRef<VirtualHandle>(null);
-  const rows = useMemo(() => buildRows(items), [items]);
+  // The open question menu shows the question it waits on, so its unanswered row is left out meanwhile.
+  const menuAsks = !!blocked?.step && !offline && !!onKeys;
+  const rows = useMemo(() => buildRows(items).filter((r) => !(menuAsks && r.kind === 'ask' && r.items.length === 1)), [items, menuAsks]);
   const [pinned, setPinned] = useState(true);
   const [needle, setNeedle] = useState('');
   const [hit, setHit] = useState(0);
@@ -103,7 +107,7 @@ export const ChatView = forwardRef<ChatViewHandle, ChatViewProps>(function ChatV
        </CwdCtx.Provider>
       </FileHrefCtx.Provider>
       {footer}
-      {blocked && !offline && onKeys && <ChoiceBar blocked={blocked} onKeys={async (keys) => { await onKeys(keys); list.current?.scrollToBottom(); }} />}
+      {blocked && !offline && onKeys && <ChoiceBar blocked={blocked} onText={onText} onKeys={async (keys) => { await onKeys(keys); list.current?.scrollToBottom(); }} />}
       {!pinned && <button type="button" className="jump show" onClick={() => list.current?.scrollToBottom()}>Jump to latest</button>}
       {status === 'working' && !offline && <div className="live live-working" role="status"><span className="dot" aria-hidden="true" />working…</div>}
     </div>

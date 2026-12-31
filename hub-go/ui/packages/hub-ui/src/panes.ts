@@ -31,7 +31,8 @@ export function folderName(cwd?: string): string {
 
 /** The pane's own name; else "agent · folder"; never a raw pane id when anything better exists. */
 export function displayName(p: PaneInfo): string {
-  const title = (p.label || p.title || p.terminal_title_stripped || p.pane_id || '').replace(/^[✳✻✽✶·*⠂⠐ ]+/, '');
+  const title = (p.label || p.title || p.terminal_title_stripped || p.pane_id || '').replace(/^[✳✻✽✶·*⠂⠐ ]+/, '')
+    .replace(/^⚑ \d+ needs? you(?: · |$)/, '').replace(/^Antigravity CLI(?: · |$)/, ''); // agy's title: the state shows elsewhere
   const agent = paneAgent(p);
   const cwd = paneCwd(p);
   const raw = title === '' || title === p.pane_id || /^w?\d+[:/]p?\d+$/.test(title) || title.toLowerCase() === agent.toLowerCase() || title === cwd ||
