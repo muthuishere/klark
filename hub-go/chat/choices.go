@@ -17,6 +17,8 @@ type Choice struct {
 	Checked     *bool  `json:"checked,omitempty"` // set when the option has a box (or is a given write-in)
 	WriteIn     bool   `json:"writeIn,omitempty"` // picking it opens a text field
 	Recommended bool   `json:"recommended,omitempty"`
+	// Keys are the exact keys that pick it, for a menu that arrows down or the digit do not work on.
+	Keys []string `json:"keys,omitempty"`
 }
 
 var (
@@ -160,6 +162,12 @@ func findChoice(lines []string) (int, *Blocked) {
 		plain[i] = plainChoiceLine(l)
 	}
 	if at, b := findQuestion(plain); b != nil {
+		return at, b
+	}
+	if at, b := findOpenCode(lines); b != nil {
+		return at, b
+	}
+	if at, b := findKarya(lines, plain); b != nil {
 		return at, b
 	}
 	from := len(plain) - 30

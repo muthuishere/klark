@@ -33,3 +33,14 @@ describe('agentKey', () => {
     expect(agentKey('')).toBe('shell');
   });
 });
+
+describe('karya', () => {
+  it('has its own badge, chat style and pane name', () => {
+    expect(agentKey('karya')).toBe('karya');
+    expect(agentKey('karyas')).toBe('other');
+    expect(readerClass('karya')).toBe('karya');
+    for (const title of ['Karya · Fix the build · app', '? Karya · Fix the build · app']) {
+      expect(displayName({ pane_id: 'w1:p1', agent: 'karya', cwd: '/work/app', terminal_title_stripped: title })).toBe('Fix the build · app');
+    }
+  });
+});

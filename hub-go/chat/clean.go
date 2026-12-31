@@ -387,6 +387,7 @@ type Blocked struct {
 	Writing bool     `json:"writing,omitempty"` // the write-in field is open
 	Nav     []string `json:"nav,omitempty"`     // of back, next, skip, submit: what the footer offers
 	Direct  bool     `json:"direct,omitempty"`  // an option's digit answers on its own
+	NextKey string   `json:"nextKey,omitempty"` // the key that leaves a multi select, when it is not enter
 }
 
 var (

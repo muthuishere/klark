@@ -1,0 +1,39 @@
+ ? Colour selection prompt       +
+
+  ┃
+  ┃  # Questions
+  ┃
+  ┃  Which colour do you pick?
+  ┃  Blue
+  ┃
+
+     + 1 command, 1 thought
+
+     You picked Blue — done, picked.txt has been created.
+
+     Build · DeepSeek V4.1 Flash 1214 · 8m 9s · 272.6 tok/s · 2.6s ttft
+
+  ┃
+  ┃  Use the question tool once with two questions: 1) "Which size?" single choice Small, Large. 2) "Which
+  ┃  toppings?" multiple choice Cheese, Olives, Onion. After I answer, edit nothing yet, just say done.
+  ┃
+
+     + 1 thought
+
+     → Asked 2 questions
+
+  ┃
+  ┃  Questions
+  ┃
+  ┃  Size  Toppings  Submit
+  ┃
+  ┃  Which size?
+  ┃
+  ┃  1. Small
+  ┃     Small size
+  ┃  2. Large
+  ┃     Large size
+  ┃  3. Type your own answer
+  ┃
+  ┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss
+  ┃

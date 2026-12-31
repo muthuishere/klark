@@ -218,7 +218,15 @@ func (f *Feed) PollOnce(ctx context.Context) {
 		}
 	}
 	if have {
-		if blocked = chat.ChoicePrompt(text); blocked == nil && isBlocked {
+		blocked = chat.ChoicePrompt(text)
+		if chat.NeedsColour(blocked) {
+			if t, err := rt.readText(ctx, f.machine, "pane.read", map[string]any{"pane_id": f.id, "source": "visible", "format": "ansi", "strip_ansi": false}); err == nil {
+				if b := chat.ChoicePrompt(t); b != nil {
+					blocked = b
+				}
+			}
+		}
+		if blocked == nil && isBlocked {
 			if c := chat.Clean(text); c != "" {
 				b := chat.BlockedPrompt(c)
 				blocked = &b

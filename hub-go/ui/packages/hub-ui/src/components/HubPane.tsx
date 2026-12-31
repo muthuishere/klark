@@ -62,7 +62,7 @@ const sessionDrafts = webStorage(() => sessionStorage, 'klark:');
 export function readerClass(agent: string): string {
   if (!agent) return 'shell';
   const k = agentKey(agent);
-  return k === 'claude' ? 'claude' : k === 'opencode' ? 'opencode' : k === 'codex' ? 'codex' : k === 'agy' ? 'agy' : k === 'other' ? 'generic' : 'devin';
+  return k === 'claude' ? 'claude' : k === 'opencode' ? 'opencode' : k === 'codex' ? 'codex' : k === 'agy' ? 'agy' : k === 'karya' ? 'karya' : k === 'other' ? 'generic' : 'devin';
 }
 
 function sizeLabel(n: number): string {

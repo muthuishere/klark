@@ -8,6 +8,8 @@ export function choiceKeys(b: Blocked, key: string): string[] {
   const to = keys.indexOf(key);
   const from = b.selected ? keys.indexOf(b.selected) : -1;
   if (to < 0) return [];
+  const exact = b.choices?.[to].keys;
+  if (exact?.length) return exact;
   if (b.direct && Number(key) <= 9) return [key];
   if (from < 0) return [key];
   const d = to - from;
@@ -16,6 +18,7 @@ export function choiceKeys(b: Blocked, key: string): string[] {
 
 /** Keys that submit a multi select. Enter on the write-in row would open its field, so step off it first. */
 function submitKeys(b: Blocked): string[] {
+  if (b.nextKey) return [b.nextKey];
   return b.choices?.some((c) => c.writeIn && c.key === b.selected) ? ['up', 'enter'] : ['enter'];
 }
 
@@ -87,7 +90,7 @@ export function ChoiceBar({ blocked, onKeys, onText }: ChoiceBarProps) {
     });
   };
 
-  const short = !blocked.step && !multi && choices.length <= 3 && choices.every((c) => c.label.length <= 24 && !c.writeIn);
+  const short = !blocked.step && !multi && !nav.includes('back') && choices.length <= 3 && choices.every((c) => c.label.length <= 24 && !c.writeIn);
   const badge = (c: Choice) => c.recommended && <span className="badge">Recommended</span>;
   const option = (c: Choice) => {
     if (c.writeIn && onText) {

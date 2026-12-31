@@ -172,3 +172,29 @@ describe('answered questions', () => {
     expect(screen.queryByText('Waiting for your answer')).toBeNull();
   });
 });
+
+describe('OpenCode and Karya menus', () => {
+  const permission: Blocked = {
+    question: 'Permission required\n$ make', selected: '1',
+    choices: [{ key: '1', label: 'Allow once', keys: ['enter'] }, { key: '2', label: 'Always allow', keys: ['right', 'enter'] }, { key: '3', label: 'Reject', keys: ['esc'] }],
+  };
+  it('presses the exact keys a choice names', async () => {
+    expect(choiceKeys(permission, '2')).toEqual(['right', 'enter']);
+    const sent: string[][] = [];
+    render(<ChoiceBar blocked={permission} onKeys={(k) => { sent.push(k); }} />);
+    await userEvent.click(screen.getByRole('button', { name: /Reject/ }));
+    expect(sent).toEqual([['esc']]);
+  });
+  it('leaves a multi select with the key the menu names, because enter would tick', async () => {
+    const sent: string[][] = [];
+    render(<ChoiceBar onKeys={(k) => { sent.push(k); }} blocked={{ question: 'Which toppings?', multi: true, direct: true, nav: ['back', 'next', 'skip'], nextKey: 'right',
+      choices: [{ key: '1', label: 'Cheese', checked: false }, { key: '2', label: 'Olives', checked: true }] }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(sent).toEqual([['right']]);
+  });
+  it('can go back from the review', () => {
+    render(<ChoiceBar onKeys={() => {}} blocked={{ question: 'Size: Small', selected: '1', nav: ['back'], choices: [{ key: '1', label: 'Submit answers', keys: ['enter'] }] }} />);
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Submit answers/ })).toBeInTheDocument();
+  });
+});

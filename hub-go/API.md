@@ -163,7 +163,9 @@ Errors from the machine link: offline `503`, no answer `504`, the machine's own 
   `checked`: the option has a box, or is a write-in already given. `writeIn`: picking it opens a text field. `recommended`: the
   "(Recommended)" mark, removed from `label`. Also optional: `multi` (options toggle), and, for agy's question menu only, `step`
   ("1/3"), `writing` (the write-in field is open), `nav` (of `back`, `next`, `skip`, `submit`, as the footer offers) and `direct`
-  (an option's digit answers on its own: picks and moves on, or toggles when `multi`; `enter` then submits the page).
+  (an option's digit answers on its own: picks and moves on, or toggles when `multi`; `enter` then submits the page). OpenCode's
+  questions set these too. `nextKey`: the key for Next / Submit where it is not `enter`. A choice's `keys`: the exact keys that pick
+  it, in order, to send instead of its `key` (OpenCode's permission buttons, which have no numbers).
 - A `tool_use` row of an ask tool (input `{questions:[..]}`) also has `questions:[{question, header?, options:[string], multi?}]`;
   the answers are the text of its `tool_result` (same `toolUseId`).
 

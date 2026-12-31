@@ -6,7 +6,7 @@
 //!
 //! Structured logs: Claude Code JSONL (`~/.claude/projects/<cwd-slug>/
 //! <session-id>.jsonl`, `source:"jsonl"`), Antigravity CLI JSONL (`source:"jsonl"`,
-//! see `agy.rs`), and the SQLite stores (`source:"db"`) of Devin CLI
+//! see `agy.rs`), Karya JSONL (`source:"jsonl"`, see `karya.rs`), and the SQLite stores (`source:"db"`) of Devin CLI
 //! (`~/.local/share/devin/cli/sessions.db`, see `devin.rs`; its cursors are node
 //! ids on the session's main chain) and OpenCode (see `opencode.rs`). Every
 //! other agent, or no log found, falls back to the screen
@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 
 mod agy;
 mod devin;
+mod karya;
 mod opencode;
 #[cfg(test)]
 mod real_dump;
@@ -45,6 +46,7 @@ const USAGE: &str =
 pub enum LogFormat {
     ClaudeJsonl,
     AgyJsonl,
+    KaryaJsonl,
 }
 
 /// One JSONL line's items, with the line's byte offset.
@@ -204,6 +206,7 @@ fn parse_line(format: LogFormat, line: &str, offset: u64) -> Vec<Value> {
     match format {
         LogFormat::ClaudeJsonl => claude_items(line, offset),
         LogFormat::AgyJsonl => agy::agy_items(line, offset),
+        LogFormat::KaryaJsonl => karya::karya_items(line, offset),
     }
 }
 
@@ -416,6 +419,8 @@ enum Log {
     File(PathBuf, LogFormat),
     /// Antigravity CLI's step log and the conversation id.
     Agy(PathBuf, String),
+    /// A Karya session, found through the pane's processes.
+    Karya(karya::Session),
     /// Devin's SQLite store and the session id in it.
     Devin(PathBuf, String),
     /// OpenCode's SQLite store and the session id in it.
@@ -513,7 +518,14 @@ fn transcript(o: Opts) -> Result<Value, String> {
     let up = klark_link::upstream::Upstream::new(crate::api::socket_path(), bin);
     let info = up.call("pane.get", json!({"pane_id": o.pane}))?;
     let pane = info.get("pane").cloned().unwrap_or(info);
-    let (agent, log) = structured_log(&pane);
+    let (agent, mut log) = structured_log(&pane);
+    if agent.as_deref() == Some("karya") {
+        log = up
+            .call("pane.process_info", json!({"pane_id": o.pane}))
+            .ok()
+            .and_then(|info| karya::find_session(&karya::run_dir()?, &karya::pids(&info)))
+            .map(Log::Karya);
+    }
     let query = match (cursor(&o.after), cursor(&o.before)) {
         (_, Some(b)) => Query::Before(b),
         (Some(a), None) => Query::After(a),
@@ -531,6 +543,10 @@ fn transcript(o: Opts) -> Result<Value, String> {
             .filter(|p| {
                 !p.items.is_empty() || cursor(&o.after).is_some() || cursor(&o.before).is_some()
             })
+            .map(|p| (p, "jsonl")),
+        // An empty chat stays empty: Karya writes a turn when it ends.
+        Some(Log::Karya(session)) => karya::read_page(&session, query, o.limit)
+            .ok()
             .map(|p| (p, "jsonl")),
         // A locked or unreadable store falls back to the screen.
         Some(Log::Devin(db, sid)) => devin::read_page(&db, &sid, query, o.limit)

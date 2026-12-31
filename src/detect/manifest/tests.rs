@@ -939,6 +939,14 @@ fn karya_bundled_manifest_classifies_idle_working_blocked_and_overlay() {
   ┃  › Ask anything, or / for commands
   ┃  Default asks first · model · karya   shift+tab mode";
         assert_eq!(explain(Agent::Karya, blocked).state, AgentState::Blocked);
+        let permission = blocked.replace(
+            "or type an answer",
+            "or type what to do instead (refuses this call)",
+        );
+        assert_eq!(
+            explain(Agent::Karya, &permission).state,
+            AgentState::Blocked
+        );
 
         let overlay = "\
   Sub-agents
