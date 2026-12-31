@@ -418,6 +418,7 @@ type fakeMachine struct {
 	session string
 	cancel  func()
 	handler func(m *fakeMachine, msg map[string]any)
+	pushMu  sync.Mutex // a machine sends its segments one after another; the hub drops a late seq as a retry
 	mu      sync.Mutex
 	got     []map[string]any
 	seq     atomic.Int64
@@ -475,6 +476,8 @@ func connect(t *testing.T, base, token, name string, protocol int, h func(*fakeM
 func (f *fakeMachine) stop() { f.cancel() }
 
 func (f *fakeMachine) push(msgs ...map[string]any) {
+	f.pushMu.Lock()
+	defer f.pushMu.Unlock()
 	var buf bytes.Buffer
 	for _, m := range msgs {
 		b, _ := json.Marshal(m)
@@ -843,11 +846,12 @@ func TestPaneStreamIsLazyAndCountsViewers(t *testing.T) {
 	waitFor(t, "unsubscribe", func() bool { return fm.count("unsubscribe") == 1 })
 	closeChat()
 
-	// a tree stream pulls the tree only while open
+	// a tree stream pulls the tree only while open (the tick under way when the last viewer leaves may still ask)
+	time.Sleep(200 * time.Millisecond)
 	before := fm.count("get_tree")
 	time.Sleep(300 * time.Millisecond)
-	if fm.count("get_tree") != before {
-		t.Fatal("the hub kept asking for the tree with nobody watching")
+	if n := fm.count("get_tree") - before; n != 0 {
+		t.Fatalf("the hub asked for the tree %d more times with nobody watching", n)
 	}
 }
 

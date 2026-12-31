@@ -1,0 +1,24 @@
+────────────────────────────────────────────────────────────
+> Run exactly this as one shell command, a 24 line heredoc: python3 - <<EOF with 22 lines, each line print("row N of a
+  fairly long line that will wrap on a narrow terminal, number N") for N 1 to 22, then EOF
+
+● Ran (python3 - <<EOF print("row 1 of a fairly long line that will wrap on a narrow terminal...) (ctrl+o to expand)
+
+Command
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   python3 - <<EOF
+   print("row 1 of a fairly long line that will wrap on a narrow terminal, number 1")
+   print("row 2 of a fairly long line that will wrap on a narrow terminal, number 2")
+   print("row 3 of a fairly long line that will wrap on a narrow terminal, number 3")
+   ⋯ (20 lines hidden)
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'python3 - <<EOF'
+  3. Yes, and always allow for commands that start with 'python3 - <<EOF' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                                                       Gemini Neon · medium · ⚑ 1 needs you · alt+[ agents

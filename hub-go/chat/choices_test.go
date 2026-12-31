@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -160,5 +162,77 @@ func TestChoiceMarks(t *testing.T) {
 	b := ChoicePrompt("Which?\n❯ 1. [ ] Alpha (Recommended)\n  2. [✔] Beta\nEnter to select")
 	if b == nil || !b.Multi || b.Direct || b.Choices[0].Label != "Alpha" || !b.Choices[0].Recommended || !*b.Choices[1].Checked {
 		t.Fatalf("%+v", b)
+	}
+}
+
+func TestAgyApprovals(t *testing.T) {
+	cases := []struct {
+		file    string
+		want    []string // in this order
+		choices int
+	}{
+		{"command", []string{"Requesting permission for:\n   rm made-by-agy.txt", "Run this command?"}, 4},
+		{"command-long", []string{"python3 - <<EOF", "number 3", "(20 lines hidden)", "Run this command?"}, 4},
+		{"edit", []string{"/work/app/notes.md  +1 -1\n  1  -  - alpha\n  1  +  - omega", "Accept this file edit?"}, 2},
+		{"edit-long", []string{"/work/app/notes.md  +15 -1", "- item 1\n", "- item 14", "Accept this file edit?"}, 2},
+	}
+	for _, c := range cases {
+		raw := fixture(t, "agy-approve-"+c.file+".screen.txt")
+		b := ChoicePrompt(raw)
+		if b == nil {
+			t.Fatalf("%s: no menu", c.file)
+		}
+		if !strings.HasPrefix(b.Question, c.want[0][:8]) && c.file != "command-long" {
+			t.Errorf("%s starts with %q", c.file, b.Question)
+		}
+		at := 0
+		for _, w := range c.want {
+			i := strings.Index(b.Question[at:], w)
+			if i < 0 {
+				t.Fatalf("%s: %q is missing (or out of order) in %q", c.file, w, b.Question)
+			}
+			at += i
+		}
+		if len(b.Choices) != c.choices || b.Selected != "1" || b.Multi || b.Direct || strings.Contains(b.Question, "auto-approve") {
+			t.Errorf("%s: %+v", c.file, b)
+		}
+		if cut := CutChoice(raw); strings.Contains(cut, "Accept this") || strings.Contains(cut, "Run this command") || strings.Contains(cut, "Pending edit") {
+			t.Errorf("%s stays in the transcript: %q", c.file, cut)
+		}
+	}
+}
+
+// A narrow terminal wraps a long command: all of it must be there to approve, and a top that is off the screen says so.
+func TestAgyApprovalShowsAllOfIt(t *testing.T) {
+	rule := strings.Repeat("─", 40)
+	body := "Requesting permission for:\n   rm -rf build\n" + strings.Repeat("   ---\n", 3) + strings.Repeat("   echo step\n\n", 20) + "\nRun this command?\n> 1. Yes, run command\n  2. No, cancel\n\n  ↑/↓ Navigate · tab Amend\nesc to cancel"
+	if b := ChoicePrompt("● Ran (x)\n\nCommand\n" + rule + "\n\n" + body); b == nil || !strings.HasPrefix(b.Question, "Requesting permission for:\n   rm -rf build") {
+		t.Fatalf("%+v", b)
+	}
+	if b := ChoicePrompt(body[strings.Index(body, "   echo"):]); b == nil || !strings.HasPrefix(b.Question, "…\n") {
+		t.Fatalf("cut off: %+v", b)
+	}
+}
+
+func TestAgyGoingBackShowsTheEarlierPick(t *testing.T) {
+	b := ChoicePrompt("Question 1/2: Pick a colour\n\n  1. Red\n> 2. ✓ Blue\n  3. Write-in...\n\n  ↑/↓ Navigate · → Next · enter Select · esc Skip")
+	if b == nil || b.Multi || b.Choices[0].Checked != nil || b.Choices[1].Label != "Blue" || b.Choices[1].Checked == nil || !*b.Choices[1].Checked || b.Choices[1].WriteIn || !b.Choices[2].WriteIn {
+		t.Fatalf("%+v", b)
+	}
+}
+
+// agy 1.6.7 writes its key hints in lower case; every menu must read the same.
+func TestAgyLowerCaseFooters(t *testing.T) {
+	hints := regexp.MustCompile("(?m)^.*(↑/↓ Navigate|enter Submit).*$")
+	for _, f := range []string{"question-single", "question-writein-open", "question-writein-given", "question-multi", "question-last", "question-long",
+		"question-narrow-multi", "approve-command", "approve-command-long", "approve-edit", "approve-edit-long"} {
+		raw := fixture(t, "agy-"+f+".screen.txt")
+		lower := hints.ReplaceAllStringFunc(raw, strings.ToLower)
+		if lower == raw {
+			t.Fatalf("%s: no key hints found", f)
+		}
+		if a, b := ChoicePrompt(raw), ChoicePrompt(lower); b == nil || !reflect.DeepEqual(a, b) {
+			t.Errorf("%s: %+v, in lower case %+v", f, a, b)
+		}
 	}
 }

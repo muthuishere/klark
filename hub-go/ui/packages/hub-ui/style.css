@@ -200,7 +200,7 @@
 :where(.khu) .reader-generic .msg.asst, :where(.khu) .reader-shell .msg.asst { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 1rem; }
 :where(.khu) .blocked { border: 1px solid var(--blocked, #c2410c); border-radius: 14px; padding: 12px 14px; background: color-mix(in srgb, var(--blocked, #c2410c) 7%, var(--card, #fff)); }
 :where(.khu) .blocked-label { font-weight: 600; color: var(--blocked, #c2410c); font-size: .85rem; margin-bottom: 4px; }
-:where(.khu) .blocked-q { margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; font: inherit; }
+:where(.khu) .blocked-q { max-height: 40vh; overflow-y: auto; margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; font: inherit; }
 :where(.khu) .quick { display: flex; flex-wrap: wrap; gap: 8px; }
 :where(.khu) .quick button { min-height: 40px; text-align: left; }
 :where(.khu) .quick .ghost { background: none; }

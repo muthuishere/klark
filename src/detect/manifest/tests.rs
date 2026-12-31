@@ -1108,9 +1108,26 @@ fn agy_question_screens_need_the_person() {
     with_manifest_dirs("agy-question", || {
         let menu = "Question 1/2: Pick a colour\n\n> 1. Red\n  2. Blue\n  3. Write-in...\n\n  ↑/↓ Navigate · → Next · enter Select · esc Skip\nesc to cancel   auto · Gemini Neon · medium";
         let write_in = "Question 1/2: Pick a colour\n\n  1. Red\n  2. Blue\n> 3. Write-in...\n\n  Your answer:\n\n  enter Submit · esc Back\nesc to cancel   auto · Gemini Neon · medium";
-        for (screen, rule) in [(menu, "question_prompt"), (write_in, "question_write_in")] {
+        let edit = "Accept this file edit?\n> 1. Yes, accept this change\n  2. No, reject this change\n\n  ↑/↓ Navigate · f full diff\nesc to cancel   Gemini Neon · medium";
+        let command = "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel   Gemini Neon · medium";
+        for (screen, rule) in [
+            (menu, "question_prompt"),
+            (write_in, "question_write_in"),
+            (edit, "edit_prompt"),
+            (command, "permission_prompt"),
+        ] {
             let result = explain(Agent::Antigravity, screen);
             assert_eq!(result.state, AgentState::Blocked, "{rule}");
         }
+        for screen in [menu, write_in, edit, command] {
+            // 1.6.7 writes its key hints in lower case.
+            let result = explain(Agent::Antigravity, &screen.to_lowercase());
+            assert_eq!(result.state, AgentState::Blocked, "{screen}");
+        }
+        let slash_menu = "> /mo\n  /model\n\n  ↑/↓ Navigate · enter Select · tab Complete";
+        assert_ne!(
+            explain(Agent::Antigravity, slash_menu).state,
+            AgentState::Blocked
+        );
     });
 }

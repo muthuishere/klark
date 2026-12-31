@@ -49,6 +49,32 @@ const setup = (blocked: Blocked, text = true) => {
   return { sent, view };
 };
 
+describe('approvals and going back', () => {
+  const edit: Blocked = {
+    question: '/work/app/notes.md  +1 -1\n  1  -  - alpha\n  1  +  - omega\n\nAccept this file edit?', selected: '1',
+    choices: [{ key: '1', label: 'Yes, accept this change' }, { key: '2', label: 'No, reject this change' }],
+  };
+  it('shows the whole edit and sends accept, reject and esc', async () => {
+    for (const [name, keys] of [[/Yes, accept/, ['enter']], [/No, reject/, ['down', 'enter']], ['Esc', ['esc']]] as const) {
+      const sent: string[][] = [];
+      const v = render(<ChoiceBar blocked={edit} onKeys={(k) => { sent.push(k); }} />);
+      expect(v.container.querySelector('.blocked-q')?.textContent).toBe(edit.question);
+      await userEvent.click(screen.getByRole('button', { name }));
+      expect(sent).toEqual([keys]);
+      v.unmount();
+    }
+  });
+  it('Back sends left, and the earlier pick is marked', async () => {
+    const sent: string[][] = [];
+    const v = render(<ChoiceBar blocked={{ ...single, step: '2/2', nav: ['back', 'skip', 'submit'] }} onKeys={(k) => { sent.push(k); }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(sent).toEqual([['left']]);
+    v.rerender(<ChoiceBar blocked={{ ...single, selected: '2', choices: [{ key: '1', label: 'SQLite' }, { key: '2', label: 'Files', checked: true }] }} onKeys={() => {}} />);
+    expect(screen.getByRole('radio', { name: /Files/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: /SQLite/ })).toHaveAttribute('aria-checked', 'false');
+  });
+});
+
 describe('question menus', () => {
   it('maps keys for direct and multi menus', () => {
     expect(choiceKeys(single, '2')).toEqual(['2']);
@@ -124,6 +150,7 @@ describe('answered questions', () => {
     const qs = ['Which storage?', 'Which platforms?'];
     expect(askAnswers(qs, 'A1: SQLite\nA2: macOS\nLinux')).toEqual(['SQLite', 'macOS, Linux']);
     expect(askAnswers(qs, 'Your questions have been answered: "Which storage?"="SQLite", "Which platforms?"="macOS, Linux". Go on.')).toEqual(['SQLite', 'macOS, Linux']);
+    expect(askAnswers(qs, 'Duration: 37s\nA1: SQLite\nA2: User Skipped')).toEqual(['SQLite', undefined]);
     expect(askAnswers(qs, 'something else')).toBeNull();
   });
   it('shows answers, skipped, waiting and unknown results', () => {

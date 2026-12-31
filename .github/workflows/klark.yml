@@ -36,6 +36,34 @@ jobs:
       - name: Rust tests
         run: cargo nextest run --workspace --locked --no-fail-fast --status-level fail --final-status-level fail --failure-output final
 
+  # The hub: its Go server and its web UI.
+  hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: hub-go/go.mod, cache-dependency-path: hub-go/go.sum }
+      - name: UI tests and build (the Go server embeds it)
+        working-directory: hub-go/ui
+        run: |
+          npm ci
+          mkdir -p ../internal/ui
+          npx tsc --noEmit
+          npx vitest run
+          npm run build
+          cd packages/hub-ui
+          npx tsc --noEmit
+          npx vitest run
+      - name: Go tests
+        working-directory: hub-go
+        run: |
+          go vet ./...
+          go test ./...
+
   # Native Windows: the named pipe client, feed workers and Job Objects, and
   # `klark feed` end to end (tests/feed_windows.rs). Not a release gate yet.
   windows:

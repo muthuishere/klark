@@ -28,7 +28,11 @@ var (
 	// agy's question menu: "Question 1/3: ...", "1. ..." options, a key footer.
 	agyHeader = rx(`^Question (\d{1,2})/(\d{1,2}):\s*(.*)$`)
 	agyOption = rx(`^([❯›>]\s*)?(\d{1,2})\.\s+(\S.*)$`)
-	agyFooter = rx(`↑/↓ Navigate|enter Submit|esc Back|esc Skip`)
+	agyFooter = ri(`↑/↓ navigate|enter submit|esc back|esc skip`) // 1.6.6 writes "Navigate", 1.6.7 "navigate"
+	// The footer of agy's command and file edit approvals, and the line that only repeats a key.
+	agyApproval = ri(`↑/↓ navigate · (tab amend|f full diff)`)
+	agyAutoHint = ri(`^\s*shift\+tab to auto-approve`)
+	agyRule     = rx(`^─{10,}$`)
 )
 
 // newChoice reads the box and the "(Recommended)" mark off an option's label.
@@ -106,16 +110,17 @@ func findQuestion(plain []string) (int, *Blocked) {
 		rest, given := strings.CutPrefix(c.Label, "✓ ")
 		// The write-in row comes last: "Write-in..." or "✓ what was typed".
 		c.WriteIn = n == len(keys)-1 && (given || c.Label == "Write-in...")
-		if c.WriteIn && given {
+		if c.Checked != nil {
+			b.Multi = true
+		} else if given { // the answer picked before going back
 			on := true
 			c.Label, c.Checked = rest, &on
-		} else if c.Checked != nil {
-			b.Multi = true
 		}
 		b.Choices = append(b.Choices, c)
 		b.Options = append(b.Options, Option{Label: key + ". " + c.Label, Send: key})
 	}
-	for _, n := range [][2]string{{"← Back", "back"}, {"esc Back", "back"}, {"→ Next", "next"}, {"esc Skip", "skip"}, {"enter Submit", "submit"}} {
+	footer = strings.ToLower(footer)
+	for _, n := range [][2]string{{"← back", "back"}, {"esc back", "back"}, {"→ next", "next"}, {"esc skip", "skip"}, {"enter submit", "submit"}} {
 		if strings.Contains(footer, n[0]) {
 			b.Nav = append(b.Nav, n[1])
 		}
@@ -173,7 +178,7 @@ func findChoice(lines []string) (int, *Blocked) {
 		return -1, nil
 	}
 	b := &Blocked{}
-	marked, hinted := false, false
+	marked, hinted, approval := false, false, false
 	last, next := one, 1
 	for i := one; i < len(plain); i++ {
 		p := plain[i]
@@ -194,6 +199,7 @@ func findChoice(lines []string) (int, *Blocked) {
 		}
 		if choiceHint.MatchString(p) {
 			hinted = true
+			approval = approval || agyApproval.MatchString(p)
 			continue
 		}
 		// A description line under an option (indented in the raw screen) is allowed; anything else after the
@@ -204,6 +210,11 @@ func findChoice(lines []string) (int, *Blocked) {
 	}
 	if len(b.Choices) < 2 || (!marked && !hinted) {
 		return -1, nil
+	}
+	if approval {
+		start, q := approvalText(lines, plain, one)
+		b.Question = q
+		return start, b
 	}
 	// The question: the text right above option 1, at most 8 lines across at most two blank gaps, up to a rule
 	// or a transcript line (a reply bullet or a prompt), which stays in the transcript.
@@ -239,6 +250,39 @@ func findChoice(lines []string) (int, *Blocked) {
 	}
 	b.Question = strings.Join(q, "\n")
 	return start, b
+}
+
+// approvalText is what agy asks to approve, above option 1: the whole command or diff, however long, down from the
+// rule under its title, with its indentation. Without a rule the top is off the screen, and "…" says so.
+func approvalText(lines, plain []string, one int) (start int, text string) {
+	start = one
+	for start > 0 && !agyRule.MatchString(plain[start-1]) {
+		start--
+	}
+	var q []string
+	indent := -1
+	for _, l := range lines[start:one] {
+		l = strings.TrimRight(StripAnsi(l), " \t\r")
+		if agyAutoHint.MatchString(l) {
+			continue
+		}
+		if n := len(l) - len(strings.TrimLeft(l, " ")); l != "" && (indent < 0 || n < indent) {
+			indent = n
+		}
+		q = append(q, l)
+	}
+	for i := range q {
+		q[i] = q[i][min(len(q[i]), max(indent, 0)):]
+	}
+	text = strings.Trim(strings.Join(q, "\n"), "\n")
+	if start == 0 {
+		return 0, "…\n" + text
+	}
+	start--                                // the rule
+	if start > 0 && plain[start-1] != "" { // its title: "Command", "Pending edit"
+		start--
+	}
+	return start, text
 }
 
 func itoa(n int) string {

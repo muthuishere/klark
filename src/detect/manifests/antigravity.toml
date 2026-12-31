@@ -10,7 +10,7 @@ aliases = ["antigravity", "antigravity-cli"]
 # Dialogs replace the prompt box and end with a key-hint row directly above
 # the "esc to cancel" footer:
 #   permission: "↑/↓ Navigate · tab Amend · ctrl+g edit/expand command"
-#               "↑/↓ Navigate · tab Amend · f full diff"
+#               "↑/↓ Navigate · tab Amend · f full diff" (1.6.6: "↑/↓ Navigate · f full diff")
 #   question:   "↑/↓ Navigate · enter Select · esc Skip"
 #   write-in:   "enter Submit · esc Back" (typing an own answer to a question)
 #   trust:      "↑/↓ Navigate · enter Confirm"
@@ -34,6 +34,15 @@ priority = 300
 region = "bottom_non_empty_lines(2)"
 visible_blocker = true
 contains = ["navigate", "tab amend"]
+
+# A file edit waiting for approval has no "tab Amend" (1.6.6).
+[[rules]]
+id = "edit_prompt"
+state = "blocked"
+priority = 295
+region = "bottom_non_empty_lines(2)"
+visible_blocker = true
+contains = ["navigate", "f full diff"]
 
 [[rules]]
 id = "question_prompt"

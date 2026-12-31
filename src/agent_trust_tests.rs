@@ -546,6 +546,24 @@ fn only_one_status_line_may_follow_agys_footer() {
 }
 
 #[test]
+fn agys_footer_may_change_its_letter_case_and_nothing_else_may() {
+    let agy = spec(Agent::Antigravity);
+    let good = agy_screen("/made-up/wt/x");
+    // 1.6.7
+    let lower = good.replace("Navigate · enter Confirm", "navigate · enter confirm");
+    assert_ne!(good, lower);
+    assert_eq!(read_dialog(&agy, &lower), read_dialog(&agy, &good));
+    assert!(read_dialog(&agy, &lower).is_some());
+    for screen in [
+        lower.replace("enter confirm", "enter delete"),
+        lower.replace("Yes, I trust this folder", "yes, i trust this folder"),
+        lower.replace("Do you trust the contents", "do you trust the contents"),
+    ] {
+        assert!(read_dialog(&agy, &screen).is_none(), "{screen}");
+    }
+}
+
+#[test]
 fn every_shown_path_is_checked_whatever_allows_the_answer() {
     let sandbox = Sandbox::new();
     let text = |path: &Path| path.to_string_lossy().into_owned();
