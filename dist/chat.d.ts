@@ -1,12 +1,14 @@
 import type { ChatItem } from './types';
 export interface ChatRowModel {
     key: string;
-    kind: 'user' | 'text' | 'tools' | 'block';
+    kind: 'user' | 'text' | 'tools' | 'block' | 'ask';
     items: ChatItem[];
     stamp: string;
 }
 /** Fold the flat transcript into display rows (port of ChatRowModel.Build). */
 export declare function buildRows(items: ChatItem[]): ChatRowModel[];
+/** The answer to each question in an ask tool's result (undefined: not answered); null when the format is unknown. */
+export declare function askAnswers(questions: string[], result: string): (string | undefined)[] | null;
 /** Add or replace rows by id, keeping arrival order. New ids append. */
 export declare function mergeItems(cur: ChatItem[], incoming: ChatItem[]): ChatItem[];
 export interface ToolCall {

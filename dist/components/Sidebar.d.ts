@@ -18,7 +18,7 @@ export interface SidebarProps {
     /** Controlled search text; omit to keep it inside. */
     filter?: string;
     onFilterChange?: (f: string) => void;
-    /** Where folded groups (`folded`) and the show-all toggle (`showall`) are remembered. Default localStorage. */
+    /** Where folded groups (`folded`), the show-all toggle (`showall`) and the picked agent kinds (`kinds`) are remembered. Default localStorage. */
     store?: Storage;
     /** Extra content in a group's header (after its count). */
     renderGroupExtra?: (g: Group) => ReactNode;
@@ -36,5 +36,5 @@ export interface SidebarProps {
     /** Cmd/Ctrl+K focuses the search box. false: the host owns that key. Default true. */
     searchKey?: boolean;
 }
-/** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. */
+/** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. With two or more kinds of agent running, chips under the tabs filter both tabs by kind. */
 export declare function Sidebar({ items, loaded, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty, notice, searchKey }: SidebarProps): import("react").JSX.Element;

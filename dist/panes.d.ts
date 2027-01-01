@@ -4,8 +4,19 @@ export declare const paneCwd: (p: PaneInfo) => string;
 export declare const paneAgent: (p: PaneInfo) => string;
 export declare const paneStatus: (p: PaneInfo) => string;
 export declare const isAgent: (p: PaneInfo) => boolean;
-export declare function agentKey(agent: string): 'claude' | 'devin' | 'codex' | 'opencode' | 'agy' | 'shell' | 'other';
+export declare function agentKey(agent: string): 'claude' | 'devin' | 'codex' | 'opencode' | 'agy' | 'karya' | 'shell' | 'other';
 export declare function agentIcon(agent: string): string;
+export type AgentKind = ReturnType<typeof agentKey>;
+/** The sidebar's filter chips, in this order. The glyphs of 'other' and 'shell' are their own: agentIcon wants an agent name. */
+export declare const AGENT_KINDS: ReadonlyArray<{
+    kind: AgentKind;
+    label: string;
+    icon: string;
+}>;
+/** A pane's filter kind. An agent that only reports a status has no name: it is 'other', not a shell. */
+export declare function agentKind(p: PaneInfo): AgentKind;
+/** The stored pick (one kind per line); unknown names are ignored. */
+export declare function parseKinds(raw: string | null): Set<AgentKind>;
 export declare function folderName(cwd?: string): string;
 /** The pane's own name; else "agent · folder"; never a raw pane id when anything better exists. */
 export declare function displayName(p: PaneInfo): string;
@@ -46,8 +57,9 @@ export declare const serializeRecent: (r: Record<string, number>) => string;
 /**
  * Sidebar grouping: by project folder. With a search: best match first (groups ranked by their best row; a matching row always keeps its group).
  * Without: the machine's own order, unchanged (opening an agent never reorders it; recents live in their own section).
+ * `kinds` keeps only those kinds of agent; empty or omitted keeps all.
  */
-export declare function groupRows(rows: Row[], filter: string, showAll: boolean): Group[];
+export declare function groupRows(rows: Row[], filter: string, showAll: boolean, kinds?: ReadonlySet<AgentKind>): Group[];
 /** One workspace in the tree; `trees` are its linked git worktrees (only on a main checkout). */
 export interface WsNode {
     id: string;
@@ -81,7 +93,7 @@ export declare function plainWorkspaceLabel(label: string | undefined, session: 
  * A matching agent keeps every ancestor (workspace, its main repo, session, machine). Ordered like `groupRows`:
  * best match first, else the machine's natural order; a main checkout always stays above its own worktrees.
  */
-export declare function buildHierarchy(items: MachineTree[], filter: string, showAll: boolean): {
+export declare function buildHierarchy(items: MachineTree[], filter: string, showAll: boolean, kinds?: ReadonlySet<AgentKind>): {
     machines: MachineNode[];
     flat: Row[];
 };

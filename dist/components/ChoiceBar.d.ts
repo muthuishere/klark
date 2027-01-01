@@ -1,9 +1,12 @@
 import type { Blocked } from '../types';
-/** Keys that pick `key` in an arrow-selected menu: from the highlighted option, up/down then enter. Without a
- * known highlight, the digit itself (claude, codex and agy menus all take it). */
+/** Keys that pick (or, in a multi select, toggle) `key`. A direct menu takes the digit. Else, from the highlighted
+ * option, up/down then enter (space to toggle); without a known highlight, the digit itself. */
 export declare function choiceKeys(b: Blocked, key: string): string[];
-/** The agent's choice menu as buttons under the last message. */
-export declare function ChoiceBar({ blocked, onKeys }: {
+export interface ChoiceBarProps {
     blocked: Blocked;
     onKeys: (keys: string[]) => Promise<unknown> | void;
-}): import("react").JSX.Element | null;
+    /** Types text into the pane, for a write-in. Without it the write-in is a plain option. Rejects when not sent. */
+    onText?: (text: string) => Promise<unknown>;
+}
+/** The agent's choice menu as buttons under the last message. */
+export declare function ChoiceBar({ blocked, onKeys, onText }: ChoiceBarProps): import("react").JSX.Element | null;

@@ -25,6 +25,7 @@ export interface ChatItem {
     diff?: Diff;
     todos?: Todo[];
     args?: Arg[];
+    questions?: Question[];
     truncated?: boolean;
 }
 /** The canonical operation of a tool call, from the hub's per-agent tool table ("slash" marks a slash-command line of the user). */
@@ -63,6 +64,18 @@ export interface Offer {
 export interface Choice {
     key: string;
     label: string;
+    checked?: boolean;
+    writeIn?: boolean;
+    recommended?: boolean;
+    /** The exact keys that pick it, when arrows down or the digit do not. */
+    keys?: string[];
+}
+/** A question the agent asked with its ask tool (on the tool_use row). */
+export interface Question {
+    question: string;
+    header?: string;
+    options: string[];
+    multi?: boolean;
 }
 /** A question the agent waits on: a numbered menu (choices, selected = the highlighted key) or quick replies. */
 export interface Blocked {
@@ -74,6 +87,14 @@ export interface Blocked {
     }[];
     choices?: Choice[];
     selected?: string;
+    /** Question menus: "1/3", options toggle, the write-in field is open, footer actions, digits answer directly. */
+    step?: string;
+    multi?: boolean;
+    writing?: boolean;
+    nav?: ('back' | 'next' | 'skip' | 'submit' | string)[];
+    direct?: boolean;
+    /** The key that leaves a multi select, when it is not enter. */
+    nextKey?: string;
 }
 /** GET .../chat and the `chat` SSE event (`replace` = the rows are the whole chat). */
 export interface ChatPayload {

@@ -141,14 +141,30 @@ const make = (kind, items) => ({
   }, 0)}`
 });
 function buildRows(items) {
+  var _a;
   const rows = [];
   let run = [];
   const flush = () => {
     if (run.length) rows.push(make("tools", run));
     run = [];
   };
+  const answers = /* @__PURE__ */ new Map();
+  items.forEach((i, n) => {
+    var _a2, _b;
+    if (i.kind !== "tool_use" || !((_a2 = i.questions) == null ? void 0 : _a2.length)) return;
+    const r = i.toolUseId ? items.find((x) => x.kind === "tool_result" && x.toolUseId === i.toolUseId) : ((_b = items[n + 1]) == null ? void 0 : _b.kind) === "tool_result" ? items[n + 1] : void 0;
+    if (r) answers.set(i, r);
+  });
+  const paired = new Set(answers.values());
   for (let n = 0; n < items.length; n++) {
     const i = items[n];
+    if (paired.has(i)) continue;
+    if (i.kind === "tool_use" && ((_a = i.questions) == null ? void 0 : _a.length)) {
+      flush();
+      const r = answers.get(i);
+      rows.push(make("ask", r ? [i, r] : [i]));
+      continue;
+    }
     if (isRun(i.kind)) {
       run.push(i);
       continue;
@@ -168,6 +184,25 @@ function buildRows(items) {
   }
   flush();
   return rows;
+}
+function askAnswers(questions, result) {
+  if (/^A\d+:/m.test(result)) {
+    const found2 = questions.map(() => void 0);
+    for (const part of result.split(/^(?=[AQ]\d+:)/m)) {
+      const m = /^A(\d+):([\s\S]*)$/.exec(part);
+      const a = m == null ? void 0 : m[2].split("\n").map((l) => l.trim()).filter(Boolean).join(", ").replace(/^\(recommended\)\s*/i, "");
+      if (m && a && a !== "User Skipped") found2[Number(m[1]) - 1] = a;
+    }
+    return found2.slice(0, questions.length);
+  }
+  const found = questions.map((q) => {
+    const at = result.indexOf(`"${q}"="`);
+    if (at < 0) return void 0;
+    const rest = result.slice(at + q.length + 4);
+    const end = rest.search(/"(?=, "|\.|\s|$)/);
+    return (end < 0 ? rest : rest.slice(0, end)) || void 0;
+  });
+  return found.some((a) => a !== void 0) ? found : null;
 }
 function mergeItems(cur, incoming) {
   if (!incoming.length) return cur;
@@ -396,7 +431,7 @@ const paneStatus = (p) => p.agent_status && p.agent_status !== "unknown" ? p.age
 const isAgent = (p) => paneAgent(p).length > 0 || paneStatus(p) !== "";
 function agentKey(agent) {
   const a = agent.toLowerCase();
-  return a.includes("claude") ? "claude" : a.includes("devin") ? "devin" : a.includes("codex") ? "codex" : a.includes("opencode") ? "opencode" : /\bagy\b/.test(a) || a.includes("antigravity") ? "agy" : a === "" ? "shell" : "other";
+  return a.includes("claude") ? "claude" : a.includes("devin") ? "devin" : a.includes("codex") ? "codex" : a.includes("opencode") ? "opencode" : /\bagy\b/.test(a) || a.includes("antigravity") ? "agy" : /\bkarya\b/.test(a) ? "karya" : a === "" ? "shell" : "other";
 }
 function agentIcon(agent) {
   switch (agentKey(agent)) {
@@ -410,19 +445,40 @@ function agentIcon(agent) {
       return "◇";
     case "agy":
       return "✦";
+    case "karya":
+      return "▣";
     case "shell":
       return "$";
     default:
       return agent ? agent[0].toUpperCase() : "•";
   }
 }
+const AGENT_KINDS = [
+  { kind: "claude", label: "Claude", icon: "✻" },
+  { kind: "codex", label: "Codex", icon: "◎" },
+  { kind: "opencode", label: "OpenCode", icon: "◇" },
+  { kind: "agy", label: "agy", icon: "✦" },
+  { kind: "karya", label: "Karya", icon: "▣" },
+  { kind: "devin", label: "Devin", icon: "◆" },
+  { kind: "other", label: "Other", icon: "•" },
+  { kind: "shell", label: "Shell", icon: "$" }
+];
+function agentKind(p) {
+  const k = agentKey(paneAgent(p));
+  return k === "shell" && isAgent(p) ? "other" : k;
+}
+function parseKinds(raw) {
+  const saved = (raw ?? "").split("\n");
+  return new Set(AGENT_KINDS.map((k) => k.kind).filter((k) => saved.includes(k)));
+}
+const ofKind = (p, kinds) => !(kinds == null ? void 0 : kinds.size) || kinds.has(agentKind(p));
 function folderName(cwd) {
   const s2 = (cwd ?? "").trim().replace(/\/+$/, "");
   if (s2 === "" || s2 === "~" || /^\/(Users|home)\/[^/]+$/.test(s2)) return "~";
   return s2.slice(s2.lastIndexOf("/") + 1);
 }
 function displayName(p) {
-  const title = (p.label || p.title || p.terminal_title_stripped || p.pane_id || "").replace(/^[✳✻✽✶·*⠂⠐ ]+/, "");
+  const title = (p.label || p.title || p.terminal_title_stripped || p.pane_id || "").replace(/^[✳✻✽✶·*⠂⠐ ]+/, "").replace(/^⚑ \d+ needs? you(?: · |$)/, "").replace(/^Antigravity CLI(?: · |$)/, "").replace(/^(?:\S )?Karya · (?=.)/, "");
   const agent = paneAgent(p);
   const cwd = paneCwd(p);
   const raw = title === "" || title === p.pane_id || /^w?\d+[:/]p?\d+$/.test(title) || title.toLowerCase() === agent.toLowerCase() || title === cwd || ["zsh", "bash", "sh", "fish"].includes(title) || /^(?:[\w.-]+@[\w.-]+:)?(?:~|\.{0,2})?\//.test(title);
@@ -510,9 +566,9 @@ function touchRecent(prev, machine, pane, now = Date.now()) {
   return Object.fromEntries(Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, RECENT_MAX));
 }
 const serializeRecent = (r) => Object.entries(r).map(([k, t]) => `${k}	${t}`).join("\n");
-function groupRows(rows, filter, showAll) {
+function groupRows(rows, filter, showAll, kinds) {
   const words = filter.split(/\s+/).filter(Boolean);
-  const scored = rows.filter((r) => showAll || isAgent(r.pane)).map((r) => ({ r, s: rowScore(r, words) })).filter((x) => x.s > 0);
+  const scored = rows.filter((r) => (showAll || isAgent(r.pane)) && ofKind(r.pane, kinds)).map((r) => ({ r, s: rowScore(r, words) })).filter((x) => x.s > 0);
   const by = /* @__PURE__ */ new Map();
   for (const x of scored) {
     const k = folderName(paneCwd(x.r.pane));
@@ -536,7 +592,7 @@ function plainWorkspaceLabel(label, session, number) {
   return cut || `workspace ${number ?? ""}`.trim();
 }
 const better = (a, b) => b.best - a.best;
-function buildHierarchy(items, filter, showAll) {
+function buildHierarchy(items, filter, showAll, kinds) {
   const words = filter.split(/\s+/).filter(Boolean);
   const rowStat = (_r, s2) => ({ best: s2 });
   const stats = /* @__PURE__ */ new Map();
@@ -563,7 +619,7 @@ function buildHierarchy(items, filter, showAll) {
       });
     }
     for (const pane of (tree == null ? void 0 : tree.panes) ?? []) {
-      if (!showAll && !isAgent(pane)) continue;
+      if (!showAll && !isAgent(pane) || !ofKind(pane, kinds)) continue;
       const n = nodes.get(pane.workspace_id ?? "");
       if (!n) continue;
       const row = { machineId: machine.id, machineName: machine.name, pane, session: n.session, workspace: n.label, branch: n.branch };
@@ -830,13 +886,14 @@ function useChat(transport, machine, agent, frames = false, term) {
           const whole = transport.resumes === true && first && p.replace === true && (!!((_a2 = p.rows) == null ? void 0 : _a2.length) || !!p.source);
           first = false;
           update((s2) => {
-            var _a3;
+            var _a3, _b;
             return {
               blocked: p.blocked ?? null,
-              items: whole ? p.rows ?? [] : mergeItems(s2.items, p.rows ?? []),
+              // Screen rows and log rows never share ids: when the agent's log appears (or goes), its rows replace the others.
+              items: whole || p.replace && !!((_a3 = p.rows) == null ? void 0 : _a3.length) && !!p.source && !!s2.source && p.source !== s2.source ? p.rows ?? [] : mergeItems(s2.items, p.rows ?? []),
               source: p.source ?? s2.source,
               loading: false,
-              error: p.error && !((_a3 = p.rows) == null ? void 0 : _a3.length) && !s2.items.length ? p.error : null
+              error: p.error && !((_b = p.rows) == null ? void 0 : _b.length) && !s2.items.length ? p.error : null
             };
           });
         },
@@ -1089,9 +1146,25 @@ function Body({ item }) {
   if (item.kind === "output") return /* @__PURE__ */ jsx("pre", { className: "out", dangerouslySetInnerHTML: { __html: item.html ?? "" } });
   return item.html != null ? /* @__PURE__ */ jsx(Html, { html: item.html, cls: "md" }) : /* @__PURE__ */ jsx("div", { className: "md", children: /* @__PURE__ */ jsx("p", { children: item.text }) });
 }
+function Ask({ row }) {
+  const [use, result] = row.items;
+  const questions = use.questions ?? [];
+  const text = result ? result.text ?? stripTags(result.html) : "";
+  const answers = result ? askAnswers(questions.map((q) => q.question), text) : null;
+  const raw = result && !answers ? text.trim() : "";
+  return /* @__PURE__ */ jsxs("div", { className: "ask", "data-id": row.key, title: fmt(use.time), children: [
+    questions.map((q, i) => /* @__PURE__ */ jsxs("div", { className: "ask-item", children: [
+      /* @__PURE__ */ jsx("div", { className: "ask-q", children: q.question }),
+      (answers == null ? void 0 : answers[i]) ? /* @__PURE__ */ jsx("div", { className: "ask-a", children: answers[i] }) : !raw && /* @__PURE__ */ jsx("div", { className: "ask-none", children: result ? "Skipped" : "Waiting for your answer" })
+    ] }, i)),
+    raw && /* @__PURE__ */ jsx("pre", { className: "ask-raw", children: raw })
+  ] });
+}
 function ChatRowImpl({ row }) {
   const first = row.items[0];
   switch (row.kind) {
+    case "ask":
+      return /* @__PURE__ */ jsx(Ask, { row });
     case "user":
       return /* @__PURE__ */ jsxs("div", { className: "msg user" + (first.pending ? " pending" : ""), "data-id": row.key, title: fmt(first.time), children: [
         /* @__PURE__ */ jsx("div", { className: "bubble" + (first.op === "slash" ? " slash" : ""), children: first.text ?? stripTags(first.html) }),
@@ -1164,47 +1237,172 @@ function stripTags(html) {
 }
 const ChatRow = memo(ChatRowImpl, (a, b) => a.row.stamp === b.row.stamp && a.row.kind === b.row.kind);
 function choiceKeys(b, key) {
+  var _a;
   const keys = (b.choices ?? []).map((c) => c.key);
   const to = keys.indexOf(key);
   const from = b.selected ? keys.indexOf(b.selected) : -1;
   if (to < 0) return [];
+  const exact = (_a = b.choices) == null ? void 0 : _a[to].keys;
+  if (exact == null ? void 0 : exact.length) return exact;
+  if (b.direct && Number(key) <= 9) return [key];
   if (from < 0) return [key];
   const d = to - from;
-  return [...Array(Math.abs(d)).fill(d > 0 ? "down" : "up"), "enter"];
+  return [...Array(Math.abs(d)).fill(d > 0 ? "down" : "up"), b.multi ? "space" : "enter"];
 }
-function ChoiceBar({ blocked, onKeys }) {
-  const [busy, setBusy] = useState(false);
+function submitKeys(b) {
+  var _a;
+  if (b.nextKey) return [b.nextKey];
+  return ((_a = b.choices) == null ? void 0 : _a.some((c) => c.writeIn && c.key === b.selected)) ? ["up", "enter"] : ["enter"];
+}
+const UNLOCK_MS = 1500;
+const TYPE_DELAY_MS = 250;
+function ChoiceBar({ blocked, onKeys, onText }) {
+  const sig = JSON.stringify(blocked);
+  const [sending, setSending] = useState(false);
+  const [locked, setLocked] = useState(null);
+  const [ticks, setTicks] = useState({});
+  const [text, setText] = useState("");
+  const inFlight = useRef(false);
+  const timer = useRef();
+  useEffect(() => {
+    setLocked(null);
+    setTicks({});
+  }, [sig]);
+  useEffect(() => {
+    setText("");
+  }, [blocked.step, blocked.question]);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const choices = blocked.choices ?? [];
   if (!choices.length) return null;
-  const pick = async (keys) => {
-    if (!keys.length || busy) return;
-    setBusy(true);
+  const disabled = sending || locked === sig;
+  const { multi, writing } = blocked;
+  const nav = blocked.nav ?? [];
+  const [at, of] = (blocked.step ?? "").split("/");
+  const run = async (action) => {
+    if (inFlight.current || locked === sig) return;
+    inFlight.current = true;
+    setSending(true);
+    clearTimeout(timer.current);
     try {
-      await onKeys(keys);
+      await action();
+      setLocked(sig);
+      timer.current = setTimeout(() => {
+        setLocked(null);
+        setTicks({});
+      }, UNLOCK_MS);
+    } catch {
+      setTicks({});
     } finally {
-      setBusy(false);
+      inFlight.current = false;
+      setSending(false);
     }
   };
+  const press = (keys) => {
+    if (keys.length) void run(async () => onKeys(keys));
+  };
+  const checked = (c) => ticks[c.key] ?? !!c.checked;
+  const pick = (c) => {
+    if (inFlight.current || locked === sig) return;
+    if (multi && !c.writeIn) setTicks((t) => ({ ...t, [c.key]: !checked(c) }));
+    press(choiceKeys(blocked, c.key));
+  };
+  const write = (c) => {
+    const value = text.trim();
+    if (!value || !onText) return;
+    void run(async () => {
+      if (!writing) {
+        await onKeys(choiceKeys(blocked, c.key));
+        await new Promise((r) => setTimeout(r, TYPE_DELAY_MS));
+      }
+      if (blocked.direct) await onKeys(["ctrl+u"]);
+      await onText(value);
+      await onKeys(["enter"]);
+      setText("");
+    });
+  };
+  const short = !blocked.step && !multi && !nav.includes("back") && choices.length <= 3 && choices.every((c) => c.label.length <= 24 && !c.writeIn);
+  const badge = (c) => c.recommended && /* @__PURE__ */ jsx("span", { className: "badge", children: "Recommended" });
+  const option = (c) => {
+    if (c.writeIn && onText) {
+      const given = c.checked ? c.label : "";
+      return /* @__PURE__ */ jsxs("form", { className: "writein", onSubmit: (e) => {
+        e.preventDefault();
+        write(c);
+      }, children: [
+        /* @__PURE__ */ jsx("span", { className: "opt-n", children: c.key }),
+        /* @__PURE__ */ jsx(
+          "input",
+          {
+            type: "text",
+            "aria-label": "Write your answer",
+            placeholder: given ? `Your answer: ${given}` : "Write your own answer",
+            value: text,
+            onChange: (e) => setText(e.target.value)
+          }
+        ),
+        /* @__PURE__ */ jsx("button", { type: "submit", disabled: disabled || !text.trim(), children: "Send" })
+      ] }, c.key);
+    }
+    const on = checked(c);
+    return /* @__PURE__ */ jsxs(
+      "button",
+      {
+        type: "button",
+        role: multi ? "checkbox" : "radio",
+        "aria-checked": on,
+        disabled: disabled || writing,
+        className: "opt" + (c.key === blocked.selected ? " chosen" : ""),
+        onClick: () => pick(c),
+        children: [
+          /* @__PURE__ */ jsx("span", { className: "opt-n", children: c.key }),
+          /* @__PURE__ */ jsx("span", { className: "mark", "aria-hidden": "true" }),
+          /* @__PURE__ */ jsxs("span", { className: "opt-label", children: [
+            c.label,
+            badge(c)
+          ] })
+        ]
+      },
+      c.key
+    );
+  };
+  const skip = /* @__PURE__ */ jsx("button", { type: "button", className: "ghost", disabled, onClick: () => press(["esc"]), children: blocked.direct ? "Skip" : "Esc" });
   return /* @__PURE__ */ jsxs("div", { className: "blocked chat-col", role: "group", "aria-label": "Agent is waiting for your answer", children: [
-    /* @__PURE__ */ jsx("div", { className: "blocked-label", children: "Waiting for you" }),
-    blocked.question && /* @__PURE__ */ jsx("pre", { className: "blocked-q", children: blocked.question }),
-    /* @__PURE__ */ jsxs("div", { className: "quick", children: [
+    /* @__PURE__ */ jsxs("div", { className: "blocked-head", children: [
+      /* @__PURE__ */ jsx("span", { className: "blocked-label", children: "Waiting for you" }),
+      of && /* @__PURE__ */ jsxs("span", { className: "blocked-step", children: [
+        "Question ",
+        at,
+        " of ",
+        of
+      ] })
+    ] }),
+    blocked.question && /* @__PURE__ */ jsx("div", { className: "blocked-q", children: blocked.question }),
+    short ? /* @__PURE__ */ jsxs("div", { className: "quick", children: [
       choices.map((c) => /* @__PURE__ */ jsxs(
         "button",
         {
           type: "button",
-          disabled: busy,
+          disabled,
           className: c.key === blocked.selected ? "chosen" : void 0,
-          onClick: () => void pick(choiceKeys(blocked, c.key)),
+          onClick: () => pick(c),
           children: [
             c.key,
             ". ",
-            c.label
+            c.label,
+            badge(c)
           ]
         },
         c.key
       )),
-      /* @__PURE__ */ jsx("button", { type: "button", className: "ghost", disabled: busy, onClick: () => void pick(["esc"]), children: "Esc" })
+      skip
+    ] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("div", { className: "opts", role: multi ? "group" : "radiogroup", "aria-label": "Options", children: choices.map(option) }),
+      /* @__PURE__ */ jsxs("div", { className: "quick", children: [
+        nav.includes("back") && /* @__PURE__ */ jsx("button", { type: "button", className: "ghost", disabled, onClick: () => press([writing ? "esc" : "left"]), children: "Back" }),
+        multi && !writing && /* @__PURE__ */ jsx("button", { type: "button", className: "primary", disabled, onClick: () => press(submitKeys(blocked)), children: nav.includes("next") ? "Next" : "Submit" }),
+        !multi && !writing && nav.includes("next") && /* @__PURE__ */ jsx("button", { type: "button", className: "ghost", disabled, onClick: () => press(["right"]), children: "Next" }),
+        !writing && (!blocked.direct || nav.includes("skip")) && skip
+      ] })
     ] })
   ] });
 }
@@ -1418,9 +1616,10 @@ function VirtualListInner({ items, getKey, render, estimate = 90, overscan = 900
 }
 const VirtualList = forwardRef(VirtualListInner);
 const keyOf = (r) => r.key;
-const ChatView = forwardRef(function ChatView2({ items, loading, error, blocked, status, offline, onKeys, fileHref, cwd, onNavigate, searchOpen, onSearchClose, footer, className = "" }, ref) {
+const ChatView = forwardRef(function ChatView2({ items, loading, error, blocked, status, offline, onKeys, onText, fileHref, cwd, onNavigate, searchOpen, onSearchClose, footer, className = "" }, ref) {
   const list = useRef(null);
-  const rows = useMemo(() => buildRows(items), [items]);
+  const menuAsks = !!(blocked == null ? void 0 : blocked.step) && !offline && !!onKeys;
+  const rows = useMemo(() => buildRows(items).filter((r) => !(menuAsks && r.kind === "ask" && r.items.length === 1)), [items, menuAsks]);
   const [pinned, setPinned] = useState(true);
   const [needle, setNeedle] = useState("");
   const [hit, setHit] = useState(0);
@@ -1500,7 +1699,7 @@ const ChatView = forwardRef(function ChatView2({ items, loading, error, blocked,
     ] }),
     /* @__PURE__ */ jsx(FileHrefCtx.Provider, { value: fileHref ?? null, children: /* @__PURE__ */ jsx(CwdCtx.Provider, { value: cwd, children: /* @__PURE__ */ jsx(OpenCtx.Provider, { value: openCtx, children: /* @__PURE__ */ jsx(VirtualList, { ref: list, items: rows, getKey: keyOf, onPinnedChange: setPinned, header, render: (r) => /* @__PURE__ */ jsx(ChatRow, { row: r }) }) }) }) }),
     footer,
-    blocked && !offline && onKeys && /* @__PURE__ */ jsx(ChoiceBar, { blocked, onKeys: async (keys) => {
+    blocked && !offline && onKeys && /* @__PURE__ */ jsx(ChoiceBar, { blocked, onText, onKeys: async (keys) => {
       var _a;
       await onKeys(keys);
       (_a = list.current) == null ? void 0 : _a.scrollToBottom();
@@ -1708,7 +1907,7 @@ const sessionDrafts = webStorage(() => sessionStorage, "klark:");
 function readerClass(agent) {
   if (!agent) return "shell";
   const k = agentKey(agent);
-  return k === "claude" ? "claude" : k === "opencode" ? "opencode" : k === "codex" ? "codex" : k === "agy" ? "agy" : k === "other" ? "generic" : "devin";
+  return k === "claude" ? "claude" : k === "opencode" ? "opencode" : k === "codex" ? "codex" : k === "agy" ? "agy" : k === "karya" ? "karya" : k === "other" ? "generic" : "devin";
 }
 function sizeLabel(n) {
   if (n < 1024) return `${n} B`;
@@ -1884,8 +2083,21 @@ function HubPane({
               searchOpen,
               onSearchClose: () => setSearchOpen(false),
               onKeys: typing ? async (k) => {
-                await keys(k);
+                try {
+                  await transport.keys(machine, pane, k);
+                } catch (e) {
+                  notSent(e);
+                  throw e;
+                }
                 setTimeout(() => void chat.reload(), 400);
+              } : void 0,
+              onText: typing ? async (t) => {
+                try {
+                  await transport.input(machine, pane, t);
+                } catch (e) {
+                  notSent(e);
+                  throw e;
+                }
               } : void 0,
               footer: chat.offers.length > 0 && /* @__PURE__ */ jsx("div", { className: "files chat-col", "aria-label": "Files offered by the agent", children: chat.offers.map((o) => /* @__PURE__ */ jsxs("a", { className: "fcard", href: offerHref(o), download: o.name, children: [
                 /* @__PURE__ */ jsx("span", { className: "ficon", children: /* @__PURE__ */ jsx(IconFile, {}) }),
@@ -1947,6 +2159,16 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
   const [folded, setFolded] = useState(() => new Set((store.get("folded") ?? "").split("\n").filter(Boolean)));
   const [recent, setRecent] = useState(() => parseRecent(store.get("recent")));
   const [tab, setTabState] = useState(() => store.get("tab") === "recent" ? "recent" : "all");
+  const [picked, setPicked] = useState(() => parseKinds(store.get("kinds")));
+  const pick = (n) => {
+    setPicked(n);
+    store.set("kinds", [...n].join("\n") || null);
+  };
+  const togglePick = (k) => {
+    const n = new Set(picked);
+    if (!n.delete(k)) n.add(k);
+    pick(n);
+  };
   const snap = () => Object.entries(parseRecent(store.get("recent"))).sort((a, b) => b[1] - a[1]).map(([k]) => k);
   const [snapshot, setSnapshot] = useState(snap);
   const setTab = (t) => {
@@ -1981,8 +2203,21 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
   }, [searchKey]);
   const plain = useMemo(() => items.filter((i) => !hasHierarchy(i.tree)), [items]);
   const rows = useMemo(() => plain.filter((i) => i.machine.online).flatMap(({ machine, tree }) => ((tree == null ? void 0 : tree.panes) ?? []).map((pane) => ({ machineId: machine.id, machineName: machine.name, pane, session: workspaceLabel(tree, pane.workspace_id) }))), [plain]);
-  const hier = useMemo(() => buildHierarchy(items, filter, showAll), [items, filter, showAll]);
-  const groups = useMemo(() => groupRows(rows, filter, showAll), [rows, filter, showAll]);
+  const kinds = useMemo(() => new Set([...picked].filter((k) => showAll || k !== "shell")), [picked, showAll]);
+  const hier = useMemo(() => buildHierarchy(items, filter, showAll, kinds), [items, filter, showAll, kinds]);
+  const groups = useMemo(() => groupRows(rows, filter, showAll, kinds), [rows, filter, showAll, kinds]);
+  const chips = useMemo(() => {
+    const all = [...buildHierarchy(items, "", showAll).flat, ...groupRows(rows, "", showAll).flatMap((g) => g.rows)];
+    const n = /* @__PURE__ */ new Map();
+    const needs = /* @__PURE__ */ new Set();
+    for (const r of all) {
+      const k = agentKind(r.pane);
+      n.set(k, (n.get(k) ?? 0) + 1);
+      if (paneStatus(r.pane) === "blocked") needs.add(k);
+    }
+    if (!items.length || n.size < 2 && !kinds.size) return [];
+    return AGENT_KINDS.filter((k) => n.has(k.kind) || kinds.has(k.kind)).map((k) => ({ ...k, n: n.get(k.kind) ?? 0, need: needs.has(k.kind) }));
+  }, [items, rows, showAll, kinds]);
   const words = useMemo(() => filter.split(/\s+/).filter(Boolean), [filter]);
   const recentRows = useMemo(() => {
     const byKey = /* @__PURE__ */ new Map();
@@ -2012,6 +2247,10 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
     }, 150);
   };
   const offline = items.filter((i) => !i.machine.online);
+  const narrowed = kinds.size > 0 && hasItems;
+  const waiting = items.some((i) => i.machine.online && !i.tree);
+  const named = AGENT_KINDS.filter((k) => k.kind !== "shell" && kinds.has(k.kind)).map((k) => k.kind === "other" ? "other" : k.label).join(" or ");
+  const pickedText = [named && `${named} agents`, kinds.has("shell") && "shells"].filter(Boolean).join(" or ");
   const notes = items.filter((i) => i.machine.online).flatMap((i) => {
     const text = machineNote(i, showAll);
     return text ? [{ id: i.machine.id, text }] : [];
@@ -2113,6 +2352,16 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
       searchKey && /* @__PURE__ */ jsx("kbd", { children: /Mac|iP(hone|ad|od)/.test(navigator.platform) ? "⌘K" : "Ctrl K" })
     ] }),
     /* @__PURE__ */ jsx("div", { className: "side-tabs", role: "tablist", "aria-label": "Agent list", children: ["all", "recent"].map((t) => /* @__PURE__ */ jsx("button", { type: "button", role: "tab", className: "side-tab", "aria-selected": tab === t, onClick: () => setTab(t), children: t === "all" ? "All" : "Recent" }, t)) }),
+    chips.length > 0 && /* @__PURE__ */ jsxs("div", { className: "kinds" + (kinds.size ? " on" : ""), role: "group", "aria-label": "Filter by agent", children: [
+      chips.map((c) => /* @__PURE__ */ jsxs("button", { type: "button", className: "kchip", "aria-pressed": kinds.has(c.kind), "aria-label": `${c.label}, ${c.n}${c.need ? ", needs you" : ""}`, onClick: () => togglePick(c.kind), children: [
+        /* @__PURE__ */ jsx("span", { className: "badge-a", "data-agent": c.kind, "aria-hidden": "true", children: c.icon }),
+        c.label,
+        " ",
+        /* @__PURE__ */ jsx("span", { className: "n", children: c.n }),
+        c.need && /* @__PURE__ */ jsx("span", { className: "need", title: "needs you" })
+      ] }, c.kind)),
+      kinds.size > 0 && /* @__PURE__ */ jsx("button", { type: "button", className: "kclear", onClick: () => pick(/* @__PURE__ */ new Set()), children: "Clear" })
+    ] }),
     /* @__PURE__ */ jsxs("nav", { className: "side-list", "aria-label": "Panes", ref: listRef, onScroll, children: [
       notice,
       !loaded && items.length === 0 && !notice && /* @__PURE__ */ jsx("p", { className: "empty pad", role: "status", children: "Loading agents…" }),
@@ -2120,7 +2369,7 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
       tab === "all" && loaded && items.length === 0 && (empty ?? /* @__PURE__ */ jsx("p", { className: "empty pad", children: "No machines are linked yet." })),
       tab === "recent" && /* @__PURE__ */ jsxs("section", { className: "proj recent", "aria-label": "Recent", children: [
         recentRows.map((r) => entry(r, "", 0, void 0, "", true)),
-        recentRows.length === 0 && /* @__PURE__ */ jsx("p", { className: "empty pad", children: filter ? "No match." : "Nothing opened yet." })
+        recentRows.length === 0 && /* @__PURE__ */ jsx("p", { className: "empty pad", children: filter ? "No match." : narrowed ? `No recently opened ${pickedText}.` : "Nothing opened yet." })
       ] }),
       tab === "all" && hier.machines.map((m) => {
         const mk = `m:${m.id}`;
@@ -2163,8 +2412,8 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
           open && g.rows.map((r) => entry(r, "", 0))
         ] }, g.key);
       }),
-      tab === "all" && filter && groups.length === 0 && hier.machines.length === 0 && /* @__PURE__ */ jsx("p", { className: "empty pad", children: "No match." }),
-      tab === "all" && offline.length > 0 && !filter && /* @__PURE__ */ jsxs("section", { className: "proj", children: [
+      tab === "all" && (filter || narrowed && !waiting) && groups.length === 0 && hier.machines.length === 0 && /* @__PURE__ */ jsx("p", { className: "empty pad", children: filter ? "No match." : `No ${pickedText} are running.` }),
+      tab === "all" && offline.length > 0 && !filter && !kinds.size && /* @__PURE__ */ jsxs("section", { className: "proj", children: [
         /* @__PURE__ */ jsx("div", { className: "proj-head static", children: /* @__PURE__ */ jsx("span", { className: "proj-name", children: "Offline machines" }) }),
         offline.map(({ machine }) => /* @__PURE__ */ jsxs("a", { href: hrefFor == null ? void 0 : hrefFor(machine.id), className: "ent off", onClick: click(machine.id), children: [
           /* @__PURE__ */ jsx("span", { className: "dot dot-none" }),
@@ -2186,6 +2435,7 @@ function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filte
   ] });
 }
 export {
+  AGENT_KINDS,
   ATTACH_ACCEPT,
   ChatRow,
   ChatView,
@@ -2210,6 +2460,7 @@ export {
   VirtualList,
   agentIcon,
   agentKey,
+  agentKind,
   atBottom,
   backoff,
   buildHierarchy,
@@ -2242,6 +2493,7 @@ export {
   paneCwd,
   paneId,
   paneStatus,
+  parseKinds,
   parseRecent,
   phrase,
   plainWorkspaceLabel,

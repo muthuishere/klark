@@ -11,6 +11,8 @@ export interface ChatViewProps {
     offline?: boolean;
     /** Answer a choice menu (key names). */
     onKeys?: (keys: string[]) => Promise<unknown> | void;
+    /** Type text into the pane, for a menu's write-in. */
+    onText?: (text: string) => Promise<unknown>;
     /** Links of file paths in tool rows (server-rendered paths come linked already). */
     fileHref?: (path: string, line?: number) => string;
     /** The pane's folder: file paths under it are shown relative in tool rows. */
