@@ -20,6 +20,10 @@ left, the selected agent's chat on the right.
 
 - Only **agent panes** are listed. Plain shells and empty panes are hidden
   unless you tick **Show all panes** (remembered per browser).
+- When two or more kinds of agent are running, chips under the tabs show each kind and how many there
+  are. Tap one to see only that kind, tap more to add them, and **Clear** resets. It works with search
+  and on both tabs, and the pick is remembered per browser. A dot on a chip means one of that kind needs
+  you. With **Show all panes** on, shells get a chip too.
 - The sidebar is a tree like the terminal's spaces panel: machine, session, workspace (repo), then its
   linked git worktrees indented under it (`├─ └─`), then agents. Each repo and worktree shows its branch
   and `↑N ↓N` ahead/behind badges. A machine that does not send this information keeps the grouping by

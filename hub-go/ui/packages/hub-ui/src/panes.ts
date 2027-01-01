@@ -25,6 +25,29 @@ export function agentIcon(agent: string): string {
   }
 }
 
+export type AgentKind = ReturnType<typeof agentKey>;
+
+/** The sidebar's filter chips, in this order. The glyphs of 'other' and 'shell' are their own: agentIcon wants an agent name. */
+export const AGENT_KINDS: ReadonlyArray<{ kind: AgentKind; label: string; icon: string }> = [
+  { kind: 'claude', label: 'Claude', icon: '✻' }, { kind: 'codex', label: 'Codex', icon: '◎' }, { kind: 'opencode', label: 'OpenCode', icon: '◇' },
+  { kind: 'agy', label: 'agy', icon: '✦' }, { kind: 'karya', label: 'Karya', icon: '▣' }, { kind: 'devin', label: 'Devin', icon: '◆' },
+  { kind: 'other', label: 'Other', icon: '•' }, { kind: 'shell', label: 'Shell', icon: '$' },
+];
+
+/** A pane's filter kind. An agent that only reports a status has no name: it is 'other', not a shell. */
+export function agentKind(p: PaneInfo): AgentKind {
+  const k = agentKey(paneAgent(p));
+  return k === 'shell' && isAgent(p) ? 'other' : k;
+}
+
+/** The stored pick (one kind per line); unknown names are ignored. */
+export function parseKinds(raw: string | null): Set<AgentKind> {
+  const saved = (raw ?? '').split('\n');
+  return new Set(AGENT_KINDS.map((k) => k.kind).filter((k) => saved.includes(k)));
+}
+
+const ofKind = (p: PaneInfo, kinds?: ReadonlySet<AgentKind>) => !kinds?.size || kinds.has(agentKind(p));
+
 export function folderName(cwd?: string): string {
   const s = (cwd ?? '').trim().replace(/\/+$/, '');
   if (s === '' || s === '~' || /^\/(Users|home)\/[^/]+$/.test(s)) return '~';
@@ -133,10 +156,11 @@ export const serializeRecent = (r: Record<string, number>) => Object.entries(r).
 /**
  * Sidebar grouping: by project folder. With a search: best match first (groups ranked by their best row; a matching row always keeps its group).
  * Without: the machine's own order, unchanged (opening an agent never reorders it; recents live in their own section).
+ * `kinds` keeps only those kinds of agent; empty or omitted keeps all.
  */
-export function groupRows(rows: Row[], filter: string, showAll: boolean): Group[] {
+export function groupRows(rows: Row[], filter: string, showAll: boolean, kinds?: ReadonlySet<AgentKind>): Group[] {
   const words = filter.split(/\s+/).filter(Boolean);
-  const scored = rows.filter((r) => showAll || isAgent(r.pane)).map((r) => ({ r, s: rowScore(r, words) })).filter((x) => x.s > 0);
+  const scored = rows.filter((r) => (showAll || isAgent(r.pane)) && ofKind(r.pane, kinds)).map((r) => ({ r, s: rowScore(r, words) })).filter((x) => x.s > 0);
   const by = new Map<string, typeof scored>();
   for (const x of scored) {
     const k = folderName(paneCwd(x.r.pane));
@@ -176,7 +200,7 @@ const better = (a: Stat, b: Stat) => b.best - a.best; // Array.sort is stable: t
  * A matching agent keeps every ancestor (workspace, its main repo, session, machine). Ordered like `groupRows`:
  * best match first, else the machine's natural order; a main checkout always stays above its own worktrees.
  */
-export function buildHierarchy(items: MachineTree[], filter: string, showAll: boolean): { machines: MachineNode[]; flat: Row[] } {
+export function buildHierarchy(items: MachineTree[], filter: string, showAll: boolean, kinds?: ReadonlySet<AgentKind>): { machines: MachineNode[]; flat: Row[] } {
   const words = filter.split(/\s+/).filter(Boolean);
   const rowStat = (_r: Row, s: number): Stat => ({ best: s });
   const stats = new Map<object, Stat>();
@@ -194,7 +218,7 @@ export function buildHierarchy(items: MachineTree[], filter: string, showAll: bo
       });
     }
     for (const pane of tree?.panes ?? []) {
-      if (!showAll && !isAgent(pane)) continue;
+      if ((!showAll && !isAgent(pane)) || !ofKind(pane, kinds)) continue;
       const n = nodes.get(pane.workspace_id ?? '');
       if (!n) continue;
       const row: Row = { machineId: machine.id, machineName: machine.name, pane, session: n.session, workspace: n.label, branch: n.branch };

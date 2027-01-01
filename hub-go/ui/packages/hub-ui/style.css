@@ -337,8 +337,21 @@
 :where(.khu) .ent .ent-time.needs { color: var(--blocked, #c2410c); font-weight: 600; font-size: .7rem; white-space: nowrap; }
 :where(.khu) .ent.cur { background: color-mix(in srgb, var(--fg, #1f2328) 7%, transparent); box-shadow: inset 2px 0 0 var(--accent, #1a7f37); }
 :where(.khu) .ent.cur .ent-title { font-weight: 600; }
-:where(.khu) .ent:focus-visible, :where(.khu) .proj-head:focus-visible, :where(.khu) .side-tab:focus-visible { outline: 2px solid var(--accent, #1a7f37); outline-offset: -2px; }
+:where(.khu) .ent:focus-visible, :where(.khu) .proj-head:focus-visible, :where(.khu) .side-tab:focus-visible, :where(.khu) .kchip:focus-visible, :where(.khu) .kclear:focus-visible { outline: 2px solid var(--accent, #1a7f37); outline-offset: -2px; }
 @media (max-width: 860px) { :where(.khu) .ent, :where(.khu) .ent.c, :where(.khu) .proj-head { min-height: 44px; } }
+
+/* Filter by agent: chips under the tabs. They wrap, never scroll sideways; the needs-you dot never fades with its chip. */
+:where(.khu) .kinds { flex: none; display: flex; flex-wrap: wrap; gap: 6px 4px; padding: 8px 10px; border-bottom: 1px solid var(--line, #d0d7de); }
+:where(.khu) .kchip { position: relative; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px 0 3px; letter-spacing: -.02em; border: 1px solid var(--line, #d0d7de); border-radius: 999px; background: var(--card, #fff); color: var(--fg, #1f2328); font: inherit; font-size: .7rem; cursor: pointer; }
+:where(.khu) .kchip:hover { background: var(--hover, #eaeef2); }
+:where(.khu) .kchip .n { color: var(--muted, #656d76); }
+:where(.khu) .kchip .badge-a { width: 18px; height: 18px; border-radius: 50%; font-size: .66rem; }
+:where(.khu) .kchip[aria-pressed="true"] { border-color: var(--accent, #1a7f37); background: color-mix(in srgb, var(--accent, #1a7f37) 14%, var(--card, #fff)); font-weight: 600; }
+:where(.khu) .kinds.on .kchip[aria-pressed="false"] { color: var(--muted, #656d76); background: none; }
+:where(.khu) .kinds.on .kchip[aria-pressed="false"] .badge-a { opacity: .55; }
+:where(.khu) .kchip .need { position: absolute; top: -2px; right: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--blocked, #c2410c); border: 2px solid var(--side, #f6f8fa); }
+:where(.khu) .kclear { min-height: 28px; border: 0; background: none; color: var(--link, #2f5fd0); font: inherit; font-size: .76rem; padding: 0 6px; cursor: pointer; }
+@media (max-width: 860px) { :where(.khu) .kchip, :where(.khu) .kclear { min-height: 36px; } }
 :where(.khu) .tool.quiet > summary { opacity: .55; font-size: .92em; }
 :where(.khu) .tool.quiet > summary:hover, :where(.khu) .tool.quiet[open] > summary { opacity: .9; }
 
