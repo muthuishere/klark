@@ -22,6 +22,8 @@ export const trees: Record<string, unknown> = {
       { pane_id: 'p5', workspace_id: 'w1', tab_id: 't1', label: 'long transcript', agent: 'claude', agent_status: 'idle', cwd: '/Users/me/code/klark/docs' },
       { pane_id: 'p7', workspace_id: 'w3', tab_id: 't3', label: 'sidebar polish', agent: 'opencode', agent_status: 'working', cwd: '/Users/me/code/klark-fix' },
       { pane_id: 'p6', workspace_id: 'w1', tab_id: 't1', label: 'synthetic tools', agent: 'claude', agent_status: 'idle', cwd: '/Users/me/code/klark' },
+      { pane_id: 'p8', workspace_id: 'w1', tab_id: 't1', label: 'compare layouts', agent: 'agy', agent_status: 'idle', cwd: '/Users/me/code/klark' },
+      { pane_id: 'p9', workspace_id: 'w1', tab_id: 't1', label: 'quickstart draft', agent: 'karya', agent_status: 'idle', cwd: '/Users/me/code/klark/docs' },
     ],
   },
   'build-box': {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyEvent, type MouseEvent, type ReactNode } from 'react';
-import { agentIcon, agentKey, buildHierarchy, displayName, folderName, groupRows, hasHierarchy, highlight, machineNote, paneAgent, paneCwd, paneStatus, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, workspaceLabel, type Group, type Row, type WsNode } from '../panes';
+import { AGENT_KINDS, agentIcon, agentKey, agentKind, parseKinds, buildHierarchy, displayName, folderName, groupRows, hasHierarchy, highlight, machineNote, paneAgent, paneCwd, paneStatus, parseRecent, recentKey, rowScore, serializeRecent, touchRecent, workspaceLabel, type AgentKind, type Group, type Row, type WsNode } from '../panes';
 import { defaultStorage, type Storage } from '../storage';
 import type { MachineTree } from '../types';
 
@@ -16,7 +16,7 @@ export interface SidebarProps {
   /** Controlled search text; omit to keep it inside. */
   filter?: string;
   onFilterChange?: (f: string) => void;
-  /** Where folded groups (`folded`) and the show-all toggle (`showall`) are remembered. Default localStorage. */
+  /** Where folded groups (`folded`), the show-all toggle (`showall`) and the picked agent kinds (`kinds`) are remembered. Default localStorage. */
   store?: Storage;
   /** Extra content in a group's header (after its count). */
   renderGroupExtra?: (g: Group) => ReactNode;
@@ -46,7 +46,7 @@ const Hl = ({ text, words }: { text: string; words: string[] }) => (
   words.length === 0 ? <>{text}</> : <>{highlight(text, words).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}</>
 );
 
-/** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. */
+/** Agents as a tree: project folder, then its agents with tree lines. Search (⌘K) ranks best match first and keeps the tree; with no search, the machine's own order (clicking never reorders); a small collapsible Recent section on top lists the last opened agents. Enter opens the top match, Esc clears. With two or more kinds of agent running, chips under the tabs filter both tabs by kind. */
 export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter: filterProp, onFilterChange, store = defaultStorage, renderGroupExtra, renderSubtitle, header, belowHeader, footer, empty, notice, searchKey = true }: SidebarProps) {
   const [own, setOwn] = useState('');
   const filter = filterProp ?? own;
@@ -55,6 +55,10 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
   const [folded, setFolded] = useState<Set<string>>(() => new Set((store.get('folded') ?? '').split('\n').filter(Boolean)));
   const [recent, setRecent] = useState<Record<string, number>>(() => parseRecent(store.get('recent')));
   const [tab, setTabState] = useState<'all' | 'recent'>(() => (store.get('tab') === 'recent' ? 'recent' : 'all'));
+  const [picked, setPicked] = useState<Set<AgentKind>>(() => parseKinds(store.get('kinds')));
+  const pick = (n: Set<AgentKind>) => { setPicked(n); store.set('kinds', [...n].join('\n') || null); };
+  // A chip tap starts from the stored pick, not the applied one: a hidden 'shell' pick stays.
+  const togglePick = (k: AgentKind) => { const n = new Set(picked); if (!n.delete(k)) n.add(k); pick(n); };
   // The Recent list is a snapshot taken when the sidebar mounts or the tab is opened: clicking records to storage but never re-sorts what is on screen.
   const snap = () => Object.entries(parseRecent(store.get('recent'))).sort((a, b) => b[1] - a[1]).map(([k]) => k);
   const [snapshot, setSnapshot] = useState<string[]>(snap);
@@ -78,8 +82,23 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
   const plain = useMemo(() => items.filter((i) => !hasHierarchy(i.tree)), [items]);
   const rows: Row[] = useMemo(() => plain.filter((i) => i.machine.online).flatMap(({ machine, tree }) =>
     (tree?.panes ?? []).map((pane) => ({ machineId: machine.id, machineName: machine.name, pane, session: workspaceLabel(tree, pane.workspace_id) }))), [plain]);
-  const hier = useMemo(() => buildHierarchy(items, filter, showAll), [items, filter, showAll]);
-  const groups = useMemo(() => groupRows(rows, filter, showAll), [rows, filter, showAll]);
+  // The applied pick: shells are not listed without "Show all panes", so a 'shell' pick waits until then.
+  const kinds = useMemo(() => new Set([...picked].filter((k) => showAll || k !== 'shell')), [picked, showAll]);
+  const hier = useMemo(() => buildHierarchy(items, filter, showAll, kinds), [items, filter, showAll, kinds]);
+  const groups = useMemo(() => groupRows(rows, filter, showAll, kinds), [rows, filter, showAll, kinds]);
+  // Chip counts come from the same rows as the list, before search and the pick.
+  const chips = useMemo(() => {
+    const all = [...buildHierarchy(items, '', showAll).flat, ...groupRows(rows, '', showAll).flatMap((g) => g.rows)];
+    const n = new Map<AgentKind, number>();
+    const needs = new Set<AgentKind>();
+    for (const r of all) {
+      const k = agentKind(r.pane);
+      n.set(k, (n.get(k) ?? 0) + 1);
+      if (paneStatus(r.pane) === 'blocked') needs.add(k);
+    }
+    if (!items.length || (n.size < 2 && !kinds.size)) return [];
+    return AGENT_KINDS.filter((k) => n.has(k.kind) || kinds.has(k.kind)).map((k) => ({ ...k, n: n.get(k.kind) ?? 0, need: needs.has(k.kind) }));
+  }, [items, rows, showAll, kinds]);
   const words = useMemo(() => filter.split(/\s+/).filter(Boolean), [filter]);
   const recentRows = useMemo(() => {
     const byKey = new Map<string, Row>();
@@ -109,6 +128,12 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
     saveTimer.current = setTimeout(() => { if (listRef.current) store.set('scroll:' + tab, String(Math.round(listRef.current.scrollTop))); }, 150);
   };
   const offline = items.filter((i) => !i.machine.online);
+  // Why a list narrowed by search or the pick is empty. Not while there are no machines: that has its own line and no chips to clear.
+  const narrowed = kinds.size > 0 && hasItems;
+  // A machine whose agents are not here yet has its own note: don't claim that none are running.
+  const waiting = items.some((i) => i.machine.online && !i.tree);
+  const named = AGENT_KINDS.filter((k) => k.kind !== 'shell' && kinds.has(k.kind)).map((k) => (k.kind === 'other' ? 'other' : k.label)).join(' or ');
+  const pickedText = [named && `${named} agents`, kinds.has('shell') && 'shells'].filter(Boolean).join(' or ');
   // An online machine that adds no row says why: the list is never silently empty.
   const notes = items.filter((i) => i.machine.online).flatMap((i) => {
     const text = machineNote(i, showAll);
@@ -208,6 +233,18 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
           <button key={t} type="button" role="tab" className="side-tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t === 'all' ? 'All' : 'Recent'}</button>
         ))}
       </div>
+      {chips.length > 0 && (
+        <div className={'kinds' + (kinds.size ? ' on' : '')} role="group" aria-label="Filter by agent">
+          {chips.map((c) => (
+            <button key={c.kind} type="button" className="kchip" aria-pressed={kinds.has(c.kind)} aria-label={`${c.label}, ${c.n}${c.need ? ', needs you' : ''}`} onClick={() => togglePick(c.kind)}>
+              <span className="badge-a" data-agent={c.kind} aria-hidden="true">{c.icon}</span>
+              {c.label} <span className="n">{c.n}</span>
+              {c.need && <span className="need" title="needs you" />}
+            </button>
+          ))}
+          {kinds.size > 0 && <button type="button" className="kclear" onClick={() => pick(new Set())}>Clear</button>}
+        </div>
+      )}
       <nav className="side-list" aria-label="Panes" ref={listRef} onScroll={onScroll}>
         {notice}
         {!loaded && items.length === 0 && !notice && <p className="empty pad" role="status">Loading agents…</p>}
@@ -216,7 +253,7 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
         {tab === 'recent' && (
           <section className="proj recent" aria-label="Recent">
             {recentRows.map((r) => entry(r, '', 0, undefined, '', true))}
-            {recentRows.length === 0 && <p className="empty pad">{filter ? 'No match.' : 'Nothing opened yet.'}</p>}
+            {recentRows.length === 0 && <p className="empty pad">{filter ? 'No match.' : narrowed ? `No recently opened ${pickedText}.` : 'Nothing opened yet.'}</p>}
           </section>
         )}
         {tab === 'all' && hier.machines.map((m) => {
@@ -266,8 +303,8 @@ export function Sidebar({ items, loaded = true, current, hrefFor, onOpen, filter
             </section>
           );
         })}
-        {tab === 'all' && filter && groups.length === 0 && hier.machines.length === 0 && <p className="empty pad">No match.</p>}
-        {tab === 'all' && offline.length > 0 && !filter && (
+        {tab === 'all' && (filter || (narrowed && !waiting)) && groups.length === 0 && hier.machines.length === 0 && <p className="empty pad">{filter ? 'No match.' : `No ${pickedText} are running.`}</p>}
+        {tab === 'all' && offline.length > 0 && !filter && !kinds.size && (
           <section className="proj">
             <div className="proj-head static"><span className="proj-name">Offline machines</span></div>
             {offline.map(({ machine }) => (
