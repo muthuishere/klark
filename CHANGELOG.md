@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Hub: agy (Antigravity) chats are read from agy's own log instead of its screen. Markdown, tables, code, thinking, commands, edits, plans, subagents and background tasks look like they do for Claude Code, and the whole conversation is there. Needs this klark on the machine; with an older klark the hub still reads the screen, now also for agy 1.6.
+- Hub: an agent's question shows "Question 1 of 3", tick boxes when several answers are allowed, a field for your own answer, and Back, Next, Skip and Submit. Answered questions stay in the chat with your answers. A long menu scrolls in its own box.
+
+- Hub: Karya chats are read from Karya's own log, with their own badge, instead of a copy of the screen. Karya writes the log when a turn ends, so a running turn shows its text then. Needs this klark on the machine.
+- Hub: OpenCode's questions have the same buttons: pick, tick, write your own answer, Back, Next, Skip and Submit. Its permission prompt shows the command or the diff, with Allow once, Always allow and Reject.
+
+### Fixed
+- OpenCode chats missed replies: what OpenCode added to a message after the hub first saw it, such as a tool's result or the text after it, never showed until the page's chat was read again from the start.
+- Karya waiting for a permission or an answer counts as blocked. It read as working, so there was no alert, and the hub had no buttons for it.
+- Hub: tapping an option of an agy question with several answers sent the question with nothing ticked. Questions with long options, or with the own-answer field open, did not show at all.
+- `klark agent start --trust` and `auto_trust` answer the folder trust prompt of agy 1.6.7, which changed the letter case of its key hints.
+- agy counts as blocked while it waits for you to accept a file edit, and while you type your own answer to its question. Both read as idle before.
+- Hub: agy's approvals show the whole command or edit, with the file name. A longer one lost its first lines.
+- Hub: `file://` links in replies open in the file viewer.
+- Hub: code blocks no longer draw a faint line around every row.
+- Hub: when an agent's log appears after its first message, the rows read off the screen go away instead of showing twice.
+- Hub: agy panes are named after the conversation, without "1 needs you · Antigravity CLI".
+
 ## 0.15.3
 
 ### Fixed

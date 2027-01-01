@@ -7,6 +7,7 @@ package feed
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"time"
 
@@ -195,25 +196,7 @@ func (f *Feed) applyScreen(raw string) {
 	f.st.Rev++
 }
 
-func sameBlocked(a, b *chat.Blocked) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	if a.Question != b.Question || a.Selected != b.Selected || len(a.Options) != len(b.Options) || len(a.Choices) != len(b.Choices) {
-		return false
-	}
-	for i := range a.Options {
-		if a.Options[i] != b.Options[i] {
-			return false
-		}
-	}
-	for i := range a.Choices {
-		if a.Choices[i] != b.Choices[i] {
-			return false
-		}
-	}
-	return true
-}
+func sameBlocked(a, b *chat.Blocked) bool { return reflect.DeepEqual(a, b) }
 
 // Watch returns a channel told (coalesced) whenever the state changes. The feed polls only while at least one
 // watcher's ctx is live; the channel closes when ctx ends.

@@ -79,7 +79,7 @@ fn ts_of(ms: Option<i64>) -> Option<Value> {
 
 /// A long input keeps its shape with each long string cut, so the hub can still
 /// summarise the call by its path or command (a write's content is what is long).
-fn short_input(v: &Value) -> Value {
+pub(super) fn short_input(v: &Value) -> Value {
     if v.to_string().len() <= INPUT_CAP {
         return v.clone();
     }
@@ -324,6 +324,69 @@ pub fn opencode_items(ty: &str, data: &str, seq: i64, created_ms: Option<i64>) -
     out
 }
 
+/// The row OpenCode is still filling in: it adds a row empty and completes it as
+/// the turn goes on. Only the newest one can be open, and a turn's `idle` entry
+/// closes it, so one left open by a crash does not hold the chat back for long.
+fn open_row(conn: &Connection, session: &str) -> rusqlite::Result<Option<(i64, Vec<Value>)>> {
+    let mut st = conn.prepare_cached(
+        "SELECT seq, type, data, time_created FROM session_message \
+         WHERE session_id = ?1 AND type IN ('assistant', 'shell', 'compaction') \
+         AND seq > COALESCE((SELECT MAX(seq) FROM session_message \
+                             WHERE session_id = ?1 AND type = 'idle'), -1) \
+         ORDER BY seq DESC LIMIT 1",
+    )?;
+    let mut rows = st.query([session])?;
+    let Some(r) = rows.next()? else {
+        return Ok(None);
+    };
+    let (seq, ty, data): (i64, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+    let Ok(mut msg) = serde_json::from_str::<Value>(&data) else {
+        return Ok(None);
+    };
+    let status = msg.get("status").and_then(Value::as_str).unwrap_or("");
+    let open = match ty.as_str() {
+        "assistant" => msg.pointer("/time/completed").is_none_or(Value::is_null),
+        _ => matches!(status, "running" | "pending" | "streaming"),
+    };
+    if !open {
+        return Ok(None);
+    }
+    settle(&mut msg);
+    let items = opencode_items(&ty, &msg.to_string(), seq, r.get(3).ok());
+    Ok(Some((seq, items)))
+}
+
+/// Leaves only what cannot change any more in an open row: the hub keeps the
+/// first version of an item it gets, and items are numbered in order.
+fn settle(msg: &mut Value) {
+    if let Some(output) = msg.get_mut("output") {
+        *output = Value::Null;
+    }
+    let Some(parts) = msg.get_mut("content").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut keep = 0;
+    for (i, part) in parts.iter().enumerate() {
+        let status = part.pointer("/state/status").and_then(Value::as_str);
+        match part.get("type").and_then(Value::as_str) {
+            Some("tool") => match status {
+                Some("completed" | "error") => {}
+                // The call is known, its result comes next.
+                Some("running") => {
+                    keep = i + 1;
+                    break;
+                }
+                _ => break,
+            },
+            // The last text may still grow.
+            _ if i + 1 == parts.len() => break,
+            _ => {}
+        }
+        keep = i + 1;
+    }
+    parts.truncate(keep);
+}
+
 /// Up to `n` rows with `seq < upper` (all when None), oldest first, as groups;
 /// the bool is true when older rows exist.
 fn rows_before(
@@ -380,14 +443,21 @@ pub fn read_page(db: &Path, session: &str, query: Query, limit: usize) -> rusqli
         [session],
         |r| r.get(0),
     )?;
-    let (items, has_more) = match query {
+    // Nothing after an open row is given yet, and the cursor stays before it, so
+    // the next read has the rest of it.
+    let open = match query {
+        Query::Before(_) => None,
+        _ => open_row(&conn, session)?,
+    };
+    let upper = open.as_ref().map(|(seq, _)| *seq);
+    let (mut items, has_more) = match query {
         Query::After(c) if (c as i64) <= last => {
             let mut st = conn.prepare_cached(
                 "SELECT seq, type, data, time_created FROM session_message \
-                 WHERE session_id = ?1 AND seq > ?2 ORDER BY seq",
+                 WHERE session_id = ?1 AND seq > ?2 AND seq < ?3 ORDER BY seq",
             )?;
             let groups: Vec<Group> = st
-                .query_map(params![session, c as i64], |r| {
+                .query_map(params![session, c as i64, upper.unwrap_or(i64::MAX)], |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
@@ -404,11 +474,18 @@ pub fn read_page(db: &Path, session: &str, query: Query, limit: usize) -> rusqli
         }
         Query::Before(c) => page_before(&conn, session, Some(c as i64), limit)?,
         // Tail, or a cursor past the end (session rewound): the tail.
-        _ => page_before(&conn, session, None, limit)?,
+        _ => page_before(&conn, session, upper, limit)?,
+    };
+    let cursor = match open {
+        Some((seq, settled)) => {
+            items.extend(settled);
+            seq - 1
+        }
+        None => last,
     };
     Ok(Page {
         items,
-        cursor: last.max(0) as u64,
+        cursor: cursor.max(0) as u64,
         has_more,
     })
 }
@@ -682,5 +759,77 @@ CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message (session_
                 page.has_more
             );
         }
+    }
+
+    #[test]
+    fn transcript_opencode_reads_an_open_row_until_it_is_complete() {
+        let db = std::env::temp_dir().join(format!("klark-oc-open-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&db);
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        let put = |seq: i64, ty: &str, data: Value| {
+            conn.execute(
+                "INSERT INTO session_message(id,session_id,type,seq,time_created,time_updated,data) VALUES(?1,'s1',?2,?3,1,1,?4) \
+                 ON CONFLICT(session_id, seq) DO UPDATE SET data = excluded.data",
+                params![format!("m{seq}"), ty, seq, data.to_string()],
+            )
+            .unwrap();
+        };
+        let tool = |id: &str, status: &str| json!({"type":"tool","id":id,"name":"bash","state":{"status":status,"input":{"command":id},"content":[{"type":"text","text":"out"}]}});
+        let text = |t: &str| json!({"type":"text","text":t});
+        // What a hub does: ask after the cursor, keep the first version of every id.
+        let mut cursor = 0;
+        let mut seen: Vec<(String, String)> = vec![];
+        let mut poll = |want: &[&str]| {
+            let page = read_page(&db, "s1", Query::After(cursor), 200).unwrap();
+            cursor = page.cursor;
+            for i in page.items {
+                let id = i["id"].as_str().unwrap().to_string();
+                let what = i["text"].as_str().or(i["input"]["command"].as_str());
+                if !seen.iter().any(|s| s.0 == id) {
+                    seen.push((id, what.unwrap_or("").to_string()));
+                }
+            }
+            let got: Vec<&str> = seen.iter().map(|s| s.1.as_str()).collect();
+            assert_eq!(got, want);
+        };
+        put(1, "user", json!({"text":"go"}));
+        put(2, "assistant", json!({"time":{"created":1}}));
+        poll(&["go"]);
+        put(
+            2,
+            "assistant",
+            json!({"time":{"created":1},"content":[text("Hel")]}),
+        );
+        poll(&["go"]);
+        put(
+            2,
+            "assistant",
+            json!({"time":{"created":1},"content":[text("Hello"), tool("a", "running"), tool("b", "completed")]}),
+        );
+        put(3, "user", json!({"text":"and"}));
+        poll(&["go", "Hello", "a"]);
+        let done = json!([
+            text("Hello"),
+            tool("a", "completed"),
+            tool("b", "completed"),
+            text("Bye")
+        ]);
+        put(
+            2,
+            "assistant",
+            json!({"time":{"created":1,"completed":2},"content":done}),
+        );
+        poll(&["go", "Hello", "a", "out", "b", "out", "Bye", "and"]);
+        // Never completed, but its turn is over.
+        put(
+            4,
+            "assistant",
+            json!({"time":{"created":1},"content":[text("cut")]}),
+        );
+        poll(&["go", "Hello", "a", "out", "b", "out", "Bye", "and"]);
+        put(5, "idle", json!({}));
+        poll(&["go", "Hello", "a", "out", "b", "out", "Bye", "and", "cut"]);
+        std::fs::remove_file(&db).unwrap();
     }
 }

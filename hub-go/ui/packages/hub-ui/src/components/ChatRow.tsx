@@ -1,5 +1,5 @@
 import { memo, useContext, type ReactNode } from 'react';
-import { diffTotals, groupPhrase, pairCalls, phrase, toolIcon, verb, type ChatRowModel, type ToolCall } from '../chat';
+import { askAnswers, diffTotals, groupPhrase, pairCalls, phrase, toolIcon, verb, type ChatRowModel, type ToolCall } from '../chat';
 import { CwdCtx, Details, FileHrefCtx, OpenCtx } from './ctx';
 import { OpCall } from './toolviews';
 
@@ -54,9 +54,31 @@ function Body({ item }: { item: { html?: string; text?: string; kind: string } }
   return item.html != null ? <Html html={item.html} cls="md" /> : <div className="md"><p>{item.text}</p></div>;
 }
 
+function Ask({ row }: { row: ChatRowModel }) {
+  const [use, result] = row.items;
+  const questions = use.questions ?? [];
+  const text = result ? result.text ?? stripTags(result.html) : '';
+  const answers = result ? askAnswers(questions.map((q) => q.question), text) : null;
+  const raw = result && !answers ? text.trim() : '';
+  return (
+    <div className="ask" data-id={row.key} title={fmt(use.time)}>
+      {questions.map((q, i) => (
+        <div key={i} className="ask-item">
+          <div className="ask-q">{q.question}</div>
+          {answers?.[i] ? <div className="ask-a">{answers[i]}</div>
+            : !raw && <div className="ask-none">{result ? 'Skipped' : 'Waiting for your answer'}</div>}
+        </div>
+      ))}
+      {raw && <pre className="ask-raw">{raw}</pre>}
+    </div>
+  );
+}
+
 function ChatRowImpl({ row }: { row: ChatRowModel }) {
   const first = row.items[0];
   switch (row.kind) {
+    case 'ask':
+      return <Ask row={row} />;
     case 'user':
       return <div className={'msg user' + (first.pending ? ' pending' : '')} data-id={row.key} title={fmt(first.time)}><div className={'bubble' + (first.op === 'slash' ? ' slash' : '')}>{first.text ?? stripTags(first.html)}</div>{first.pending && <span className="sending" role="status">{first.pending === 'late' ? 'sent, not in the chat yet' : 'sending…'}</span>}</div>;
     case 'text':

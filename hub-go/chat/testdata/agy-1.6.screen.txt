@@ -1,0 +1,47 @@
+      ▄▀▀▄        Antigravity CLI 1.6.5
+     ▀▀▀▀▀▀       dev@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini Neon (Medium)
+   ▄▀▀    ▀▀▄     ~/work/demo
+  ▄▀▀      ▀▀▄
+
+──────────────────────────────────────────────────────────────────────────────
+> check the probe
+
+[2m○ Thought for 13.2s (Initial approach applied to the probe.)[0m
+[32m●[0m Ran (go test ./... -run TestProbe) (ctrl+o to expand)
+  Checking the probe result now.
+
+● Ran (set -e; echo $(date)) failed (ctrl+o to expand)
+● Ran 2 commands, checked 1 task (ssh demo@example.com uptime) (ctrl+o to expand)
+● Read (src/x.go) (ctrl+o to expand)
+● Edited (x.go) (ctrl+o to expand)
+○ Thought for 2s (Wrap up.)
+  The probe passes. The change:
+
+    func probe() {
+        return
+    }
+
+▸ Thought for 4s, 203 tokens
+  Initial hypothesis favored the cache.
+
+  Settings compared:
+
+  Option │ Cost
+  ───────┼──────
+  files  │ none
+  db     │ a|b
+
+? Which storage should we use?
+> Plain files, one per project, so that a backup is a copy and nothing
+has to run
+? Dark mode?
+(skipped)
+
+⣽ Working...
+⡿ Running command...
+──────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+──────────────────────────────────────────────────────────────────────────────
+? for shortcuts   auto · Gemini Neon · medium
+esc to cancel   auto · Gemini Neon · medium · ⚑ 1 needs you · alt+[ agents

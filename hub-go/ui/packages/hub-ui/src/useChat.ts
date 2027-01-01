@@ -91,7 +91,8 @@ export function useChat(transport: Transport, machine: string, agent: string, fr
           first = false;
           update((s) => ({
             blocked: p.blocked ?? null,
-            items: whole ? p.rows ?? [] : mergeItems(s.items, p.rows ?? []),
+            // Screen rows and log rows never share ids: when the agent's log appears (or goes), its rows replace the others.
+            items: whole || (p.replace && !!p.rows?.length && !!p.source && !!s.source && p.source !== s.source) ? p.rows ?? [] : mergeItems(s.items, p.rows ?? []),
             source: p.source ?? s.source,
             loading: false,
             error: p.error && !p.rows?.length && !s.items.length ? p.error : null,

@@ -59,6 +59,13 @@ var opTables = map[string]map[string]toolSpec{
 	},
 }
 
+// agy's own tools; the rest arrive under OpenCode's names (src/transcript_cmd/agy.rs tool_call).
+func init() {
+	for name, label := range map[string]string{"manage_task": "Checked task", "schedule": "Timer", "generate_image": "Generated image", "manage_subagents": "Checked agents"} {
+		anyOps[name] = t("other", label)
+	}
+}
+
 // anyOps is every table merged, for rows whose agent is unknown (first table wins).
 var anyOps = func() map[string]toolSpec {
 	m := map[string]toolSpec{}
@@ -112,6 +119,44 @@ type Todo struct {
 type Arg struct {
 	K string `json:"k"`
 	V string `json:"v"`
+}
+
+// Question is one question an agent asked with its ask tool.
+type Question struct {
+	Question string   `json:"question"`
+	Header   string   `json:"header,omitempty"`
+	Options  []string `json:"options"`
+	Multi    bool     `json:"multi,omitempty"`
+}
+
+// questionsOf reads input shaped {questions:[{question, header?, options}]}, whatever the tool is called.
+func questionsOf(ti toolInput) []Question {
+	list, _ := ti.m["questions"].([]any)
+	if s, ok := ti.m["questions"].(string); ok {
+		_ = json.Unmarshal([]byte(s), &list)
+	}
+	var out []Question
+	for _, x := range list {
+		m, _ := x.(map[string]any)
+		e := toolInput{m: m}
+		opts, ok := m["options"].([]any)
+		if e.str("question") == "" || !ok {
+			continue
+		}
+		q := Question{Question: clipRunes(e.str("question"), maxCommand), Header: e.str("header"), Options: []string{},
+			Multi: boolOf(m["is_multi_select"]) || boolOf(m["multiSelect"]) || boolOf(m["multiple"])}
+		for _, o := range opts {
+			label := strOf(o)
+			if om, ok := o.(map[string]any); ok {
+				label = strOf(om["label"])
+			}
+			if label != "" {
+				q.Options = append(q.Options, clipRunes(label, maxArgV))
+			}
+		}
+		out = append(out, q)
+	}
+	return out
 }
 
 const (
@@ -346,6 +391,7 @@ func (it *Item) applyTool(agent string, input any) {
 	if ti.truncated {
 		it.Truncated = true
 	}
+	it.Questions = questionsOf(ti)
 	summary := ""
 	switch op {
 	case "run":

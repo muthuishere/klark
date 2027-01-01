@@ -19,6 +19,7 @@ var (
 	knownExt = regexp.MustCompile(`(?i)\.(` + fileExt + `)$`)
 	fsRoot   = regexp.MustCompile(`^/(Users|home|tmp|private|var|etc|opt|usr|srv|mnt|Volumes|workspace|workspaces|root|data|app|code|src)/`)
 	htmlTag  = regexp.MustCompile(`(<[^>]*>)`)
+	fileSpan = regexp.MustCompile(`^<span class="fref" data-path="([^"]*)" data-line="(\d+)">$`)
 )
 
 // Found is a file reference in plain text.
@@ -125,13 +126,14 @@ func fileHref(machine, pane, path string, line int) string {
 
 // Linkify links file paths in rendered (already escaped) HTML: only in text nodes, never inside an existing link
 // or a code block. Inline code chips are linked. Each link is <a class="fpath" href="href(path, line)"
-// data-path="path">. A nil href returns htmlIn unchanged.
+// data-path="path">. The spans RenderMarkdown leaves for file:// links become the same links. A nil href returns
+// htmlIn unchanged.
 func Linkify(htmlIn string, href HrefFunc) string {
 	if href == nil {
 		return htmlIn
 	}
 	var sb strings.Builder
-	inA, inPre := 0, 0
+	inA, inPre, inRef := 0, 0, false
 	idx := htmlTag.FindAllStringIndex(htmlIn, -1)
 	pos := 0
 	emitText := func(part string) {
@@ -163,6 +165,14 @@ func Linkify(htmlIn string, href HrefFunc) string {
 		tag := htmlIn[m[0]:m[1]]
 		t := strings.ToLower(tag)
 		switch {
+		case fileSpan.MatchString(tag):
+			f := fileSpan.FindStringSubmatch(tag)
+			path := html.UnescapeString(f[1])
+			line, _ := strconv.Atoi(f[2])
+			tag = `<a class="fpath" href="` + html.EscapeString(href(path, line)) + `" data-path="` + html.EscapeString(path) + `">`
+			inA, inRef = inA+1, true
+		case inRef && t == "</span>":
+			tag, inA, inRef = "</a>", inA-1, false
 		case strings.HasPrefix(t, "<a ") || t == "<a>":
 			inA++
 		case t == "</a>":

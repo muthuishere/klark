@@ -51,6 +51,7 @@
 :where(.khu) .badge-a[data-agent="opencode"] { background: color-mix(in srgb, #8b5cf6 20%, transparent); color: #8b5cf6; }
 :where(.khu) .badge-a[data-agent="codex"] { background: color-mix(in srgb, #10a37f 20%, transparent); color: #10a37f; }
 :where(.khu) .badge-a[data-agent="agy"] { background: color-mix(in srgb, #0891b2 20%, transparent); color: #0891b2; }
+:where(.khu) .badge-a[data-agent="karya"] { background: color-mix(in srgb, #5ec4b6 24%, transparent); color: #1f8a7c; }
 :where(.khu) .badge-a[data-agent="shell"] { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
 :where(.khu) .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted, #656d76); opacity: .45; flex: none; }
 :where(.khu) .dot-working { background: var(--working, #2563eb); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
@@ -96,7 +97,7 @@
 :where(.khu) .code-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px 2px 14px; font-size: .75rem; color: var(--muted, #656d76); background: var(--code-head, #eaeef2); }
 :where(.khu) .code-head .copy { background: none; border: 0; color: var(--muted, #656d76); padding: 6px 10px; font-size: .75rem; min-height: 32px; }
 :where(.khu) .codeblk pre { margin: 0; padding: 12px 14px; overflow-x: auto; font: 13px/1.5 var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
-:where(.khu) .codeblk pre code.hljs { padding: 0; background: none; }
+:where(.khu) .codeblk pre code { padding: 0; background: none; border: 0; tab-size: 4; }
 /* highlight.js tokens, themed (no separate stylesheet download) */
 :where(.khu) .hljs-keyword, :where(.khu) .hljs-selector-tag, :where(.khu) .hljs-built_in, :where(.khu) .hljs-meta .hljs-keyword { color: var(--hl-kw, #a626a4); }
 :where(.khu) .hljs-string, :where(.khu) .hljs-regexp, :where(.khu) .hljs-template-string { color: var(--hl-str, #50a14f); }
@@ -197,14 +198,42 @@
 :where(.khu) .reader-opencode .msg.user .bubble { background: color-mix(in srgb, #8b5cf6 14%, var(--bubble, #f6f8fa)); }
 :where(.khu) .reader-codex .msg.user .bubble { background: color-mix(in srgb, #10a37f 14%, var(--bubble, #f6f8fa)); }
 :where(.khu) .reader-agy .msg.user .bubble { background: color-mix(in srgb, #0891b2 14%, var(--bubble, #f6f8fa)); }
+:where(.khu) .reader-karya .msg.user .bubble { background: color-mix(in srgb, #5ec4b6 16%, var(--bubble, #f6f8fa)); }
 :where(.khu) .reader-generic .msg.asst, :where(.khu) .reader-shell .msg.asst { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 1rem; }
 :where(.khu) .blocked { border: 1px solid var(--blocked, #c2410c); border-radius: 14px; padding: 12px 14px; background: color-mix(in srgb, var(--blocked, #c2410c) 7%, var(--card, #fff)); }
 :where(.khu) .blocked-label { font-weight: 600; color: var(--blocked, #c2410c); font-size: .85rem; margin-bottom: 4px; }
-:where(.khu) .blocked-q { margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; font: inherit; }
+:where(.khu) .blocked-q { max-height: 40vh; overflow-y: auto; margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; font: inherit; }
 :where(.khu) .quick { display: flex; flex-wrap: wrap; gap: 8px; }
 :where(.khu) .quick button { min-height: 40px; text-align: left; }
 :where(.khu) .quick .ghost { background: none; }
 :where(.khu) .quick button.chosen { border-color: var(--accent, #1a7f37); background: color-mix(in srgb, var(--accent, #1a7f37) 14%, var(--card, #fff)); }
+/* A long menu scrolls in its own box, its buttons in view; it never slides under the composer. */
+:where(.khu) .chat > .blocked { flex: 0 1 auto; min-height: 0; overflow-y: auto; width: calc(100% - 16px); margin-bottom: 4px; }
+:where(.khu) .opts + .quick { position: sticky; bottom: -12px; margin: 0 -14px -12px; padding: 8px 14px 12px; background: color-mix(in srgb, var(--blocked, #c2410c) 7%, var(--card, #fff)); }
+:where(.khu) .blocked-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+:where(.khu) .blocked-head .blocked-label { margin: 0; }
+:where(.khu) .blocked-step { font-size: .8rem; color: var(--muted, #656d76); white-space: nowrap; }
+:where(.khu) .opts { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+:where(.khu) .opt, :where(.khu) .writein { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; }
+:where(.khu) .opt { padding: 9px 12px; border: 1px solid var(--line, #d0d7de); border-radius: 10px; background: var(--card, #fff); color: var(--fg, #1f2328); font: inherit; text-align: left; cursor: pointer; }
+:where(.khu) .opt.chosen, :where(.khu) .opt[aria-checked="true"] { border-color: var(--accent, #1a7f37); }
+:where(.khu) .opt[aria-checked="true"] { background: color-mix(in srgb, var(--accent, #1a7f37) 14%, var(--card, #fff)); }
+:where(.khu) .opt:disabled { opacity: .6; cursor: default; }
+:where(.khu) .opt-n { flex: none; min-width: 1.2em; font-size: .85rem; color: var(--muted, #656d76); text-align: right; }
+:where(.khu) .mark { flex: none; width: 16px; height: 16px; border: 2px solid var(--muted, #656d76); border-radius: 50%; }
+:where(.khu) [role="checkbox"] .mark { border-radius: 4px; }
+:where(.khu) [aria-checked="true"] .mark { border-color: var(--accent, #1a7f37); background: var(--accent, #1a7f37); box-shadow: inset 0 0 0 2px var(--card, #fff); }
+:where(.khu) .opt-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:where(.khu) .badge { display: inline-block; margin-left: 8px; padding: 0 8px; border: 1px solid var(--accent, #1a7f37); border-radius: 999px; color: var(--accent, #1a7f37); font-size: .72rem; white-space: nowrap; }
+:where(.khu) .writein input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid var(--line, #d0d7de); border-radius: 10px; background: var(--card, #fff); color: var(--fg, #1f2328); font: inherit; font-size: 16px; }
+:where(.khu) .writein button { min-height: 44px; flex: none; }
+:where(.khu) .quick button.primary { border-color: var(--accent, #1a7f37); background: var(--accent, #1a7f37); color: var(--on-accent, #fff); }
+:where(.khu) .blocked button:focus-visible, :where(.khu) .blocked input:focus-visible { outline: 2px solid var(--accent, #1a7f37); outline-offset: 2px; }
+:where(.khu) .ask { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border-left: 3px solid var(--accent, #1a7f37); }
+:where(.khu) .ask-q { font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+:where(.khu) .ask-a { color: var(--accent, #1a7f37); white-space: pre-wrap; overflow-wrap: anywhere; }
+:where(.khu) .ask-none { color: var(--muted, #656d76); font-size: .9rem; }
+:where(.khu) .ask-raw { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: .8rem; color: var(--muted, #656d76); }
 :where(.khu) .jump { position: absolute; left: 50%; transform: translateX(-50%); bottom: 36px; display: none; border-radius: 999px; font-size: .85rem; min-height: 36px;
   box-shadow: 0 2px 10px rgba(0,0,0,.2); z-index: 2; }
 :where(.khu) .jump.show { display: block; }

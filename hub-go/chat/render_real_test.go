@@ -141,6 +141,9 @@ func checkRows(t *testing.T, agent string, rows []Item, sources map[string]strin
 		if m := unsafeHTML.FindString(r.HTML); m != "" {
 			t.Errorf("%s row %s unsafe HTML %q", agent, r.ID, m)
 		}
+		if strings.Contains(r.HTML, `<span class="fref"`) {
+			t.Errorf("%s row %s file link not linked", agent, r.ID)
+		}
 		for _, m := range hrefRe.FindAllStringSubmatch(r.HTML, -1) {
 			h := strings.ToLower(m[1])
 			if !(strings.HasPrefix(h, "http://") || strings.HasPrefix(h, "https://") || strings.HasPrefix(h, "mailto:") ||

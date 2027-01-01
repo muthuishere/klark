@@ -29,15 +29,16 @@ type Item struct {
 
 	// Structured view of a tool call, built from its input before the input text is capped. All optional: an old
 	// hub or machine sends none of them and the UI falls back to the plain tool row.
-	Op        string `json:"op,omitempty"`        // run | read | edit | write | search | fetch | todo | agent | other; "slash" on a slash-command line
-	Label     string `json:"label,omitempty"`     // display name of an "other" tool
-	Command   string `json:"command,omitempty"`   // the shell command line (run)
-	Path      string `json:"path,omitempty"`      // the file a read/edit/write touches (full path)
-	Lang      string `json:"lang,omitempty"`      // highlight language hint from the path
-	Diff      *Diff  `json:"diff,omitempty"`      // edit / write / patch
-	Todos     []Todo `json:"todos,omitempty"`     // todo
-	Args      []Arg  `json:"args,omitempty"`      // the remaining input as key/value rows
-	Truncated bool   `json:"truncated,omitempty"` // the machine cut the input short
+	Op        string     `json:"op,omitempty"`        // run | read | edit | write | search | fetch | todo | agent | other; "slash" on a slash-command line
+	Label     string     `json:"label,omitempty"`     // display name of an "other" tool
+	Command   string     `json:"command,omitempty"`   // the shell command line (run)
+	Path      string     `json:"path,omitempty"`      // the file a read/edit/write touches (full path)
+	Lang      string     `json:"lang,omitempty"`      // highlight language hint from the path
+	Diff      *Diff      `json:"diff,omitempty"`      // edit / write / patch
+	Todos     []Todo     `json:"todos,omitempty"`     // todo
+	Args      []Arg      `json:"args,omitempty"`      // the remaining input as key/value rows
+	Questions []Question `json:"questions,omitempty"` // the agent asked the person
+	Truncated bool       `json:"truncated,omitempty"` // the machine cut the input short
 
 	ts time.Time
 }

@@ -369,9 +369,11 @@ pub(crate) fn read_dialog(spec: &TrustDialogSpec, screen: &str) -> Option<TrustD
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect();
+    // Key hints change their letter case between app versions (agy 1.6.7).
+    let is_footer = |line: &str| line.eq_ignore_ascii_case(&spec.footer);
     let last = lines.pop()?;
-    if last != spec.footer
-        && !(spec.status_line && is_status_line(spec, last) && lines.pop()? == spec.footer)
+    if !is_footer(last)
+        && !(spec.status_line && is_status_line(spec, last) && is_footer(lines.pop()?))
     {
         return None;
     }

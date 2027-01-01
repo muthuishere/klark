@@ -1,6 +1,6 @@
 import type { ChatItem } from './types';
 
-export interface ChatRowModel { key: string; kind: 'user' | 'text' | 'tools' | 'block'; items: ChatItem[]; stamp: string }
+export interface ChatRowModel { key: string; kind: 'user' | 'text' | 'tools' | 'block' | 'ask'; items: ChatItem[]; stamp: string }
 
 const isRun = (k: string) => k === 'tool_use' || k === 'tool_result' || k === 'thinking';
 const make = (kind: ChatRowModel['kind'], items: ChatItem[]): ChatRowModel => ({
@@ -16,8 +16,24 @@ export function buildRows(items: ChatItem[]): ChatRowModel[] {
   const rows: ChatRowModel[] = [];
   let run: ChatItem[] = [];
   const flush = () => { if (run.length) rows.push(make('tools', run)); run = []; };
+  // Answered questions are rows of their own; their results (maybe from a later update) go with them.
+  const answers = new Map<ChatItem, ChatItem>();
+  items.forEach((i, n) => {
+    if (i.kind !== 'tool_use' || !i.questions?.length) return;
+    const r = i.toolUseId ? items.find((x) => x.kind === 'tool_result' && x.toolUseId === i.toolUseId)
+      : items[n + 1]?.kind === 'tool_result' ? items[n + 1] : undefined;
+    if (r) answers.set(i, r);
+  });
+  const paired = new Set(answers.values());
   for (let n = 0; n < items.length; n++) {
     const i = items[n];
+    if (paired.has(i)) continue;
+    if (i.kind === 'tool_use' && i.questions?.length) {
+      flush();
+      const r = answers.get(i);
+      rows.push(make('ask', r ? [i, r] : [i]));
+      continue;
+    }
     if (isRun(i.kind)) { run.push(i); continue; }
     flush();
     if (i.kind === 'command') {
@@ -31,6 +47,29 @@ export function buildRows(items: ChatItem[]): ChatRowModel[] {
   }
   flush();
   return rows;
+}
+
+/** The answer to each question in an ask tool's result (undefined: not answered); null when the format is unknown. */
+export function askAnswers(questions: string[], result: string): (string | undefined)[] | null {
+  // agy: "A1: text", a multi select's answers maybe on the following lines.
+  if (/^A\d+:/m.test(result)) {
+    const found: (string | undefined)[] = questions.map(() => undefined);
+    for (const part of result.split(/^(?=[AQ]\d+:)/m)) {
+      const m = /^A(\d+):([\s\S]*)$/.exec(part);
+      const a = m?.[2].split('\n').map((l) => l.trim()).filter(Boolean).join(', ').replace(/^\(recommended\)\s*/i, '');
+      if (m && a && a !== 'User Skipped') found[Number(m[1]) - 1] = a;
+    }
+    return found.slice(0, questions.length);
+  }
+  // claude, opencode: ... "Question"="Answer", "Question"="Answer". ...
+  const found = questions.map((q) => {
+    const at = result.indexOf(`"${q}"="`);
+    if (at < 0) return undefined;
+    const rest = result.slice(at + q.length + 4);
+    const end = rest.search(/"(?=, "|\.|\s|$)/);
+    return (end < 0 ? rest : rest.slice(0, end)) || undefined;
+  });
+  return found.some((a) => a !== undefined) ? found : null;
 }
 
 /** Add or replace rows by id, keeping arrival order. New ids append. */

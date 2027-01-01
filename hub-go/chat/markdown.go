@@ -2,7 +2,9 @@ package chat
 
 import (
 	"bytes"
+	"html"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -13,6 +15,7 @@ import (
 	"github.com/yuin/goldmark/renderer"
 	renderer_html "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // Segment is a rendered piece of a message: "html", a "code" block (lang + code, drawn with a label and a copy
@@ -59,8 +62,51 @@ func SafeURL(u string) bool {
 	return false
 }
 
+var (
+	lineFrag = rx(`^L(\d{1,6})\b`)
+	winDrive = rx(`^/[A-Za-z]:/`)
+)
+
+// fileTarget is the path and line (0 when none) of a local file:///abs#L12 destination.
+func fileTarget(dest []byte) (path string, line int, ok bool) {
+	dest = util.UnescapePunctuations(util.ResolveNumericReferences(util.ResolveEntityNames(dest)))
+	u, err := url.Parse(strings.TrimSpace(string(dest)))
+	if err != nil || u.Scheme != "file" || u.Opaque != "" || (u.Host != "" && u.Host != "localhost") ||
+		!strings.HasPrefix(u.Path, "/") || u.Path == "/" || strings.ContainsRune(u.Path, 0) {
+		return "", 0, false
+	}
+	path = u.Path
+	if winDrive.MatchString(path) {
+		path = path[1:]
+	}
+	if m := lineFrag.FindStringSubmatch(u.Fragment); m != nil {
+		line, _ = strconv.Atoi(m[1])
+	}
+	return path, line, true
+}
+
+// fileRef replaces a file link with an inert span that Linkify turns into a viewer link. The label stays as
+// parsed nodes, so goldmark renders and escapes it.
+func fileRef(n ast.Node, path string, line int, label []ast.Node) {
+	parent := n.Parent()
+	if parent == nil {
+		return
+	}
+	code := func(s string) ast.Node {
+		v := ast.NewString([]byte(s))
+		v.SetCode(true) // written verbatim
+		return v
+	}
+	parent.InsertBefore(parent, n, code(`<span class="fref" data-path="`+html.EscapeString(path)+`" data-line="`+strconv.Itoa(line)+`">`))
+	for _, c := range label {
+		parent.InsertBefore(parent, n, c)
+	}
+	parent.InsertBefore(parent, n, code("</span>"))
+	parent.RemoveChild(parent, n)
+}
+
 // RenderMarkdown renders chat markdown: raw HTML is not emitted, links keep only http/https/mailto, images are
-// never loaded (they become their alt text), so a transcript cannot make a viewer's browser fetch anything.
+// never loaded (they become their alt text), file:// links become inert spans (see Linkify), so a transcript cannot make a viewer's browser fetch anything.
 // Code blocks come back as their own segments.
 func RenderMarkdown(src string, fromScreen bool) []Segment {
 	md := mdChat
@@ -95,6 +141,25 @@ func RenderMarkdown(src string, fromScreen bool) []Segment {
 		return ast.WalkContinue, nil
 	})
 	for _, n := range bad {
+		switch v := n.(type) {
+		case *ast.Link:
+			if path, line, ok := fileTarget(v.Destination); ok {
+				var kids []ast.Node
+				for c := v.FirstChild(); c != nil; c = c.NextSibling() {
+					kids = append(kids, c)
+				}
+				if len(kids) == 0 {
+					kids = []ast.Node{ast.NewString([]byte(path[strings.LastIndex(path, "/")+1:]))}
+				}
+				fileRef(n, path, line, kids)
+				continue
+			}
+		case *ast.AutoLink:
+			if path, line, ok := fileTarget(v.URL(source)); ok {
+				fileRef(n, path, line, []ast.Node{ast.NewString([]byte(path))})
+				continue
+			}
+		}
 		var label string
 		switch v := n.(type) {
 		case *ast.AutoLink:

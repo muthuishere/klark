@@ -106,15 +106,7 @@ func isOpenCode(plain string) bool {
 func opencode(raw string) []ScreenTurn {
 	lines := strings.Split(strings.ReplaceAll(StripAnsi(raw), "\r\n", "\n"), "\n")
 	// The sidebar's column: where its section labels start.
-	col := 0
-	for _, l := range lines {
-		if loc := ocSidebar.FindStringSubmatchIndex(l); loc != nil {
-			c := utf8.RuneCountInString(l[:loc[2]])
-			if c > 40 && (col == 0 || c < col) {
-				col = c
-			}
-		}
-	}
+	col := ocSidebarCol(lines)
 	// The composer: the "┃" block right above the last "╹▀▀▀", and everything after it.
 	end := len(lines)
 	for i := len(lines) - 1; i >= 0; i-- {

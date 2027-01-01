@@ -75,10 +75,19 @@ An agy (Antigravity) chat, with a highlighted Python code block:
 	<Image class="phone" src={agy390} alt="The agy chat on a phone; the code block scrolls sideways." />
 </div>
 
+### Questions
+
+When an agent asks you something, its menu shows as buttons above the message
+box: one tap picks an answer. A question where several answers are allowed has
+tick boxes, and **Next** or **Submit** sends them. You can also write your own
+answer, go back, or skip. Answered questions stay in the chat with your answers.
+
 ### Where the chat comes from
 
-- **Claude Code** and **Devin**: their own structured logs (Claude's JSONL,
-  Devin's SQLite), read by the machine.
+- **Claude Code**, **Devin**, **OpenCode**, **agy** (Antigravity) and **Karya**:
+  their own logs, read by the machine. Markdown, tool calls, edits and questions
+  come through as the agent wrote them. Karya writes its log when a turn ends,
+  so its text appears then; its questions show at once.
 - **Everyone else**: the pane's text, with the agent's screen chrome removed
   (borders, spinners, context meters, key hints, version banners) and split
   into turns. Boxed tables become real tables.

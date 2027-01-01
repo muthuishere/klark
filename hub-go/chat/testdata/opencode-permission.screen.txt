@@ -1,0 +1,39 @@
+ ! Colour selection prompt       +
+  ┃
+
+     + 1 thought
+
+     Pick a colour
+
+     ┌──────────────────────────────────────────────────────┬───────────────────────────────────────────────────────┐
+     │ Option                                               │ Value                                                 │
+     ├──────────────────────────────────────────────────────┼───────────────────────────────────────────────────────┤
+     │ Red                                                  │ #FF0000                                               │
+     └──────────────────────────────────────────────────────┴───────────────────────────────────────────────────────┘
+
+     colours = ["Red", "Blue", "Green"]
+     chosen = colours[0]
+     print(chosen)
+
+  ┃
+  ┃  # Questions
+  ┃
+  ┃  Which colour do you pick?
+  ┃  Blue
+  ┃
+
+     + 1 thought
+  ┃
+  ┃  ⠧ touch picked.txt
+  ┃
+
+     Press ctrl+b to move running work to the background
+
+  ┃
+  ┃  △ Permission required
+  ┃
+  ┃  $ touch picked.txt
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject                                ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃

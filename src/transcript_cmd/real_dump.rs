@@ -1,7 +1,7 @@
 //! Dev helper for the hub chat preview harness (hub-go/ui/scripts/real-dump.sh): prints what
 //! `klark transcript --json` would for a real session, read straight from its store. Ignored test, read-only.
 //!
-//! KLARK_DUMP_KIND=claude|devin|opencode  KLARK_DUMP_SRC=<jsonl path | session id>  KLARK_DUMP_OUT=<file>
+//! KLARK_DUMP_KIND=claude|devin|opencode|agy  KLARK_DUMP_SRC=<jsonl path | session id>  KLARK_DUMP_OUT=<file>
 //! [KLARK_DUMP_LIMIT=300] [KLARK_DUMP_BEFORE=<cursor>]
 //! cargo test dump_real_session -- --ignored
 
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::{devin, opencode, read_page, LogFormat, Page, Query};
+use super::{agy, devin, opencode, read_page, LogFormat, Page, Query};
 
 fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"))
@@ -45,6 +45,10 @@ fn dump_real_session() {
             opencode::read_page(&opencode::db_path().unwrap(), &src, query(), limit).unwrap(),
             "db",
         ),
+        "agy" => {
+            let log = agy::find_log(&agy::brain_root().unwrap(), &src).unwrap();
+            (agy::read_page(&log, &src, query(), limit).unwrap(), "jsonl")
+        }
         other => panic!("unknown KLARK_DUMP_KIND {other}"),
     };
     let v = json!({"agent": kind, "cursor": page.cursor.to_string(), "items": page.items,

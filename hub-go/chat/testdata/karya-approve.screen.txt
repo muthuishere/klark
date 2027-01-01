@@ -1,0 +1,39 @@
+  ┃ First reply with a markdown heading, a 2 row table and a 3 line python code block. Then use your question tool
+  ┃ to ask me to pick a colour: Red, Blue or Green. After I answer, run the shell command: touch picked.txt
+
+     Markdown Heading
+
+
+     Column 1                                             │ Column 2
+    ──────────────────────────────────────────────────────┼──────────────────────────────────────────────────────
+     Row 1                                                │ Data 1
+     Row 2                                                │ Data 2
+
+      def example():
+          print("This is a")
+          print("Python code")
+          print("block.")
+
+
+  ● question  questions=[Pick a color: Red, Blue, or Green?]  0ms
+
+  ✓ allowed once:
+
+  ◌ bash  touch picked.txt  running
+  ╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ? Allow bash {"command":"touch picked.txt"}?                                                                    │
+  │                                                                                                                 │
+  │ ❯ yes  (y)                                                                                                      │
+  │   always  (a)                                                                                                   │
+  │   no  (n)                                                                                                       │
+  │                                                                                                                 │
+  │ ↑↓ choose · enter confirm · or type what to do instead (refuses this call)                                      │
+  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ✽ Working… (3m11s · esc to interrupt)
+
+  ┃
+  ┃  › Ask anything, or / for commands
+  ┃
+  ┃  Default asks first · deepseek/deepseek-chat openrouter · app   shift+tab mode
+  ┃
+  …/work/app  0 mcp · 77 skills · code off · 1 tools (question×1) · 2 turns in 7m 37s · esc interrupt · 0.1.10

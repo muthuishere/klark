@@ -1,0 +1,39 @@
+    package config
+
+    type AppConfig struct {
+        Storage   string
+        Platforms []string
+        DarkMode  bool
+    }
+
+    var Default = AppConfig{
+        Storage:   "markdown-folder",
+        Platforms: []string{"macOS", "Windows"},
+        DarkMode:  true,
+    }
+
+────────────────────────────────────────────────────────────
+> Use your ask_question tool once with two questions. 1) single choice: "Which storage should the notes app use? It
+  must work offline and sync later." options "(Recommended) SQLite with a write-ahead log, because it is one file,
+  survives crashes, and can be copied to another machine while the app is running without locking" , "Plain Markdown
+  files in a folder". 2) multi select: "Which platforms do we ship first, given that the team is two people and the
+  release is in March?" options "macOS, because the team uses it every day and can test it", "Linux".
+
+▸ Thought for 5s, 185 tokens
+  Initial assessment favors a single-choice prompt regarding offline-first storage backends. SQLite appears optimal...
+
+? Which storage should the notes app use? It must work offline and sync later.
+? Which platforms do we ship first, given that the team is two people and the release is in March?
+
+Question
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/2: Which storage should the notes app use? It must work offline and sync later.
+
+> 1. (Recommended) SQLite with a write-ahead log, because it is one file, survives crashes, and can be copied to
+another machine while the app is running without locking
+  2. Plain Markdown files in a folder
+  3. Write-in...
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+esc to cancel                                                auto · Gemini Neon · medium · ⚑ 1 needs you · alt+[ agents

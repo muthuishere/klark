@@ -19,6 +19,8 @@ Both agents keep the conversation in SQLite, so the machine (`klark transcript`,
 | OpenCode 2.x | `~/.local/share/opencode/opencode.db` (`XDG_DATA_HOME`) | `session_message` rows of one session (`session_v2`), by `seq` | `seq` |
 | Devin 3000 | `~/.local/share/devin/cli/sessions.db` | `message_nodes` main chain from `sessions.main_chain_id` (existing) | `node_id` |
 
+OpenCode adds an assistant row empty and fills it in as the turn goes on. While the newest row is open, only its parts that can no longer change are given, nothing after it, and the cursor stays before it.
+
 Session: the id the klark plugin reported for the pane (`agent_session`); otherwise the newest session in the pane's folder. For OpenCode that is a top-level session that is not archived (subagent sessions have a `parent_id`). The store is opened read-only. A missing, locked or empty store falls back to the screen.
 
 Sources used:
@@ -171,9 +173,9 @@ Run on 2026-11-27, against 11 live panes covering all six agents on this machine
 **UI fix found by the browser test.** The UI knew only `claude`, `devin` and `codex`. OpenCode panes got the "other" badge and the `reader-generic` page class, which sets **monospace** on assistant messages (`packages/hub-ui/style.css`). So even structured OpenCode markdown looked like terminal text, which is what the original screenshot showed. Now:
 - `agentKey` knows `opencode` (badge `◇`);
 - `PanePage` gives OpenCode its own `reader-opencode` class (proportional, like Claude);
-- `reader-generic` stays for agents still read from the screen (Grok, Agy, other).
+- `reader-generic` stays for agents still read from the screen (Grok, other). Antigravity (`agy`) has been read from its own log since 2026-12-31.
 
-Test: `ui/test/agent-key.test.ts`.
+Test: `ui/packages/hub-ui/test/agent-key.test.ts`.
 
 ## Not done
 

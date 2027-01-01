@@ -60,6 +60,24 @@ describe('a chat seen before', () => {
   });
 });
 
+describe('a chat first read off the screen', () => {
+  beforeEach(() => { clearChatCache(); sessionStorage.clear(); });
+  it('drops the screen rows when the log appears, and then grows by id', async () => {
+    const { t, streams } = fake();
+    t.getChat = async () => ({ rows: [row('s0', 'read off the screen')], source: 'screen' });
+    render(pane(t, 'a'));
+    await screen.findByText('read off the screen');
+    await waitFor(() => expect(streams.a).toBeDefined());
+    act(() => streams.a.chat?.({ rows: [row('s0', 'read off the screen')], source: 'screen', replace: true }));
+    act(() => streams.a.chat?.({ rows: [row('l1', 'from the log')], source: 'jsonl', replace: true }));
+    expect(await screen.findByText('from the log')).toBeInTheDocument();
+    expect(screen.queryByText('read off the screen')).toBeNull();
+    act(() => streams.a.chat?.({ rows: [row('l2', 'newer')], source: 'jsonl' }));
+    expect(await screen.findByText('newer')).toBeInTheDocument();
+    expect(screen.getByText('from the log')).toBeInTheDocument();
+  });
+});
+
 describe('the chat and terminal toggle', () => {
   beforeEach(() => { clearChatCache(); sessionStorage.clear(); });
   it.each([true, false])('keeps the chat shown and does not fetch it again (resumes: %s)', async (resumes) => {

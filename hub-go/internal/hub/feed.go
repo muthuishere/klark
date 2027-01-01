@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -217,7 +218,15 @@ func (f *Feed) PollOnce(ctx context.Context) {
 		}
 	}
 	if have {
-		if blocked = chat.ChoicePrompt(text); blocked == nil && isBlocked {
+		blocked = chat.ChoicePrompt(text)
+		if chat.NeedsColour(blocked) {
+			if t, err := rt.readText(ctx, f.machine, "pane.read", map[string]any{"pane_id": f.id, "source": "visible", "format": "ansi", "strip_ansi": false}); err == nil {
+				if b := chat.ChoicePrompt(t); b != nil {
+					blocked = b
+				}
+			}
+		}
+		if blocked == nil && isBlocked {
 			if c := chat.Clean(text); c != "" {
 				b := chat.BlockedPrompt(c)
 				blocked = &b
@@ -241,20 +250,7 @@ func isUnsupported(err error) bool {
 	return strings.Contains(m, "unknown") || strings.Contains(m, "unsupported")
 }
 
-func sameBlocked(a, b *chat.Blocked) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	if a.Question != b.Question || a.Selected != b.Selected || len(a.Options) != len(b.Options) || len(a.Choices) != len(b.Choices) {
-		return false
-	}
-	for i := range a.Options {
-		if a.Options[i] != b.Options[i] {
-			return false
-		}
-	}
-	return true
-}
+func sameBlocked(a, b *chat.Blocked) bool { return reflect.DeepEqual(a, b) }
 
 // readText is a pane.read / agent.read answer's text.
 func (rt *Runtime) readText(ctx context.Context, machineID, method string, params map[string]any) (string, error) {

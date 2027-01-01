@@ -58,11 +58,11 @@ export interface HubPaneProps {
 const sessionDrafts = webStorage(() => sessionStorage, 'klark:');
 
 // The page's reader class picks the chat's look. OpenCode, like Claude and Devin, comes from its own log as markdown,
-// so it gets proportional text; so does Antigravity, whose transformer outputs markdown. "generic" (monospace) is for agents the hub still reads off the screen.
+// so it gets proportional text; so does Antigravity. "generic" (monospace) is for agents the hub still reads off the screen.
 export function readerClass(agent: string): string {
   if (!agent) return 'shell';
   const k = agentKey(agent);
-  return k === 'claude' ? 'claude' : k === 'opencode' ? 'opencode' : k === 'codex' ? 'codex' : k === 'agy' ? 'agy' : k === 'other' ? 'generic' : 'devin';
+  return k === 'claude' ? 'claude' : k === 'opencode' ? 'opencode' : k === 'codex' ? 'codex' : k === 'agy' ? 'agy' : k === 'karya' ? 'karya' : k === 'other' ? 'generic' : 'devin';
 }
 
 function sizeLabel(n: number): string {
@@ -200,7 +200,11 @@ export function HubPane({
           <ChatView key={machine + "/" + pane}
             ref={list} items={items} loading={chat.loading} error={chat.error} blocked={chat.blocked} status={status} offline={offline}
             fileHref={fileHref} cwd={info ? paneCwd(info) : undefined} onNavigate={onNavigate} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
-            onKeys={typing ? async (k) => { await keys(k); setTimeout(() => void chat.reload(), 400); } : undefined}
+            onKeys={typing ? async (k) => {
+              try { await transport.keys(machine, pane, k); } catch (e) { notSent(e as Error); throw e; } // the menu must not go on
+              setTimeout(() => void chat.reload(), 400);
+            } : undefined}
+            onText={typing ? async (t) => { try { await transport.input(machine, pane, t); } catch (e) { notSent(e as Error); throw e; } } : undefined}
             footer={chat.offers.length > 0 && (
               <div className="files chat-col" aria-label="Files offered by the agent">
                 {chat.offers.map((o) => (
