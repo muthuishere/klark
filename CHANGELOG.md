@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 ### Added
 - Hub: filter the agent list by agent. Chips under the All / Recent tabs show each kind that is running, with a count and a dot when one needs you. The pick is remembered in the browser.
@@ -8,7 +8,6 @@
 ### Changed
 - Hub: agy (Antigravity) chats are read from agy's own log instead of its screen. Markdown, tables, code, thinking, commands, edits, plans, subagents and background tasks look like they do for Claude Code, and the whole conversation is there. Needs this klark on the machine; with an older klark the hub still reads the screen, now also for agy 1.6.
 - Hub: an agent's question shows "Question 1 of 3", tick boxes when several answers are allowed, a field for your own answer, and Back, Next, Skip and Submit. Answered questions stay in the chat with your answers. A long menu scrolls in its own box.
-
 - Hub: Karya chats are read from Karya's own log, with their own badge, instead of a copy of the screen. Karya writes the log when a turn ends, so a running turn shows its text then. Needs this klark on the machine.
 - Hub: OpenCode's questions have the same buttons: pick, tick, write your own answer, Back, Next, Skip and Submit. Its permission prompt shows the command or the diff, with Allow once, Always allow and Reject.
 
